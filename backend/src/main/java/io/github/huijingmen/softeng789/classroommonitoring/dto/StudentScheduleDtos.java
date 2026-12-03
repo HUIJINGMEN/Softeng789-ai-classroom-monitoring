@@ -2,6 +2,7 @@ package io.github.huijingmen.softeng789.classroommonitoring.dto;
 
 import io.github.huijingmen.softeng789.classroommonitoring.billing.domain.LessonCreditStatus;
 import io.github.huijingmen.softeng789.classroommonitoring.billing.domain.LessonMakeupRequestStatus;
+import io.github.huijingmen.softeng789.classroommonitoring.billing.domain.LessonPaymentCoverage;
 import io.github.huijingmen.softeng789.classroommonitoring.entity.AttendanceRecord.AttendanceStatus;
 import io.github.huijingmen.softeng789.classroommonitoring.entity.ClassroomSession.SessionStatus;
 import io.github.huijingmen.softeng789.classroommonitoring.support.domain.LeaveReason;
@@ -60,6 +61,7 @@ public final class StudentScheduleDtos {
             UUID lessonCreditId,
             LessonCreditStatus lessonCreditStatus,
             CoverageStatus coverageStatus,
+            LessonPaymentCoverage paymentCoverage,
             UUID relatedSessionId,
             LocalDate relatedSessionDate,
             LocalDate creditExpiresOn,

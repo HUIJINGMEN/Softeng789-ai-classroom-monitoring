@@ -54,13 +54,20 @@ export interface RegisterStudentPayload {
   /** Only needed to claim an existing passwordless student account. */
   emailProof?: string;
   studentNumber: string;
+  /** Token from the student ID reservation; the server only accepts the number reserved for this form. */
+  studentNumberReservation?: string;
   universityEmail: string;
   fullName: string;
-  course: string;
-  classOfferingIds: string[];
   password: string;
   consentGiven: boolean;
-  level: StudentLevel;
+  parentContacts: ParentContact[];
+  contactPolicyAccepted: boolean;
+  contactPolicyVersion: string;
+}
+
+export interface ParentContact {
+  phone: string;
+  email: string;
 }
 
 export interface RegisterTeacherPayload {
@@ -124,7 +131,7 @@ export type MonitorState = 'stopped' | 'running' | 'paused';
 
 export type StudentRecordStatus = 'Active' | 'At risk' | 'Enrolment pending';
 
-export type StudentLevel = 'LEVEL_1' | 'LEVEL_2' | 'LEVEL_3' | 'LEVEL_4';
+export type StudentLevel = 'UNSET' | 'LEVEL_1' | 'LEVEL_2' | 'LEVEL_3' | 'LEVEL_4';
 
 export type FaceEnrollmentStatus = 'NOT_ENROLLED' | 'PHOTO_CAPTURED' | 'VERIFIED' | 'FAILED';
 

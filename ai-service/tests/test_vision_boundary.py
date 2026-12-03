@@ -2,7 +2,7 @@ import os
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from app.api.vision_boundary import VisionBoundary
+from app.vision_ai.http_boundary import VisionBoundary
 
 
 class VisionBoundaryTests(unittest.IsolatedAsyncioTestCase):

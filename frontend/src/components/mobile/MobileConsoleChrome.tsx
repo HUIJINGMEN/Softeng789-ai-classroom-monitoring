@@ -58,7 +58,7 @@ const ADMIN_MORE_GROUPS: readonly { label: string; pages: readonly Page[] }[] = 
 
 const TEACHER_MORE_GROUPS: readonly { label: string; pages: readonly Page[] }[] = [
   { label: 'Teaching', pages: ['live', 'attendance', 'kiosk', 'achievements'] },
-  { label: 'Review & reports', pages: ['events', 'health-alerts', 'reports'] },
+  { label: 'Review queues', pages: ['events', 'health-alerts'] },
   { label: 'System', pages: ['settings'] }
 ];
 

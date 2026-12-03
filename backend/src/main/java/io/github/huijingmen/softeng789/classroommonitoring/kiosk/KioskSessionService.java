@@ -216,7 +216,8 @@ public class KioskSessionService {
             return fields("kioskSessionId", k.id, "classLabel", label(c), "course", c.getCourse(), "campusName", campusName(k.campusId),
                     "locationLabel", k.locationLabel, "startTime", c.getStartTime(), "endTime", c.getEndTime(),
                     "opensAt", c.getStartTime().minusSeconds(900), "closesAt", c.getEndTime(), "windowState", window(c, now),
-                    "serverTime", now, "captureCooldownMs", 2000, "attemptTtlSeconds", 120, "maxImageBytes", 2097152);
+                    "serverTime", now, "captureCooldownMs", 2000, "attemptTtlSeconds", 120, "maxImageBytes", 2097152,
+                    "visionProvider", vision.providerName());
         });
     }
     public List<Map<String, Object>> list(UUID staff, UUID sessionId) {

@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { IconCalendar, IconChevronLeft, IconChevronRight } from '../icons';
-import Modal from '../Modal';
-import { apiMessage } from '../../lib/apiClient';
+import { MakeupRequestModal, useMakeupCancellation } from '../../features/student-makeup';
 import {
   addScheduleDays,
   initialScheduleWeekStart,
@@ -12,20 +11,16 @@ import {
 } from '../../features/class-schedule';
 import type {
   StudentSchedule,
-  StudentScheduleCoverageStatus,
-  StudentScheduleSession,
-  StudentMakeupOption
-} from '../../lib/studentPortalApi';
-import {
-  cancelStudentMakeupRequest,
-  listStudentMakeupOptions,
-  submitStudentMakeupRequest
+  StudentScheduleSession
 } from '../../lib/studentPortalApi';
 import {
   formatIsoDateInAuckland,
   formatSessionDateLabel,
   formatSessionTimeRange
 } from '../../lib/sessionTime';
+import { StudentLessonResult } from './StudentLessonResult';
+import { LEAVE_NOTICE, leaveDeadlineLabel, leaveRequestState, useLeaveRequestClock } from './studentLeavePolicy';
+import { lessonPaymentCoverage } from './studentScheduleStatus';
 
 interface Props {
   readonly schedule: StudentSchedule | null;
@@ -33,24 +28,6 @@ interface Props {
   readonly loadError: string;
   readonly onRetry: () => void;
   readonly onRequestLeave: (session: StudentScheduleSession) => void;
-}
-
-const COVERAGE_COPY: Record<StudentScheduleCoverageStatus, { label: string; tone: string }> = {
-  COVERED: { label: 'Paid lesson', tone: 'covered' },
-  USED: { label: 'Attended · used', tone: 'used' },
-  COUNTED_ABSENCE: { label: 'Absence counted', tone: 'counted' },
-  MAKEUP_DUE: { label: 'Make-up available', tone: 'makeup' },
-  MAKEUP_SCHEDULED: { label: 'Make-up booked', tone: 'makeup' },
-  UNPAID_ATTENDANCE: { label: 'Payment review', tone: 'warning' },
-  UNCOVERED: { label: 'Not covered', tone: 'warning' },
-  NOT_REQUIRED: { label: 'Cancelled', tone: 'muted' }
-};
-
-function attendanceLabel(status: StudentScheduleSession['attendanceStatus']) {
-  if (status === 'UNKNOWN') return null;
-  if (status === 'PRESENT') return 'Present';
-  if (status === 'LATE') return 'Late';
-  return 'Absent';
 }
 
 function relatedLessonCopy(session: StudentScheduleSession) {
@@ -85,167 +62,77 @@ function compactWeekRangeLabel(dates: readonly string[]) {
   return `${full.format(start)}–${full.format(end)}`;
 }
 
-function MakeupRequestModal({ studentId, session, onClose, onSubmitted }: {
-  readonly studentId: string;
+function LessonCard({ session, now, compact = false, onRequestLeave }: {
   readonly session: StudentScheduleSession;
-  readonly onClose: () => void;
-  readonly onSubmitted: () => void;
-}) {
-  const [options, setOptions] = useState<StudentMakeupOption[]>([]);
-  const [selected, setSelected] = useState('');
-  const [note, setNote] = useState('');
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-
-  useEffect(() => {
-    let active = true;
-    if (!session.lessonCreditId) return undefined;
-    setLoading(true);
-    listStudentMakeupOptions(studentId, session.lessonCreditId)
-      .then((result) => {
-        if (!active) return;
-        setOptions(result);
-        setSelected(result[0]?.sessionId ?? '');
-      })
-      .catch((cause) => active && setError(apiMessage(cause)))
-      .finally(() => active && setLoading(false));
-    return () => { active = false; };
-  }, [session.lessonCreditId, studentId]);
-
-  const submit = async () => {
-    if (!session.lessonCreditId || !selected) return;
-    setSaving(true);
-    setError('');
-    try {
-      await submitStudentMakeupRequest(studentId, {
-        lessonCreditId: session.lessonCreditId,
-        preferredSessionId: selected,
-        note: note.trim() || undefined
-      });
-      onSubmitted();
-    } catch (cause) {
-      setError(apiMessage(cause));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <Modal
-      size="narrow"
-      className="student-makeup-modal"
-      title="Choose a make-up lesson"
-      subtitle={`${session.courseCode} · missed ${formatSessionDateLabel(session.date)}`}
-      closeButton
-      onClose={onClose}
-      footer={<>
-        <button type="button" className="btn" disabled={saving} onClick={onClose}>Cancel</button>
-        <button type="button" className="btn btn--primary" disabled={saving || loading || !selected} onClick={submit}>
-          {saving ? 'Sending…' : 'Send request'}
-        </button>
-      </>}
-    >
-      <div className="student-makeup-modal__body">
-        <p>Your preferred date will be held only after an administrator approves it.</p>
-        {loading && <output className="student-makeup-options__state">Checking available lessons…</output>}
-        {!loading && options.length === 0 && !error && (
-          <div className="student-makeup-options__state">
-            <strong>No suitable dates are available</strong>
-            <span>Please contact the school so they can arrange another option.</span>
-          </div>
-        )}
-        {options.length > 0 && (
-          <fieldset className="student-makeup-options">
-            <legend>Available lessons</legend>
-            {options.map((option) => (
-              <label aria-label={`Make-up on ${formatSessionDateLabel(option.date)}, ${formatSessionTimeRange(option.startTime, option.endTime, option.date)}`} className={selected === option.sessionId ? 'is-selected' : ''} key={option.sessionId}>
-                <input type="radio" name="makeup-session" value={option.sessionId} checked={selected === option.sessionId} onChange={() => setSelected(option.sessionId)} />
-                <span>
-                  <strong>{formatSessionDateLabel(option.date)}</strong>
-                  <small>{formatSessionTimeRange(option.startTime, option.endTime, option.date)} · {[option.room, option.campus].filter(Boolean).join(' · ')}</small>
-                </span>
-              </label>
-            ))}
-          </fieldset>
-        )}
-        <label className="field">
-          <span>Note <small>Optional</small></span>
-          <textarea rows={3} maxLength={500} value={note} onChange={(event) => setNote(event.target.value)} placeholder="Add anything the administrator should know." />
-        </label>
-        {error && <p className="field-error" role="alert">{error}</p>}
-      </div>
-    </Modal>
-  );
-}
-
-function LessonCard({ session, compact = false, onRequestLeave }: {
-  readonly session: StudentScheduleSession;
+  readonly now: number;
   readonly compact?: boolean;
   readonly onRequestLeave: (session: StudentScheduleSession) => void;
 }) {
-  const coverage = COVERAGE_COPY[session.coverageStatus];
-  const attendance = attendanceLabel(session.attendanceStatus);
   const related = relatedLessonCopy(session);
   const location = [session.room, session.campus].filter(Boolean).join(' · ');
+  const time = formatSessionTimeRange(session.startTime, session.endTime, session.date);
   const showCourseName = session.courseName.trim().toLowerCase() !== session.courseCode.trim().toLowerCase();
-  const canRequestLeave = session.status === 'SCHEDULED'
-    && session.attendanceStatus === 'UNKNOWN'
-    && new Date(session.startTime).getTime() > Date.now()
-    && !session.leaveRequestStatus;
-  const lessonClasses = [
-    'student-week-lesson',
-    `is-${coverage.tone}`,
-    session.status === 'CANCELLED' ? 'is-cancelled' : '',
-    session.status === 'ACTIVE' ? 'is-active' : ''
-  ].filter(Boolean).join(' ');
+  const leavePending = session.leaveRequestStatus === 'SUBMITTED';
+  const leaveApproved = session.leaveRequestStatus === 'APPROVED';
+  const leaveState = session.attendanceStatus === 'UNKNOWN' ? leaveRequestState(session, now) : 'unavailable';
   return (
-    <article className={lessonClasses}>
-      <div className="student-week-lesson__heading">
-        <strong>{session.courseCode}</strong>
-        {session.status === 'ACTIVE' && <span className="student-week-lesson__live">In progress</span>}
+    <article className="student-week-lesson">
+      <div className="student-week-lesson__info">
+        <div className="student-week-lesson__heading">
+          <strong>{session.courseCode}</strong>
+          <span className="student-week-lesson__time">{time}</span>
+        </div>
+        {!compact && showCourseName && <span className="student-week-lesson__name">{session.courseName}</span>}
+        <p className="student-week-lesson__meta">
+          <span>{location || 'Location to be confirmed'}</span>
+          {!compact && session.teacher && <span>With {session.teacher}</span>}
+        </p>
       </div>
-      {!compact && showCourseName && <span className="student-week-lesson__name">{session.courseName}</span>}
-      <div className="student-week-lesson__details">
-        <span className="student-week-lesson__time">{formatSessionTimeRange(session.startTime, session.endTime, session.date)}</span>
-        <span className="student-week-lesson__place">{location || 'Location to be confirmed'}</span>
-      </div>
-      {!compact && <small>{session.teacher ? `With ${session.teacher}` : 'Teacher to be confirmed'}</small>}
-      <div className="student-week-lesson__status">
-        <span className={`student-schedule-status is-${coverage.tone}`}>{coverage.label}</span>
-        {attendance && <small className="student-week-lesson__attendance">{attendance}</small>}
-      </div>
-      {session.leaveRequestStatus === 'SUBMITTED' && <span className="student-leave-state is-pending">Leave requested</span>}
-      {session.leaveRequestStatus === 'APPROVED' && <span className="student-leave-state is-approved">Leave approved</span>}
-      {canRequestLeave && <button type="button" className="student-request-leave" onClick={() => onRequestLeave(session)}>Request leave</button>}
+      <StudentLessonResult
+        session={session}
+        now={now}
+        compact={compact}
+        leaveClosed={leaveState === 'closed'}
+        leaveDeadline={leaveState !== 'unavailable' ? leaveDeadlineLabel(session) : undefined}
+        onRequestLeave={leaveState === 'open' ? () => onRequestLeave(session) : undefined}
+      />
+      {leavePending && <span className="student-leave-state is-pending">Leave requested</span>}
+      {leaveApproved && <span className="student-leave-state is-approved">Leave approved</span>}
       {related && <small className="student-week-lesson__related">{related}</small>}
     </article>
   );
 }
 
-function DesktopWeekTable({ dates, sessions, today, onRequestLeave }: {
+function DesktopWeekTable({ dates, sessions, today, now, onRequestLeave }: {
   readonly dates: readonly string[];
   readonly sessions: readonly StudentScheduleSession[];
   readonly today: string;
+  readonly now: number;
   readonly onRequestLeave: (session: StudentScheduleSession) => void;
 }) {
   // Sort by the school's 24-hour clock, not the displayed label (10 am precedes 2 pm).
   const orderedSessions = sortScheduleByTime(sessions);
   const timeRows = Array.from(new Set(orderedSessions.map(sessionStartLabel)));
   return (
-    <div className="student-week-table-wrap">
+    <section className="student-week-table-wrap" aria-label="Weekly timetable grid" tabIndex={0}>
       <table className="student-week-table">
         <caption className="sr-only">Weekly class timetable</caption>
+        <colgroup>
+          <col className="student-week-table__time-column" />
+          <col span={dates.length} />
+        </colgroup>
         <thead>
           <tr>
             <th className="student-week-table__time">Time</th>
             {dates.map((date) => {
               const day = dayParts(date);
               return (
-                <th className={date === today ? 'is-today' : ''} key={date} scope="col">
-                  <span>{day.weekday}</span>
+                <th className={date === today ? 'is-today' : ''} key={date} scope="col" aria-current={date === today ? 'date' : undefined}>
+                  <div className="student-week-table__weekday">
+                    <span>{day.weekday}</span>
+                    {date === today && <small>Today</small>}
+                  </div>
                   <strong>{day.date}</strong>
-                  {date === today && <small>Today</small>}
                 </th>
               );
             })}
@@ -258,8 +145,10 @@ function DesktopWeekTable({ dates, sessions, today, onRequestLeave }: {
               {dates.map((date) => {
                 const cellSessions = sessions.filter((session) => session.date === date && sessionStartLabel(session) === time);
                 return (
-                  <td className={date === today ? 'is-today' : ''} key={date}>
-                    {cellSessions.map((session) => <LessonCard compact session={session} key={session.id} onRequestLeave={onRequestLeave} />)}
+                  <td className={`${date === today ? 'is-today' : ''}${cellSessions.length === 0 ? ' is-empty' : ''}`.trim()} key={date}>
+                    {cellSessions.length > 0
+                      ? cellSessions.map((session) => <LessonCard compact session={session} now={now} key={session.id} onRequestLeave={onRequestLeave} />)
+                      : <div className="student-week-no-class"><span>No class</span></div>}
                   </td>
                 );
               })}
@@ -267,18 +156,19 @@ function DesktopWeekTable({ dates, sessions, today, onRequestLeave }: {
           ))}
         </tbody>
       </table>
-    </div>
+    </section>
   );
 }
 
-function MobileWeek({ dates, sessions, today, onRequestLeave }: {
+function MobileWeek({ dates, sessions, today, now, onRequestLeave }: {
   readonly dates: readonly string[];
   readonly sessions: readonly StudentScheduleSession[];
   readonly today: string;
+  readonly now: number;
   readonly onRequestLeave: (session: StudentScheduleSession) => void;
 }) {
   const activeDays = dates
-    .map((date) => ({ date, sessions: sessions.filter((session) => session.date === date) }))
+    .map((date) => ({ date, sessions: sortScheduleByTime(sessions.filter((session) => session.date === date)) }))
     .filter((day) => day.sessions.length > 0);
   return (
     <div className="student-mobile-week">
@@ -290,7 +180,7 @@ function MobileWeek({ dates, sessions, today, onRequestLeave }: {
               <div><strong>{label.weekday}</strong><span>{label.date}</span></div>
               {day.date === today && <small>Today</small>}
             </header>
-            <div>{day.sessions.map((session) => <LessonCard session={session} key={session.id} onRequestLeave={onRequestLeave} />)}</div>
+            <div>{day.sessions.map((session) => <LessonCard session={session} now={now} key={session.id} onRequestLeave={onRequestLeave} />)}</div>
           </section>
         );
       })}
@@ -299,13 +189,13 @@ function MobileWeek({ dates, sessions, today, onRequestLeave }: {
 }
 
 export default function StudentScheduleView({ schedule, loading, loadError, onRetry, onRequestLeave }: Props) {
+  const now = useLeaveRequestClock();
   const today = useMemo(() => formatIsoDateInAuckland(new Date()), []);
   const [course, setCourse] = useState('all');
   const [weekStart, setWeekStart] = useState(() => scheduleWeekStart(today));
   const initialised = useRef(false);
   const [requestingMakeup, setRequestingMakeup] = useState<StudentScheduleSession | null>(null);
-  const [requestActionId, setRequestActionId] = useState('');
-  const [requestError, setRequestError] = useState('');
+  const { requestActionId, requestError, withdrawRequest } = useMakeupCancellation(schedule?.studentId, onRetry);
 
   const courses = useMemo(() => {
     const values = new Map<string, string>();
@@ -331,32 +221,15 @@ export default function StudentScheduleView({ schedule, loading, loadError, onRe
   const weekSessions = useMemo(() => filteredSessions.filter(
     (session) => session.date >= weekStart && session.date <= weekEnd
   ), [filteredSessions, weekEnd, weekStart]);
-  const activeWeekSessions = weekSessions.filter((session) => session.status !== 'CANCELLED');
-  const coveredThisWeek = activeWeekSessions.filter((session) => ![
-    'UNCOVERED', 'UNPAID_ATTENDANCE', 'NOT_REQUIRED'
-  ].includes(session.coverageStatus)).length;
-  const uncoveredThisWeek = activeWeekSessions.filter((session) => [
-    'UNCOVERED', 'UNPAID_ATTENDANCE'
-  ].includes(session.coverageStatus)).length;
+  const weekPayments = weekSessions.map(lessonPaymentCoverage);
+  const activeClassCount = weekSessions.filter((session) => session.status !== 'CANCELLED').length;
+  const coveredThisWeek = weekPayments.filter((payment) => payment === 'COVERED').length;
+  const dueThisWeek = weekPayments.filter((payment) => payment === 'PAYMENT_DUE').length;
   const makeupLessons = Array.from(new Map(
     (schedule?.sessions ?? [])
       .filter((session) => session.coverageStatus === 'MAKEUP_DUE' && session.lessonCreditId)
       .map((session) => [session.lessonCreditId, session])
   ).values());
-
-  const withdrawRequest = async (session: StudentScheduleSession) => {
-    if (!schedule || !session.makeupRequestId) return;
-    setRequestActionId(session.makeupRequestId);
-    setRequestError('');
-    try {
-      await cancelStudentMakeupRequest(schedule.studentId, session.makeupRequestId);
-      onRetry();
-    } catch (cause) {
-      setRequestError(apiMessage(cause));
-    } finally {
-      setRequestActionId('');
-    }
-  };
 
   const chooseCourse = (nextCourse: string) => {
     setCourse(nextCourse);
@@ -384,14 +257,14 @@ export default function StudentScheduleView({ schedule, loading, loadError, onRe
       <header className="student-page-head student-schedule-head">
         <div>
           <h1>My timetable</h1>
-          <p>Choose a week to see when and where each class is running.</p>
+          <p>{LEAVE_NOTICE}</p>
         </div>
       </header>
 
       {schedule.summary.pendingPaymentLessons > 0 && (
         <div className="student-schedule-notice">
-          <strong>{schedule.summary.pendingPaymentLessons} lesson{schedule.summary.pendingPaymentLessons === 1 ? '' : 's'} awaiting payment</strong>
-          <span>They will become available after the payment is confirmed.</span>
+          <strong>Payment not confirmed for {schedule.summary.pendingPaymentLessons} lesson credit{schedule.summary.pendingPaymentLessons === 1 ? '' : 's'}</strong>
+          <span>These credits become available after payment is confirmed.</span>
         </div>
       )}
 
@@ -436,55 +309,52 @@ export default function StudentScheduleView({ schedule, loading, loadError, onRe
 
       <section className="student-week-shell" aria-labelledby="student-week-title">
         <header className="student-week-toolbar">
-          <div className="student-week-navigation" aria-label="Choose timetable week">
-            <button type="button" onClick={() => setWeekStart(addScheduleDays(weekStart, -7))} aria-label="Previous week"><IconChevronLeft /></button>
+          <div className="student-week-navigation">
             <div className="student-week-heading">
-              <h2 id="student-week-title">{compactWeekRangeLabel(weekDates) || scheduleWeekRangeLabel(weekStart)}</h2>
-              <span>{activeWeekSessions.length} scheduled class{activeWeekSessions.length === 1 ? '' : 'es'}</span>
+              <h2 id="student-week-title" aria-live="polite">{compactWeekRangeLabel(weekDates) || scheduleWeekRangeLabel(weekStart)}</h2>
+              <div className="student-week-heading__meta">
+                <span>{activeClassCount} scheduled class{activeClassCount === 1 ? '' : 'es'}</span>
+                <button type="button" className="student-week-today" onClick={() => setWeekStart(scheduleWeekStart(today))}>This week</button>
+              </div>
             </div>
-            <button type="button" onClick={() => setWeekStart(addScheduleDays(weekStart, 7))} aria-label="Next week"><IconChevronRight /></button>
+            <fieldset className="student-week-nav-buttons" aria-label="Choose timetable week">
+              <button type="button" onClick={() => setWeekStart(addScheduleDays(weekStart, -7))} aria-label="Previous week"><IconChevronLeft /></button>
+              <button type="button" onClick={() => setWeekStart(addScheduleDays(weekStart, 7))} aria-label="Next week"><IconChevronRight /></button>
+            </fieldset>
           </div>
-          <div className="student-week-tools">
-            <button type="button" className="student-week-today" onClick={() => setWeekStart(scheduleWeekStart(today))}>
-              <IconCalendar />
-              <span>This week</span>
-            </button>
-            <div className="student-week-filters">
-              {courses.length > 1 && (
-                <label className="field student-schedule-course">
-                  <span>Class</span>
-                  <select value={course} onChange={(event) => chooseCourse(event.target.value)}>
-                    <option value="all">All classes</option>
-                    {courses.map((item) => <option value={item.id} key={item.id}>{item.label}</option>)}
-                  </select>
-                </label>
-              )}
-              <label className="field student-week-date">
-                <span>Jump to date</span>
-                <span className="student-week-date__control"><IconCalendar /><input type="date" value={weekStart} onChange={(event) => event.target.value && setWeekStart(scheduleWeekStart(event.target.value))} /></span>
+          <div className="student-week-filters">
+            {courses.length > 1 && (
+              <label className="field student-schedule-course">
+                <span>Class</span>
+                <select value={course} onChange={(event) => chooseCourse(event.target.value)}>
+                  <option value="all">All classes</option>
+                  {courses.map((item) => <option value={item.id} key={item.id}>{item.label}</option>)}
+                </select>
               </label>
-            </div>
+            )}
+            <label className="field student-week-date">
+              <span>Jump to date</span>
+              <input type="date" value={weekStart} onChange={(event) => event.target.value && setWeekStart(scheduleWeekStart(event.target.value))} />
+            </label>
           </div>
         </header>
 
-        <div className="student-week-summary" aria-label="Selected week lesson coverage">
+        <div className="student-week-summary" role="group" aria-label="Weekly payment coverage and remaining credits">
           <span className="student-week-summary__metric">
-            <i className="is-covered" aria-hidden="true" />
-            <span><strong>{coveredThisWeek}</strong><small>Covered this week</small></span>
+            <strong>{coveredThisWeek}</strong><small>Covered</small>
           </span>
-          <span className={`student-week-summary__metric${uncoveredThisWeek > 0 ? ' needs-attention' : ''}`}>
-            <i className="is-warning" aria-hidden="true" />
-            <span><strong>{uncoveredThisWeek}</strong><small>Need payment coverage</small></span>
+          <span className={`student-week-summary__metric${dueThisWeek > 0 ? ' needs-attention' : ''}`}>
+            <strong>{dueThisWeek}</strong><small>Payment due</small>
           </span>
-          <span className="student-week-summary__metric student-week-summary__remaining">
-            <span><strong>{schedule.summary.remainingLessons}</strong><small>Paid lesson{schedule.summary.remainingLessons === 1 ? '' : 's'} remaining</small></span>
+          <span className="student-week-summary__metric">
+            <strong>{schedule.summary.remainingLessons}</strong><small>Credits left</small>
           </span>
         </div>
 
         {weekSessions.length > 0 ? (
           <>
-            <DesktopWeekTable dates={weekDates} sessions={weekSessions} today={today} onRequestLeave={onRequestLeave} />
-            <MobileWeek dates={weekDates} sessions={weekSessions} today={today} onRequestLeave={onRequestLeave} />
+            <DesktopWeekTable dates={weekDates} sessions={weekSessions} today={today} now={now} onRequestLeave={onRequestLeave} />
+            <MobileWeek dates={weekDates} sessions={weekSessions} today={today} now={now} onRequestLeave={onRequestLeave} />
           </>
         ) : (
           <div className="student-schedule-empty">

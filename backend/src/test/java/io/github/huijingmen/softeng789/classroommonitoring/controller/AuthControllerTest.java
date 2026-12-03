@@ -64,6 +64,8 @@ class AuthControllerTest {
                   "password": "correct-horse-battery",
                   "consentGiven": true,
                   "level": "LEVEL_1",
+                  "parentContacts": [{"phone": "+64 21 123 4567", "email": "parent@example.test"}],
+                  "contactPolicyAccepted": true, "contactPolicyVersion": "registration-parent-contact-v1",
                   "emailProof": "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ"
                 }
                 """.formatted(classId);
@@ -113,7 +115,9 @@ class AuthControllerTest {
         String registrationJson = """
                 {"studentNumber":"manual-test", "universityEmail":"manual@test.test",
                  "fullName":"Manual Student", "course":"TEST", "classOfferingIds":["%s"],
-                 "password":"correct-horse-battery", "consentGiven":false, "level":"LEVEL_1"}
+                 "password":"correct-horse-battery", "consentGiven":false, "level":"LEVEL_1",
+                 "parentContacts":[{"phone":"+64 21 123 4567","email":"parent@example.test"}],
+                 "contactPolicyAccepted":true,"contactPolicyVersion":"registration-parent-contact-v1"}
                 """.formatted(UUID.randomUUID());
         when(authService.registerStudent(any(), org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull()))
                 .thenReturn(new AuthResponse("test-session", "STUDENT", UUID.randomUUID(),

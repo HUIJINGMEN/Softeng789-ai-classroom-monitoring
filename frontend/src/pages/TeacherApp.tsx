@@ -157,6 +157,11 @@ export default function TeacherApp({ user, onLogout, onSessionChanged }: Props) 
     c.setSessionDetailOrigin
   ]);
 
+  // Reports are Admin-only (role access map). A teacher who reaches the page by any route goes home.
+  useEffect(() => {
+    if (!isAdmin && c.page === 'reports') navigate('dashboard');
+  }, [c.page, isAdmin, navigate]);
+
   const rememberFeedbackClass = useCallback((id: string) => {
     setPreferredClassId(id);
     window.localStorage.setItem('teacher-mobile-feedback-class', id);
@@ -207,7 +212,7 @@ export default function TeacherApp({ user, onLogout, onSessionChanged }: Props) 
           userInitials={initials(user.name)}
           onLogout={onLogout}
           secondaryNavigation={
-            c.page === 'reports' ? (
+            c.page === 'reports' && isAdmin ? (
               <ReportLevelTabs
                 level={reportLevel}
                 onChange={(nextLevel) => {
@@ -230,7 +235,7 @@ export default function TeacherApp({ user, onLogout, onSessionChanged }: Props) 
             {c.page === 'events' && <Events console={c} isAdmin={isAdmin} />}
             {c.page === 'health-alerts' &&
               (isAdmin ? <AdminHealthAlerts console={c} /> : <HealthAlerts console={c} />)}
-            {c.page === 'reports' && (
+            {c.page === 'reports' && isAdmin && (
               <Reports
                 console={c}
                 isAdmin={isAdmin}
@@ -357,7 +362,7 @@ export default function TeacherApp({ user, onLogout, onSessionChanged }: Props) 
           onClose={() => setCaptureFile(null)}
           onSaved={(studentName) => {
             setCaptureFile(null);
-            c.showToast(`Feedback added to ${studentName}'s report.`);
+            c.showToast(`Feedback added for ${studentName}.`);
           }}
         />
       )}

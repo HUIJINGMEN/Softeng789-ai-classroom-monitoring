@@ -3,6 +3,7 @@ import Modal from './Modal';
 import SelectMenu from './SelectMenu';
 import { apiMessage } from '../lib/apiClient';
 import { listMyClassOptions } from '../lib/healthIncidentApi';
+import { FeedbackVoiceInput, useFeedbackDictation } from '../features/feedback-dictation';
 import type { HealthClassOption } from '../types';
 
 interface BaseProps {
@@ -49,7 +50,7 @@ function feedbackTarget(props: Props): FeedbackTarget {
     classId: '',
     classLabel: '',
     title: 'Add student feedback',
-      subtitle: `Record a written note for ${props.studentName}. On a phone, Quick Capture can include a photo.`,
+    subtitle: `Record a note for ${props.studentName}. On a phone, Quick Capture can include a photo.`,
     placeholder: 'How is this student progressing?'
   };
 }
@@ -64,7 +65,7 @@ function feedbackClassOptions(
   return options.filter((option) => option.students.some((student) => student.id === target.studentId));
 }
 
-// Text-only desktop form. The teacher mobile-web Quick Capture flow uses the same endpoint with
+// Desktop feedback takes text (typed or dictated). Quick Capture uses the same student endpoint with
 // a photo; both kinds appear together in the student's report history.
 export default function CreateFeedbackModal(props: Props) {
   const fieldIds = useId();
@@ -75,6 +76,7 @@ export default function CreateFeedbackModal(props: Props) {
   const [loadError, setLoadError] = useState('');
   const [courseOfferingId, setCourseOfferingId] = useState(target.classId);
   const [comment, setComment] = useState('');
+  const voice = useFeedbackDictation(setComment, props.target === 'student');
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -118,9 +120,13 @@ export default function CreateFeedbackModal(props: Props) {
     () => Boolean(courseOfferingId && comment.trim()),
     [courseOfferingId, comment]
   );
+  const commentId = `${fieldIds}-comment`;
+  const commentInput = <textarea id={commentId} value={comment} onChange={(event) => setComment(event.target.value)}
+    placeholder={target.placeholder} rows={4} data-initial-focus />;
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (saving || loadingClasses || voice.active) return;
     if (!valid) {
       setError('Select a class and write a comment.');
       return;
@@ -145,7 +151,7 @@ export default function CreateFeedbackModal(props: Props) {
           <button type="button" className="btn" onClick={onClose} disabled={saving}>
             Cancel
           </button>
-          <button type="submit" className="btn btn--primary" disabled={saving || loadingClasses || !valid}>
+          <button type="submit" className="btn btn--primary" disabled={saving || loadingClasses || voice.active || !valid}>
             {saving ? 'Saving…' : 'Add feedback'}
           </button>
         </>
@@ -183,16 +189,14 @@ export default function CreateFeedbackModal(props: Props) {
           </label>
         )}
 
-        <label className="field field--wide">
-          <span>Comment</span>
-          <textarea
-            value={comment}
-            onChange={(event) => setComment(event.target.value)}
-            placeholder={target.placeholder}
-            rows={4}
-            data-initial-focus
-          />
-        </label>
+        {props.target === 'student' ? (
+          <div className="field field--wide">
+            <label htmlFor={commentId} className="feedback-editor__label">Comment</label>
+            <FeedbackVoiceInput voice={voice} disabled={saving}>{commentInput}</FeedbackVoiceInput>
+          </div>
+        ) : (
+          <label className="field field--wide" htmlFor={commentId}><span>Comment</span>{commentInput}</label>
+        )}
 
         {error && <div className="form-error field--wide">{error}</div>}
       </div>

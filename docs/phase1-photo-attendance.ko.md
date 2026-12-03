@@ -290,7 +290,7 @@ Java에서 실제 Python으로 요청을 보내는 검증에는 `CV_TEST_SERVICE
 
 | 영역 | 주요 파일 |
 | --- | --- |
-| 추론·모델 설치 | `ai-service/app/services/vision.py`, `ai-service/app/api/vision.py`, `ai-service/app/api/vision_boundary.py`, `ai-service/app/main.py`, `ai-service/requirements-cv.txt`, `ai-service/models-manifest.json`, `ai-service/scripts/install_cv_models.py` |
+| 추론·모델 설치 | `ai-service/app/vision_ai/legacy_local/face_engine.py`, `ai-service/app/vision_ai/routes.py`, `ai-service/app/vision_ai/http_boundary.py`, `ai-service/app/main.py`, `ai-service/requirements-cv.txt`, `ai-service/models-manifest.json`, `ai-service/scripts/install_cv_models.py` |
 | 권한·동의·암호화·검토 저장 | `backend/.../vision/`, `AttendanceRecord.java` |
 | 얼굴 등록 없는 회원가입 | 인증·직원용 컨트롤러, 요청 DTO, 등록 서비스, `StudentService.java`; `AuthPage.tsx`, `RegisterForm.tsx`, `AddStudentModal.tsx` |
 | 화면 | `frontend/src/features/photo-attendance/`, `SessionDetail.tsx`, `StudentPortal.tsx`, `MobileStudentPortal.tsx` |

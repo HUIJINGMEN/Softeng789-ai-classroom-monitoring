@@ -705,7 +705,7 @@
   }
 
   .teacher-capture__field { display: grid; gap: 6px; }
-  .teacher-capture__field > span { color: var(--text-3); font-size: 11px; font-weight: 800; letter-spacing: 0.07em; text-transform: uppercase; }
+  .teacher-capture__field > :is(span, .feedback-editor__label) { color: var(--text-3); font-size: 11px; font-weight: 800; letter-spacing: 0.07em; text-transform: uppercase; }
   .teacher-capture__field select,
   .teacher-capture__field textarea {
     width: 100%;
@@ -718,8 +718,6 @@
     font: 600 16px var(--font-body);
   }
   .teacher-capture__field textarea { min-height: 108px; resize: vertical; font-weight: 500; line-height: 1.45; }
-  .teacher-capture__field--feedback { position: relative; }
-  .teacher-capture__field--feedback > small { position: absolute; right: 10px; bottom: 8px; color: var(--muted-2); font-size: 10px; }
 
   .teacher-capture__change-student {
     min-height: 44px;
@@ -2065,7 +2063,12 @@
     cursor: pointer;
     padding: 10px 14px;
     text-align: left;
-    transition: background-color 0.18s ease, transform 0.16s ease;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .app--mobile-console .student-mobile-profile__primary-action {
+      transition: background-color 0.18s ease, transform 0.16s ease;
+    }
   }
 
   .app--mobile-console .student-mobile-profile__primary-action:active {
@@ -2151,7 +2154,12 @@
     cursor: pointer;
     padding: 11px 13px;
     text-align: left;
-    transition: background-color 0.16s ease, transform 0.14s ease;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .app--mobile-console .student-mobile-profile__review-alert {
+      transition: background-color 0.16s ease, transform 0.14s ease;
+    }
   }
 
   .app--mobile-console .student-mobile-profile__review-count {

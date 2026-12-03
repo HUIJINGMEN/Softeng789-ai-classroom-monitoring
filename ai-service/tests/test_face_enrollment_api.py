@@ -3,7 +3,7 @@ import unittest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.api.face_enrollment import router
+from app.legacy_api.face_enrollment_routes import router
 
 
 class FaceEnrollmentApiTest(unittest.TestCase):

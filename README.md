@@ -26,10 +26,14 @@ vision service. Apply `database/migrations/20261025_add_student_checkins.sql` af
 before starting this backend version. See the [2A implementation guide](docs/phase2a-student-checkin.md)
 and [한국어 실행·테스트 가이드](docs/phase2a-student-checkin.ko.md). Face matches do not automatically record attendance.
 
-The 2A registration extension adds optional seven-photo webcam enrollment or photo-free manual
-attendance, both awaiting administrator approval. Apply `database/migrations/20261026_add_registration_faces.sql`
-after the check-in migration. Registration photos expire after seven days and are erased after a decision;
-only approved encrypted templates become available for photo attendance. See the registration section in the 2A guides.
+Student self-registration collects account details and at least one complete parent/guardian phone
+and email pair, followed by seven-photo AI face registration and administrator review. The registration
+page has no level, course or attendance-method selector: new students start with level **Not set** and
+no class enrolments; administrators assign these later. Two unchecked policy acknowledgements link
+to the face-processing and contact-information details. The existing adult-only face-registration
+restriction remains. Registration photos expire after seven days and are erased after a decision;
+only approved encrypted profiles become available for photo attendance. Flyway V11 adds parent
+contacts and versioned contact-policy acceptance; historical levels and course assignments are preserved.
 
 Registration capture includes a mirrored face outline, animated direction cues and optional automatic
 capture. After consent, choose **Start auto capture** and hold each aligned pose for one second.
@@ -64,14 +68,20 @@ default with `LIVE_VIDEO_ENABLED=false`; no new database migration. See the
 
 Teachers use **Live monitoring** → class → **Student list** → student **+** → **Start viewing live video** for that student. **Shared videos only** opens the whole-class grid; viewing still requires an explicit start.
 
-Phase 3D adds an optional **local eye/head observation experiment** under **04 Experimental tools** in the same camera screen.
+The visual provider now defaults to the laboratory **CARES** service; local models
+are retained but inactive in this mode. See the [CARES integration guide](docs/cares-visual-provider.md)
+for configuration, remote-photo retention and the current live-connectivity gate.
+
+In explicit legacy local mode, Phase 3D adds an optional **local eye/head observation experiment** under **04 Experimental tools** in the same camera screen.
 Students calibrate an open-eye forward pose, then see continuous eye-closure and lowered-head durations.
 New results remain in page memory and are excluded from teacher event sharing. This is not sleep, fatigue or attention inference.
 See the [English guide](docs/phase3d-local-eye-head.md) and [한국어 테스트 가이드](docs/phase3d-local-eye-head.ko.md).
 
 A responsive React web app sends application API requests to the Spring Boot Education Server, which owns PostgreSQL and
-reaches AI capability through gateway interfaces. FastAPI hosts the optional CPU photo-attendance
-service and legacy contract mocks; CARES integration remains separate. See
+reaches AI capability through gateway interfaces. FastAPI translates visual requests to the
+laboratory's FACE/HPE TCP interfaces. It loads the old CPU photo-attendance model only when
+`CV_PROVIDER=local` is explicitly selected, or as the backup while CARES is unreachable (on by
+default; with `CV_FALLBACK_PROVIDER=none` it never falls back). See
 [`docs/architecture.md`](docs/architecture.md) for the broader architecture, the
 roles/access-control model, and the module breakdown.
 

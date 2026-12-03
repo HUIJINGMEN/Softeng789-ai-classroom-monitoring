@@ -4,10 +4,10 @@ from unittest.mock import Mock
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.api.payment_message import router
-from app.dependencies import get_payment_message_generator
-from app.models.payment_message import PaymentMessageResponse, PaymentMessageTone
-from app.services.payment_message import InvalidPaymentMessage, PaymentMessageProviderUnavailable
+from app.text_ai.api.payment_message import router
+from app.text_ai.dependencies import get_payment_message_generator
+from app.text_ai.schemas.payment_message import PaymentMessageResponse, PaymentMessageTone
+from app.text_ai.payment_message_contracts import InvalidPaymentMessage, PaymentMessageProviderUnavailable
 
 
 class PaymentMessageApiTest(unittest.TestCase):

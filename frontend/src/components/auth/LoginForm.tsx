@@ -1,5 +1,14 @@
-import type { FormEvent } from 'react';
-import PasswordField from '../PasswordField';
+import { useEffect, useId, useRef, type FormEvent } from 'react';
+import AuthPasswordField from './AuthPasswordField';
+import BrandMark, { BRAND_NAME } from '../BrandMark';
+import { IconChevronLeft } from '../icons';
+import { Input } from './untitled-ui/Input';
+import { Button } from './untitled-ui/Button';
+import AuthFormMessage from './AuthFormMessage';
+import { useAuthFormInteraction } from './authFormInteraction';
+import { isEmailAddress } from '../../lib/emailAddress';
+import './authControls.css';
+import './loginLayout.css';
 
 interface Props {
   readonly email: string;
@@ -10,7 +19,7 @@ interface Props {
   readonly onToggleShowPassword: () => void;
   readonly errorMessage: string;
   readonly busy: boolean;
-  readonly onSubmit: (event: FormEvent) => void;
+  readonly onSubmit: (event: FormEvent) => void | Promise<void>;
   readonly onSwitchToRegister: () => void;
   readonly onForgotPassword: () => void;
   readonly onBack?: () => void;
@@ -30,51 +39,59 @@ export default function LoginForm({
   onForgotPassword,
   onBack
 }: Props) {
+  const titleId = useId();
+  const title = useRef<HTMLHeadingElement>(null);
+  const form = useAuthFormInteraction(busy, onSubmit);
+  const emailError = form.showIssue('email') ? !email.trim() ? 'Enter your email address.'
+    : !isEmailAddress(email.trim()) ? 'Enter a valid email address.' : undefined : undefined;
+  const passwordError = form.showIssue('password') && !password ? 'Enter your password.' : undefined;
+  useEffect(() => { title.current?.focus(); }, []);
   return (
-    <form className="auth-card" onSubmit={onSubmit} noValidate>
+    <form className="auth-card auth-card--login auth-controls" onSubmit={form.submit} aria-labelledby={titleId} aria-busy={form.busy} noValidate>
       {onBack && (
-        <button type="button" className="auth-card__back" onClick={onBack}>
-          ← Back to home
-        </button>
+        <div className="login-navigation">
+          <Button className="login-back" onPress={onBack} isDisabled={form.busy}>
+            <IconChevronLeft /><span>Back to home</span>
+          </Button>
+        </div>
       )}
-      <h2 className="auth-card__title">Sign in</h2>
-      <p className="auth-card__sub">Use the email and password from your student or teacher account.</p>
+      <header className="auth-card__header">
+        <p className="login-brand"><BrandMark className="login-brand__mark" /><span>{BRAND_NAME}</span></p>
+        <h2 className="auth-card__title" id={titleId} ref={title} tabIndex={-1}>Welcome back</h2>
+        <p className="auth-card__sub">Sign in with your email address, not your student ID.</p>
+      </header>
 
       <div className="auth-form">
-        <label className="field">
-          <span>Email</span>
-          <input
-            type="email"
-            autoComplete="email"
-            value={email}
-            onChange={(event) => onEmailChange(event.target.value)}
-            placeholder="you@auckland.ac.nz"
-          />
-        </label>
+        <Input label="Email address" name="email" type="email" autoComplete="username"
+          inputMode="email" autoCapitalize="none" spellCheck={false} isDisabled={form.busy} isRequired
+          value={email} onChange={onEmailChange} placeholder="you@example.com"
+          onBlur={() => form.touch('email')} error={emailError} />
 
-        <PasswordField
+        <AuthPasswordField
           label="Password"
           value={password}
           onChange={onPasswordChange}
           show={showPassword}
           onToggleShow={onToggleShowPassword}
           autoComplete="current-password"
-          placeholder="••••••••"
+          disabled={form.busy}
+          onBlur={() => form.touch('password')} error={passwordError}
+          labelAction={<Button color="link-gray" className="login-recovery" slot={null}
+            onPress={onForgotPassword} isDisabled={form.busy}>Forgot password?</Button>}
         />
-        <button type="button" className="auth-card__back" onClick={onForgotPassword} disabled={busy}>Forgot password?</button>
-
-        {errorMessage && <div className="form-error">{errorMessage}</div>}
-
-        <button type="submit" className="btn btn--primary auth-form__submit" disabled={busy}>
-          {busy ? 'Signing in...' : 'Sign in'}
-        </button>
+        <div className="login-submit">
+          <Button type="submit" color="primary" className="auth-form__submit" isLoading={form.busy}>
+            {form.busy ? 'Signing in…' : 'Sign in'}
+          </Button>
+          <AuthFormMessage message={emailError || passwordError ? undefined : errorMessage} />
+        </div>
       </div>
 
-      <div className="auth-card__switch">
+      <div className="auth-card__switch auth-card__switch--divided">
         New here?{' '}
-        <button type="button" onClick={onSwitchToRegister}>
+        <Button color="link-gray" onPress={onSwitchToRegister} isDisabled={form.busy}>
           Create an account
-        </button>
+        </Button>
       </div>
     </form>
   );

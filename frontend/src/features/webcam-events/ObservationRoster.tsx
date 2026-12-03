@@ -34,10 +34,10 @@ export default function ObservationRoster({ students, stale, query, onQuery, ses
     { key: 'checks', label: 'With optional checks', count: checks }
   ];
   return <div className="observation-roster">
-    <div className="observation-roster__totals" aria-label="Class overview filters">
+    <fieldset className="observation-roster__totals" aria-label="Class overview filters">
       {tiles.map(t => <button key={t.key} type="button" disabled={t.disabled} aria-pressed={filter === t.key}
         onClick={() => { setFilter(t.key); setPage(0); setExpanded(null); }}><strong>{t.count}</strong><span>{t.label}</span></button>)}
-    </div>
+    </fieldset>
     <div className="observation-roster__toolbar">
       <label>Search students<input className="webcam-events__search" type="search" value={query}
         onChange={e => { onQuery(e.target.value); setPage(0); setExpanded(null); }} placeholder="Student name" /></label>
@@ -47,11 +47,11 @@ export default function ObservationRoster({ students, stale, query, onQuery, ses
     <div className="observation-roster__table-wrap">
       <table className="observation-roster__table">
         <caption className="observation-roster__caption">Student overview · alphabetical order</caption>
-        <thead><tr><th scope="col">Student / attendance</th><th scope="col">Observation sharing</th><th scope="col">Checks</th><th scope="col">Details</th></tr></thead>
+        <thead><tr><th scope="col">Student / attendance</th><th scope="col" aria-label="Observation sharing"><span className="observation-roster__sharing-label">Observation </span>Sharing</th><th scope="col">Checks</th><th scope="col">Details</th></tr></thead>
         <tbody>{visible.map(s => <Fragment key={s.id}>
           <tr>
             <th scope="row">{s.name}<small className="observation-roster__attendance">Attendance: {rosterAttendanceLabel(attendance, s.id, attendanceUnavailable)}</small></th>
-            <td><span className={`observation-roster__status ${!stale && s.connection?.state === 'RUNNING' ? 'is-connected' : ''}`}>{stale ? 'Unknown' : s.connection ? states[s.connection.state] ?? 'Unknown' : 'Not sharing'}</span></td>
+            <td><span className="observation-roster__status" data-state={stale ? undefined : s.connection?.state}>{stale ? 'Unknown' : s.connection ? states[s.connection.state] ?? 'Unknown' : 'Not sharing'}</span></td>
             <td><span className={s.summary.pendingChecks ? 'observation-roster__count' : ''}>{s.summary.pendingChecks}</span></td>
             <td><button className="observation-roster__expand" type="button" aria-expanded={expanded === s.id}
               aria-controls={`observation-detail-${s.id}`} aria-label={`${expanded === s.id ? 'Hide' : 'Show'} details for ${s.name}`}

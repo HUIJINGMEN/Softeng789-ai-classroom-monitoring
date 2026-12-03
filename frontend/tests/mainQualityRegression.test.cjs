@@ -68,6 +68,22 @@ test('navigation badges preserve administrator totals and teacher-selected-sessi
   assert.equal(teacher.find(x => x.page === 'events').count, '1');
   assert(admin.some(x => x.page === 'payments'));
   assert(!teacher.some(x => x.page === 'payments'));
+  // Reports are Admin-only in the role access map: teachers get no Reports entry.
+  assert(admin.some(x => x.page === 'reports'));
+  assert(!teacher.some(x => x.page === 'reports'));
+});
+
+test('teacher pages offer no report entry points', () => {
+  const read = file => require('node:fs').readFileSync(require('node:path').join(__dirname, '../src', file), 'utf8');
+  const classDetail = read('components/MyClassDetail.tsx');
+  assert.doesNotMatch(classDetail, /ClassReportsTab|key: 'reports'/);
+  const mobile = read('components/mobile/MobileConsoleChrome.tsx');
+  const teacherGroups = mobile.slice(mobile.indexOf('const TEACHER_MORE_GROUPS'), mobile.indexOf('];', mobile.indexOf('const TEACHER_MORE_GROUPS')));
+  assert.doesNotMatch(teacherGroups, /'reports'/);
+  const profile = read('pages/StudentProfile.tsx');
+  assert.match(profile, /onPrepareReport=\{isAdmin \? /);
+  assert.match(profile, /loadReportSummaries: isAdmin/);
+  assert.match(read('pages/TeacherApp.tsx'), /if \(!isAdmin && c\.page === 'reports'\) navigate\('dashboard'\)/);
 });
 
 test('shell refactoring retains teacher/admin classes and report-layout boundaries', () => {
@@ -190,15 +206,15 @@ test('secondary theme text remains readable on all three panel surfaces in light
     }
   }
 });
-test('landing video cannot wash out supporting copy even on an entirely white frame', () => {
+test('landing video cannot wash out the headline even on an entirely white frame', () => {
   const css = postcss.parse(fs.readFileSync(path.join(root, 'styles/landing.css'), 'utf8'));
   const scrim = css.nodes.find(n => n.type === 'rule' && n.selector === '.landing__scrim');
   const backdrop = scrim.nodes.find(n => n.prop === 'background').value;
   const stops = [...backdrop.matchAll(/rgba\(6, 6, 5, ([\d.]+)\)/g)].map(match => Number(match[1]));
   assert.equal(stops.length, 3);
   const bg = colour(`rgba(6, 6, 5, ${Math.min(...stops)})`);
-  const copy = css.nodes.find(n => n.type === 'rule' && n.selector === '.landing__copy').nodes.find(n => n.prop === 'color').value;
-  assert(contrast(colour(copy, bg), bg) >= 4.5);
+  const headline = css.nodes.find(n => n.type === 'rule' && n.selector === '.landing__headline').nodes.find(n => n.prop === 'color').value;
+  assert(contrast(colour(headline, bg), bg) >= 4.5);
 });
 
 test('auth supporting copy and placeholders remain readable on the brightest video scrim', () => {

@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import type { FaceEnrollmentPose } from '../types';
-import type { FrameResult } from '../features/webcam-events';
+import type { FrameResult } from '../lib/camera';
 import { RegistrationCaptureHold, registrationGuideSample } from '../lib/registrationCaptureGuide';
 
 export function useRegistrationGuide(videoRef: RefObject<HTMLVideoElement>, stream: MediaStream | null,
-  target: FaceEnrollmentPose | undefined, enabled: boolean, onReady: () => void, resetKey: string) {
+  target: FaceEnrollmentPose | undefined, enabled: boolean, onReady: () => void, resetKey: string, localGuidance = true) {
   const [state, setState] = useState({ message: 'Loading face guide…', progress: 0, available: true });
   const latest = useRef({ target, enabled, onReady, resetKey });
   const frontPitch = useRef<number | null>(null);
@@ -25,6 +25,11 @@ export function useRegistrationGuide(videoRef: RefObject<HTMLVideoElement>, stre
   }
   latest.current = { target, enabled, onReady, resetKey };
   useEffect(() => {
+    if (!localGuidance) {
+      resetFrontBaseline();
+      setState({ message: 'Follow the pose prompt and capture manually. The laboratory service checks each photo.', progress: 0, available: false });
+      return;
+    }
     if (!stream) return;
     let closed = false, worker: Worker | null = null, timer = 0, watchdog = 0;
     let previousTime = -1, previousKey = '', fired = false;
@@ -110,6 +115,6 @@ export function useRegistrationGuide(videoRef: RefObject<HTMLVideoElement>, stre
       closed = true; frontSample.current = null; worker?.terminate(); clearTimeout(timer); clearTimeout(watchdog);
       document.removeEventListener('visibilitychange', visibility);
     };
-  }, [stream, videoRef]);
+  }, [stream, videoRef, localGuidance]);
   return { ...state, prepareFrontCapture, resetFrontBaseline };
 }

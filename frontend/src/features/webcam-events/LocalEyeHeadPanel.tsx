@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { FrameResult } from './cameraSession';
+import type { FrameResult } from '../../lib/camera';
 import { EyeHeadObserver, LOCAL_LIMITS, type Reading } from './eyeHeadModel';
 
 function Readout({ title, reading }: { title: string; reading: Reading }) {

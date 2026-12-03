@@ -77,8 +77,9 @@ function harness() {
       const entry = [...timers].find(([, timer]) => timer.ms === ms);
       assert(entry, 'expected an armed watchdog'); timers.delete(entry[0]); entry[1].fn();
     },
-    render(enabled = true, target = 'front', reset = '') { cursor = 0;
-      const result = module.exports.useRegistrationGuide(videoRef, stream, target, enabled, () => captures.push(target), reset);
+    workerCreated() { return !!worker; },
+    render(enabled = true, target = 'front', reset = '', localGuidance = true) { cursor = 0;
+      const result = module.exports.useRegistrationGuide(videoRef, stream, target, enabled, () => captures.push(target), reset, localGuidance);
       effects.splice(0).forEach(fn => fn()); return result; },
     send(at, data = frame()) { now = at; worker.onmessage({ data: { ...data, timestamp: at } }); },
     stale(at) { now = at; worker.onmessage({ data: { ...frame(), timestamp: at - 600 } }); },
@@ -87,6 +88,14 @@ function harness() {
     unmount() { state.forEach(s => s?.cleanup?.()); return worker.terminated; }
   };
 }
+test('laboratory registration never starts the preserved local pose worker', () => {
+  const h = harness(); h.render(false, 'front', '', false);
+  assert.equal(h.workerCreated(), false);
+  const state = h.render(false, 'front', '', false);
+  assert.equal(state.available, false);
+  assert.match(state.message, /laboratory service/);
+  assert.deepEqual(h.captures, []);
+});
 test('automatic hook fires once per hold, pauses, and requires a new hold for the next pose', () => {
   const h = harness(); h.render();
   for (let at = 100; at <= 1500; at += 200) h.send(at);
@@ -168,7 +177,7 @@ function cameraHarness() {
   const guide = { available: true, progress: 0, message: '',
     prepareFrontCapture() { prepareCount++; return () => { acceptCount++; }; },
     resetFrontBaseline() { resetCount++; } };
-  const props = { captures: [], busy: false, retakeIndex: null, noticeVersion: 'test',
+  const props = { captures: [], busy: false, retakeIndex: null, noticeVersion: 'registration-adult-pilot-v1', visionProvider: 'local',
     onChange(next) { props.captures = next; }, onRetakeChange(index) { props.retakeIndex = index; } };
   const module = { exports: {} };
   const code = bundle('components/auth/RegistrationCamera.tsx', ['../../hooks/useCameraCapture', '../../hooks/useCaptureValidation', '../../hooks/useRegistrationGuide', '../../hooks/useCaptureSound', 'react/jsx-runtime']);
@@ -205,10 +214,10 @@ test('camera turns auto off on guidance failure, including after guidance recove
 
 test('camera commits manual baseline only on acceptance and resets it for front retake and Retake all', async () => {
   const flush = async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); };
-  const h = cameraHarness(); h.render(); h.button('Capture pose manually').props.onClick();
+  const h = cameraHarness(); h.render(); h.button('Capture photo').props.onClick();
   assert.deepEqual(h.counts(), { prepareCount: 1, acceptCount: 0, resetCount: 0 });
   h.resolve(false); await flush(); h.render();
-  h.button('Capture pose manually').props.onClick(); h.resolve(true); await flush();
+  h.button('Capture photo').props.onClick(); h.resolve(true); await flush();
   assert.equal(h.counts().acceptCount, 1);
   h.finishSuccess(); h.render(); h.button('Retake 1').props.onClick();
   assert.equal(h.counts().resetCount, 1);

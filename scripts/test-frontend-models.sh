@@ -62,11 +62,14 @@ STUDENT_OVERVIEW_MODEL_PATH="$TEST_BUILD_DIR/features/student-overview/studentOv
     node --test \
         "$FRONTEND_ROOT/tests/photoAttendance.test.cjs" \
         "$FRONTEND_ROOT/tests/entranceKiosk.test.cjs" \
+        "$FRONTEND_ROOT/tests/kioskCamera.test.cjs" \
         "$FRONTEND_ROOT/tests/attendanceReview.test.cjs" \
         "$FRONTEND_ROOT/tests/captureValidation.test.cjs" \
         "$FRONTEND_ROOT/tests/cameraCapture.test.cjs" \
         "$FRONTEND_ROOT/tests/registrationCaptureGuide.test.cjs" \
+        "$FRONTEND_ROOT/tests/feedbackDictation.test.cjs" \
         "$FRONTEND_ROOT/tests/webcamEvents.test.cjs" \
+        "$FRONTEND_ROOT/tests/caresCameraSession.test.cjs" \
         "$FRONTEND_ROOT/tests/localEyeHead.test.cjs" \
         "$FRONTEND_ROOT/tests/webcamSharing.test.cjs" \
         "$FRONTEND_ROOT/tests/liveVideo.test.cjs" \
@@ -99,6 +102,7 @@ STUDENT_OVERVIEW_MODEL_PATH="$TEST_BUILD_DIR/features/student-overview/studentOv
         "$FRONTEND_ROOT/tests/overallReport.test.cjs" \
         "$FRONTEND_ROOT/tests/classAttendanceModel.test.cjs" \
         "$FRONTEND_ROOT/tests/classScheduleModel.test.cjs" \
+        "$FRONTEND_ROOT/tests/studentScheduleRendering.test.cjs" \
         "$FRONTEND_ROOT/tests/sessionAttendanceModel.test.cjs" \
         "$FRONTEND_ROOT/tests/sessionTime.test.cjs" \
         "$FRONTEND_ROOT/tests/paymentModels.test.cjs" \
@@ -117,6 +121,8 @@ STUDENT_OVERVIEW_MODEL_PATH="$TEST_BUILD_DIR/features/student-overview/studentOv
         "$FRONTEND_ROOT/tests/authSession.test.cjs" \
         "$FRONTEND_ROOT/tests/authContrast.test.cjs" \
         "$FRONTEND_ROOT/tests/accountAccess.test.cjs" \
+        "$FRONTEND_ROOT/tests/studentRegistration.test.cjs" \
+        "$FRONTEND_ROOT/tests/entryPages.test.cjs" \
         "$FRONTEND_ROOT/tests/lessonCreditPanelState.test.cjs" \
         "$FRONTEND_ROOT/tests/paymentReceiptPreview.test.cjs" \
         "$FRONTEND_ROOT/tests/studentOverviewModel.test.cjs" \

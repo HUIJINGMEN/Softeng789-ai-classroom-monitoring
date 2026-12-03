@@ -1,22 +1,26 @@
-import { useId, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import RegistrationCamera from './RegistrationCamera';
-import { IconChevronLeft } from '../icons';
 import { hasRequiredEnrollmentCaptures, REQUIRED_FACE_ENROLLMENT_STEPS } from '../../lib/faceEnrollment';
 import type { FaceEnrollmentCapture } from '../../types';
-import StudentRegistrationProgress from './StudentRegistrationProgress';
+import RegistrationShell from './RegistrationShell';
+import RegistrationPolicy from './RegistrationPolicy';
+import './studentRegistration.css';
+import './authControls.css';
+import { Button } from './untitled-ui/Button';
+import { useAuthFormInteraction } from './authFormInteraction';
 
 interface Props {
   readonly fullName: string;
-  readonly studentNumber: string;
-  readonly classLabels: readonly string[];
   readonly consentGiven: boolean;
   readonly noticeVersion: string;
+  readonly visionProvider?: 'cares' | 'local';
+  readonly localBackup?: boolean;
   readonly onConsentChange: (value: boolean) => void;
   readonly captures: FaceEnrollmentCapture[];
   readonly onCapturesChange: (captures: FaceEnrollmentCapture[]) => void;
   readonly errorMessage: string;
   readonly busy: boolean;
-  readonly onSubmit: (event: FormEvent) => void;
+  readonly onSubmit: (event: FormEvent) => void | Promise<void>;
   readonly onBackToDetails: () => void;
 }
 
@@ -41,10 +45,10 @@ function getCaptureStatus(
 
 export default function StudentFaceRegistrationStep({
   fullName,
-  studentNumber,
-  classLabels,
   consentGiven,
   noticeVersion,
+  visionProvider,
+  localBackup,
   onConsentChange,
   captures,
   onCapturesChange,
@@ -54,78 +58,40 @@ export default function StudentFaceRegistrationStep({
   onBackToDetails
 }: Props) {
   const [retakeIndex, setRetakeIndex] = useState<number | null>(null);
-  const fieldIds = useId();
+  const form = useAuthFormInteraction(busy, async event => {
+    if (retakeIndex !== null) return;
+    await onSubmit(event);
+  });
   const requiredComplete = hasRequiredEnrollmentCaptures(captures);
   const requiredCaptured = REQUIRED_FACE_ENROLLMENT_STEPS.filter((step) =>
     captures.some((capture) => capture.pose === step.pose)
   ).length;
   const remaining = REQUIRED_FACE_ENROLLMENT_STEPS.length - requiredCaptured;
-  const requestedClassLabel = classLabels.length === 1 ? 'class' : 'classes';
   const captureStatus = getCaptureStatus(requiredComplete, requiredCaptured, remaining);
-  const submitLabel = busy ? 'Submitting securely…' : 'Submit for review';
+  const submitLabel = form.busy ? 'Submitting securely…' : 'Submit for review';
 
   return (
     <form
-      className="auth-card auth-card--wide auth-card--registration auth-card--face-step"
-      onSubmit={(event) => {
-        if (retakeIndex !== null) { event.preventDefault(); return; }
-        onSubmit(event);
-      }}
-      aria-busy={busy}
+      className="auth-card auth-card--face-step auth-controls"
+      onSubmit={form.submit}
+      aria-busy={form.busy}
       noValidate
     >
-      <header className="face-step__header">
-        <button
-          type="button"
-          className="auth-card__back face-step__back"
-          onClick={onBackToDetails}
-          disabled={busy}
-          aria-label="Back to account details"
-        >
-          <IconChevronLeft />
-          <span>Account details</span>
-        </button>
-
-        <h2 className="auth-card__title face-step__title">Face enrolment</h2>
-        <div
-          className="face-step__context"
-          aria-label={
-            `${fullName}, student ${studentNumber}, ${classLabels.length} requested ${requestedClassLabel}`
-          }
-        >
-          <strong className="face-step__context-name">{fullName}</strong>
-          <span className="face-step__context-meta">
-            <span>Student ID {studentNumber}</span>
-            <span className="face-step__context-dot" aria-hidden="true" />
-            <span className="face-step__context-classes">
-              {classLabels.length} requested {requestedClassLabel}
-            </span>
-          </span>
-        </div>
-
-        <StudentRegistrationProgress currentStep={2} compact />
+      <RegistrationShell currentStep={3} onPrevious={onBackToDetails} busy={form.busy}>
+      <header className="auth-card__header face-step__header">
+        <h2 className="auth-card__title face-step__title">Take your face photos</h2>
+        <p className="auth-card__sub">
+          Seven quick photos for <strong className="face-step__name">{fullName || 'your account'}</strong>. Your camera stays off until you agree below.
+        </p>
       </header>
 
       <div className="face-step__workspace">
-        <label aria-label="I consent to face enrolment" htmlFor={`${fieldIds}-field-0`} className="face-consent">
-          <input id={`${fieldIds}-field-0`}
-            type="checkbox"
-            checked={consentGiven}
-            onChange={(event) => { setRetakeIndex(null); onConsentChange(event.target.checked); }}
-            disabled={busy}
-          />
-          <span>
-            <strong>I am 18 or older and voluntarily consent to face registration for photo attendance.</strong>
-            <small>Seven photos and face templates are encrypted for administrator review for up to 7 days.
-              Each capture is first sent for a quality check without being saved by that check.
-              Review photos are deleted after approval, rejection or expiry. Approved templates expire 30 days after submission.
-              You can withdraw consent; manual attendance remains available. Face matching does not prove live presence.</small>
-          </span>
-        </label>
+        <RegistrationPolicy kind="face" checked={consentGiven} visionProvider={visionProvider} localBackup={localBackup}
+          onChange={value => { setRetakeIndex(null); onConsentChange(value); }} disabled={form.busy} />
 
         {consentGiven ? (
-          <RegistrationCamera captures={captures} onChange={onCapturesChange} busy={busy}
-            retakeIndex={retakeIndex} onRetakeChange={setRetakeIndex} noticeVersion={noticeVersion} />
+          <RegistrationCamera captures={captures} onChange={onCapturesChange} busy={form.busy}
+            retakeIndex={retakeIndex} onRetakeChange={setRetakeIndex} noticeVersion={noticeVersion} visionProvider={visionProvider} />
         ) : (
           <div className="face-consent-gate">
             <strong>Camera access starts after consent</strong>
@@ -146,15 +112,17 @@ export default function StudentFaceRegistrationStep({
               <span>{retakeIndex === null ? captureStatus.detail : 'Capture a replacement or cancel before submitting.'}</span>
             </span>
           </div>
-          <button
+          <Button color="primary"
             type="submit"
-            className="btn btn--primary auth-form__submit"
-            disabled={busy || !requiredComplete || !consentGiven || retakeIndex !== null}
+            className="auth-form__submit"
+            isLoading={form.busy}
+            isDisabled={!requiredComplete || !consentGiven || retakeIndex !== null}
           >
             {submitLabel}
-          </button>
+          </Button>
         </div>
       </div>
+      </RegistrationShell>
     </form>
   );
 }

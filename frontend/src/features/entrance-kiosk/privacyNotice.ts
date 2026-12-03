@@ -76,7 +76,7 @@ export function kioskPrivacyDetails(settings: KioskPrivacySettings = KIOSK_PRIVA
     {
       label: 'Why',
       text: 'To suggest your name from this class list. Your attendance is recorded only after you confirm your '
-        + 'name. Photos are not used for anything else, including training or improving the face recognition system.'
+        + 'name. In ClassLens, photos are not used for anything else, including training or improving the face recognition system.'
     },
     {
       label: 'Your choice',
@@ -86,8 +86,9 @@ export function kioskPrivacyDetails(settings: KioskPrivacySettings = KIOSK_PRIVA
     {
       label: 'Who can see it',
       text: 'Your teacher sees your attendance record: your name, the time, and present or late. Only '
-        + 'administrators can view a kept photo, to check the check-in it belongs to. Photos are not shared '
-        + 'with anyone else.'
+        + 'administrators can view a kept photo, to check the check-in it belongs to. In laboratory mode, '
+        + 'your capture is sent to the CARES AI service for matching. Laboratory access and retention '
+        + 'arrangements must be confirmed before participant testing.'
     },
     {
       // Mirrors KioskPayloads.finish(): CONFIRMED, BLOCKED_NOT_ENROLLED, and ALREADY_RECORDED with

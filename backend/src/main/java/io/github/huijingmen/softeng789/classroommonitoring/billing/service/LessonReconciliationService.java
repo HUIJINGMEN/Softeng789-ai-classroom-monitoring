@@ -346,13 +346,8 @@ public class LessonReconciliationService {
     }
 
     private boolean covers(StudentLearningEntitlement entitlement, ClassroomSession session) {
-        if (entitlement.getStatus() == LearningEntitlementStatus.CANCELLED) return false;
-        if (entitlement.getPurchaseMode() == CoursePurchaseMode.PAY_PER_LESSON) {
-            return entitlement.getClassroomSession() != null
-                    && entitlement.getClassroomSession().getId().equals(session.getId());
-        }
-        return (entitlement.getValidFrom() == null || !session.getDate().isBefore(entitlement.getValidFrom()))
-                && (entitlement.getValidTo() == null || !session.getDate().isAfter(entitlement.getValidTo()));
+        return entitlement.getStatus() != LearningEntitlementStatus.CANCELLED
+                && LessonEntitlementScope.matches(entitlement, session);
     }
 
     private List<StudentInvoice> invoices(

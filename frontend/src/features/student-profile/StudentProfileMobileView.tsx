@@ -25,7 +25,8 @@ interface Props {
   readonly onBack: () => void;
   readonly onAddFeedback: () => void;
   readonly onAddAccomplishment: () => void;
-  readonly onPrepareReport: () => void;
+  /** Admin only; teachers have no report access. */
+  readonly onPrepareReport?: () => void;
   readonly onReviewAccomplishment: (accomplishment: Accomplishment) => void;
 }
 
@@ -219,15 +220,17 @@ export default function StudentProfileMobileView({
       <section className="student-mobile-profile__actions" aria-label="Student actions">
         <button type="button" className="student-mobile-profile__primary-action" disabled={!student.recordId} onClick={onAddFeedback}>
           <span aria-hidden="true"><IconMessageSquare /></span>
-          <span><strong>Add feedback</strong><small>Write a note for this student’s report</small></span>
+          <span><strong>Add feedback</strong><small>Write a note about this student</small></span>
         </button>
         <div className="student-mobile-profile__secondary-actions">
           <button type="button" disabled={!student.recordId || records.classOptions.length === 0} onClick={onAddAccomplishment}>
             <IconAward /><span>Add achievement</span>
           </button>
-          <button type="button" onClick={onPrepareReport}>
-            <IconClipboardCheck /><span>Export &amp; share</span>
-          </button>
+          {onPrepareReport && (
+            <button type="button" onClick={onPrepareReport}>
+              <IconClipboardCheck /><span>Export &amp; share</span>
+            </button>
+          )}
         </div>
       </section>
 

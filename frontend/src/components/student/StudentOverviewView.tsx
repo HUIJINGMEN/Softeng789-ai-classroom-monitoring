@@ -224,7 +224,7 @@ export default function StudentOverviewView({
           <strong>{profile?.program ?? '—'}</strong>
         </div>
         <div>
-          <span>University email</span>
+          <span>Email</span>
           <strong>{profile?.email ?? user.email}</strong>
         </div>
       </section>

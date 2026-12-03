@@ -4,10 +4,10 @@ import unittest
 import httpx
 from pydantic import ValidationError
 
-from app.config.settings import LlmRuntime, PrivateLlmSettings
-from app.models.payment_message import PaymentMessageRequest, PaymentMessageTone
-from app.providers.openai_payment_message import OpenAICompatiblePaymentMessageGenerator
-from app.services.payment_message import InvalidPaymentMessage, PaymentMessageProviderUnavailable
+from app.text_ai.settings import LlmRuntime, PrivateLlmSettings
+from app.text_ai.schemas.payment_message import PaymentMessageRequest, PaymentMessageTone
+from app.text_ai.providers.openai_compatible_payment_message import OpenAICompatiblePaymentMessageGenerator
+from app.text_ai.payment_message_contracts import InvalidPaymentMessage, PaymentMessageProviderUnavailable
 
 
 class OpenAICompatiblePaymentMessageGeneratorTest(unittest.TestCase):

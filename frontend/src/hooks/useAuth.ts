@@ -23,7 +23,9 @@ export function useAuth() {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [restoring, setRestoring] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [failure, setFailure] = useState<{ message: string; code?: string }>({ message: '' });
+  const error = failure.message;
+  const setError = useCallback((message: string, code?: string) => setFailure({ message, code }), []);
 
   const clearSession = useCallback(() => {
     sessionRevision.current++;
@@ -62,7 +64,7 @@ export function useAuth() {
       } catch (cause) {
         if (revision === sessionRevision.current) {
           clearSession();
-          if (!(cause instanceof ApiError && cause.status === 401)) setError(apiMessage(cause));
+          if (!(cause instanceof ApiError && cause.status === 401)) setError(apiMessage(cause), cause instanceof ApiError ? cause.code : undefined);
         }
       }
     }
@@ -106,7 +108,7 @@ export function useAuth() {
         notifyOtherTabs('login');
         return true;
       } catch (err) {
-        if (revision === sessionRevision.current) setError(apiMessage(err));
+        if (revision === sessionRevision.current) setError(apiMessage(err), err instanceof ApiError ? err.code : undefined);
         return false;
       } finally {
         if (revision === sessionRevision.current) setBusy(false);
@@ -129,7 +131,7 @@ export function useAuth() {
         notifyOtherTabs('login');
         return registered;
       } catch (err) {
-        if (revision === sessionRevision.current) setError(apiMessage(err));
+        if (revision === sessionRevision.current) setError(apiMessage(err), err instanceof ApiError ? err.code : undefined);
         return null;
       } finally {
         if (revision === sessionRevision.current) setBusy(false);
@@ -150,7 +152,7 @@ export function useAuth() {
         notifyOtherTabs('login');
         return true;
       } catch (err) {
-        if (revision === sessionRevision.current) setError(apiMessage(err));
+        if (revision === sessionRevision.current) setError(apiMessage(err), err instanceof ApiError ? err.code : undefined);
         return false;
       } finally {
         if (revision === sessionRevision.current) setBusy(false);
@@ -206,6 +208,7 @@ export function useAuth() {
     restoring,
     busy,
     error,
+    errorCode: failure.code,
     login,
     registerStudent,
     registerTeacher,

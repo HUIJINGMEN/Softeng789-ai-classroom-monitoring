@@ -1,21 +1,26 @@
 import './registrationFace.css';
-import type { FormEvent } from 'react';
-import PasswordField from '../PasswordField';
-import SelectMenu from '../SelectMenu';
+import './studentRegistration.css';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import AuthPasswordField, { newPasswordHint } from './AuthPasswordField';
 import { IconChevronLeft } from '../icons';
-import type { PublicClassSummaryApiResponse } from '../../lib/classAdminApi';
-import { STUDENT_LEVEL_OPTIONS } from '../../lib/studentLevels';
-import type { StudentLevel, UserRole } from '../../types';
-import RegistrationCourseSelector from './RegistrationCourseSelector';
+import type { UserRole } from '../../types';
+import ParentContactFields from './ParentContactFields';
+import RegistrationPolicy from './RegistrationPolicy';
+import RegistrationShell from './RegistrationShell';
+import RegistrationStudentId from './RegistrationStudentId';
+import type { StudentNumberStatus } from '../../hooks/useStudentNumberReservation';
+import { parentContactIssue, type ParentContactDraft } from './studentRegistrationModel';
+import { Input } from './untitled-ui/Input';
+import { Button } from './untitled-ui/Button';
+import { useAuthFormInteraction } from './authFormInteraction';
+import AuthFormMessage from './AuthFormMessage';
+import { passwordIssue } from '../../features/account-access/accountLinkModel';
+import { isEmailAddress } from '../../lib/emailAddress';
+import './authControls.css';
 
-interface Props {
-  readonly attendanceMode: "MANUAL" | "FACE";
-  readonly onAttendanceModeChange: (mode: "MANUAL" | "FACE") => void;
-  readonly faceEnabled: boolean;
+/** Fields both registration forms use. */
+interface SharedFields {
   readonly verifiedEmail?: boolean;
-  readonly role: UserRole;
-  readonly onSwitchRole: (role: UserRole) => void;
-
   readonly email: string;
   readonly onEmailChange: (value: string) => void;
   readonly password: string;
@@ -25,259 +30,240 @@ interface Props {
   readonly showPassword: boolean;
   readonly onToggleShowPassword: () => void;
 
-  readonly fullName: string;
-  readonly onFullNameChange: (value: string) => void;
-  readonly studentNumber: string;
-  readonly onStudentNumberChange: (value: string) => void;
-  readonly level: StudentLevel;
-  readonly onLevelChange: (value: StudentLevel) => void;
-  readonly classes: readonly PublicClassSummaryApiResponse[];
-  readonly classesLoading: boolean;
-  readonly classesError: string;
-  readonly selectedClassIds: readonly string[];
-  readonly onClassSelectionChange: (ids: string[]) => void;
-
-  readonly staffNumber: string;
-  readonly onStaffNumberChange: (value: string) => void;
-  readonly teacherName: string;
-  readonly onTeacherNameChange: (value: string) => void;
-
   readonly errorMessage: string;
   readonly busy: boolean;
-  readonly onSubmit: (event: FormEvent) => void;
+  readonly onSubmit: (event: FormEvent) => void | Promise<void>;
   readonly onSwitchToLogin: () => void;
   readonly onBack?: () => void;
 }
 
-export default function RegisterForm({
-  attendanceMode, onAttendanceModeChange, faceEnabled,
-  verifiedEmail = false,
-  role,
-  onSwitchRole,
-  email,
-  onEmailChange,
-  password,
-  onPasswordChange,
-  confirmPassword,
-  onConfirmPasswordChange,
-  showPassword,
-  onToggleShowPassword,
-  fullName,
-  onFullNameChange,
-  studentNumber,
-  onStudentNumberChange,
-  level,
-  onLevelChange,
-  classes,
-  classesLoading,
-  classesError,
-  selectedClassIds,
-  onClassSelectionChange,
-  staffNumber,
-  onStaffNumberChange,
-  teacherName,
-  onTeacherNameChange,
-  errorMessage,
-  busy,
-  onSubmit,
-  onSwitchToLogin,
-  onBack
-}: Props) {
-  const isStudent = role === 'student';
-  let submitLabel = isStudent ? (attendanceMode === 'FACE' ? 'Continue to webcam captures' : 'Submit for admin approval') : 'Activate staff account';
-  if (busy) submitLabel = 'Creating account…';
+interface StudentFields extends SharedFields {
+  readonly faceEnabled: boolean;
+  readonly faceOptionsLoading?: boolean;
+  readonly faceOptionsError?: string;
+  readonly onRetryFaceOptions?: () => void;
+  readonly visionProvider?: 'cares' | 'local';
+  /** CARES with an encrypted local backup template (`CV_FALLBACK_PROVIDER=local`). */
+  readonly localBackup?: boolean;
+  readonly faceConsent: boolean;
+  readonly onFaceConsentChange: (value: boolean) => void;
+  readonly contactPolicyAccepted: boolean;
+  readonly onContactPolicyChange: (value: boolean) => void;
+  readonly parentContacts: readonly ParentContactDraft[];
+  readonly onParentContactsChange: (contacts: ParentContactDraft[]) => void;
+  readonly onCheckAccountDetails: () => boolean;
+  readonly onSwitchRole: (role: UserRole) => void;
+
+  readonly fullName: string;
+  readonly studentNumber: string;
+  /** The school student ID is reserved by the server when the form opens. */
+  readonly studentNumberStatus?: StudentNumberStatus;
+  readonly onRetryStudentNumber?: () => void;
+  readonly onFullNameChange: (value: string) => void;
+}
+
+interface StaffFields extends SharedFields {
+  readonly staffNumber: string;
+  readonly onStaffNumberChange: (value: string) => void;
+  readonly teacherName: string;
+  readonly onTeacherNameChange: (value: string) => void;
+}
+
+type Props = StudentFields & StaffFields & { readonly role: UserRole };
+
+type Section = 'account' | 'contacts';
+
+const STUDENT_COPY: Record<Section, { title: string; sub: string }> = {
+  account: {
+    title: 'Create your student account',
+    sub: 'Your school approves new accounts before you can sign in.'
+  },
+  contacts: {
+    title: 'Parent or guardian',
+    sub: 'Add a phone number and email for at least one parent or guardian.'
+  }
+};
+
+/** An empty field reports `missing`; a filled one reports what `wrong` finds. */
+function fieldError(value: string, missing: string | undefined, wrong: () => string | undefined) {
+  return value ? wrong() : missing;
+}
+
+export default function RegisterForm(props: Props) {
+  return props.role === 'student' ? <StudentRegisterForm {...props} /> : <StaffActivationForm {...props} />;
+}
+
+function StudentRegisterForm({
+  faceEnabled, visionProvider, localBackup, faceConsent, onFaceConsentChange,
+  faceOptionsLoading = false, faceOptionsError = '', onRetryFaceOptions,
+  contactPolicyAccepted, onContactPolicyChange, parentContacts, onParentContactsChange,
+  onCheckAccountDetails, verifiedEmail = false, onSwitchRole,
+  email, onEmailChange, password, onPasswordChange, confirmPassword, onConfirmPasswordChange,
+  showPassword, onToggleShowPassword, fullName, onFullNameChange, studentNumber,
+  studentNumberStatus = 'ready', onRetryStudentNumber,
+  errorMessage, busy, onSubmit, onSwitchToLogin, onBack
+}: StudentFields) {
+  const [section, setSection] = useState<Section>('account');
+  const [activeContactId, setActiveContactId] = useState<string>();
+  const [contactsAttempted, setContactsAttempted] = useState(false);
+  const title = useRef<HTMLHeadingElement>(null);
+
+  // Moving between steps hands focus to the new heading so keyboard and screen-reader users land at its top.
+  useEffect(() => {
+    title.current?.focus();
+  }, [section]);
+
+  const continueToContacts = () => {
+    if (onCheckAccountDetails()) setSection('contacts');
+  };
+  const handleSubmit = async (event: FormEvent) => {
+    if (section === 'account') {
+      event.preventDefault(); continueToContacts(); return;
+    }
+    if (!onCheckAccountDetails()) {
+      event.preventDefault(); setSection('account'); return;
+    }
+    setContactsAttempted(true);
+    const invalid = parentContacts.find(contact => parentContactIssue([contact]));
+    if (invalid) setActiveContactId(invalid.id);
+    await onSubmit(event);
+  };
+  const form = useAuthFormInteraction(busy, handleSubmit);
+  // Missing values are reported only after Continue; a value that is present but wrong is reported on blur.
+  const nameError = form.submitted && !fullName.trim() ? 'Enter your full name.' : undefined;
+  const emailError = fieldError(email.trim(), form.submitted ? 'Enter your email address.' : undefined,
+    () => form.showIssue('email') && !isEmailAddress(email.trim()) ? 'Enter a valid email address.' : undefined);
+  const passwordError = fieldError(password, form.submitted ? 'Enter a password.' : undefined,
+    () => form.showIssue('password') && passwordIssue(password, password) ? newPasswordHint(password) : undefined);
+  const confirmationError = fieldError(confirmPassword, form.submitted && password ? 'Confirm your password.' : undefined,
+    () => form.showIssue('confirmation') && password !== confirmPassword ? 'Passwords do not match.' : undefined);
+
+  const copy = STUDENT_COPY[section];
+  const accountHasErrors = !!(nameError || emailError || passwordError || confirmationError);
+  const error = <AuthFormMessage message={section === 'account' && accountHasErrors ? undefined : errorMessage} />;
 
   return (
-    <form
-      className={`auth-card auth-card--wide${role === 'student' ? ' auth-card--registration' : ''}`}
-      onSubmit={onSubmit}
-      aria-busy={busy}
-      noValidate
-    >
-      {onBack && (
-        <button type="button" className="auth-card__back" onClick={onBack}>
-          <IconChevronLeft />
-          <span>Back to home</span>
-        </button>
-      )}
-      <h2 className="auth-card__title">
-        {role === 'student' ? 'Create your student account' : 'Activate your staff account'}
-      </h2>
-      {role === 'student' ? (
-        <p className="auth-card__sub">Choose your attendance method. Both options require administrator approval before you can use your account.</p>
-      ) : (
-        <p className="auth-card__sub">Your email is verified. Confirm your staff details and choose a password.</p>
-      )}
+    <form className="auth-card auth-card--wide auth-card--registration registration-details auth-controls" data-section={section}
+      onSubmit={form.submit} aria-busy={form.busy} noValidate>
+      <RegistrationShell currentStep={section === 'account' ? 1 : 2} onExit={onBack} busy={form.busy}>
+        <header className="auth-card__header">
+          <h2 className="auth-card__title" ref={title} tabIndex={-1}>{copy.title}</h2>
+          <p className="auth-card__sub">{copy.sub}</p>
+        </header>
 
-      {!verifiedEmail && <div className="role-toggle">
-        <button
-          type="button"
-          className={`role-toggle__btn${role === 'student' ? ' role-toggle__btn--on' : ''}`}
-          onClick={() => onSwitchRole('student')}
-          aria-pressed={role === 'student'}
-        >
-          <span className="role-toggle__label">Student</span>
-          <span className="role-toggle__hint">Track your attendance</span>
-        </button>
-        <button
-          type="button"
-          className={`role-toggle__btn${role === 'teacher' ? ' role-toggle__btn--on' : ''}`}
-          onClick={() => onSwitchRole('teacher')}
-          aria-pressed={role === 'teacher'}
-        >
-          <span className="role-toggle__label">Teacher</span>
-          <span className="role-toggle__hint">Run classroom sessions</span>
-        </button>
-      </div>}
-
-      <div className="auth-form">
-        {role === 'student' ? (
-          <>
-            <div className="auth-form__grid">
-              <label className="field">
-                Full name
-                <input
-                  value={fullName}
-                  onChange={(event) => onFullNameChange(event.target.value)}
-                  placeholder="Ana Ngata"
-                  autoComplete="name"
-                  required
-                />
-              </label>
-              <label className="field">
-                Student ID
-                <input
-                  value={studentNumber}
-                  onChange={(event) => onStudentNumberChange(event.target.value)}
-                  placeholder="123456789"
-                  required
-                />
-              </label>
-              <label className="field">
-                University email
-                <input
-                  type="email"
-                  readOnly={verifiedEmail}
-                  value={email}
-                  onChange={(event) => onEmailChange(event.target.value)}
-                  placeholder="ana.ngata@aucklanduni.ac.nz"
-                  autoComplete="email"
-                  required
-                />
-              </label>
-              <label className="field">
-                Level
-                <SelectMenu
-                  value={level}
-                  options={STUDENT_LEVEL_OPTIONS}
-                  onChange={onLevelChange}
-                  ariaLabel="Level"
-                />
-              </label>
-              <fieldset className="field field--wide registration-attendance-choice" disabled={busy}>
-                <legend>Attendance method</legend>
-                <label><input type="radio" name="attendance-method" checked={attendanceMode === 'MANUAL'} onChange={() => onAttendanceModeChange('MANUAL')} /> Manual attendance — no face photos required</label>
-                <label><input type="radio" name="attendance-method" checked={attendanceMode === 'FACE'} disabled={!faceEnabled} onChange={() => onAttendanceModeChange('FACE')} /> Face attendance — seven webcam captures, optional adult volunteer pilot</label>
-                {!faceEnabled && <small>Face registration is currently unavailable. You can apply with manual attendance.</small>}
-              </fieldset>
-              <RegistrationCourseSelector
-                classes={classes}
-                loading={classesLoading}
-                error={classesError}
-                selectedClassIds={selectedClassIds}
-                onSelectionChange={onClassSelectionChange}
-              />
-              <PasswordField
-                label="Password"
-                value={password}
-                onChange={onPasswordChange}
-                show={showPassword}
-                onToggleShow={onToggleShowPassword}
-                autoComplete="new-password"
-                placeholder="At least 8 characters"
-              />
-              <label className="field">
-                Confirm password
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  autoComplete="new-password"
-                  value={confirmPassword}
-                  onChange={(event) => onConfirmPasswordChange(event.target.value)}
-                  placeholder="Repeat password"
-                  required
-                />
-              </label>
-            </div>
-          </>
-        ) : (
-          <div className="auth-form__grid">
-            <label className="field field--wide">
-              Full name
-              <input
-                value={teacherName}
-                onChange={(event) => onTeacherNameChange(event.target.value)}
-                placeholder="Dr. Dana Kessler"
-                autoComplete="name"
-                required
-              />
-            </label>
-            <label className="field">
-              Staff ID
-              <input
-                value={staffNumber}
-                onChange={(event) => onStaffNumberChange(event.target.value)}
-                placeholder="STAFF-0142"
-                required
-              />
-            </label>
-            <label className="field">
-              University email
-              <input
-                type="email"
-                readOnly={verifiedEmail}
-                value={email}
-                onChange={(event) => onEmailChange(event.target.value)}
-                placeholder="dana.kessler@auckland.ac.nz"
-                autoComplete="email"
-                required
-              />
-            </label>
-            <PasswordField
-              label="Password"
-              value={password}
-              onChange={onPasswordChange}
-              show={showPassword}
-              onToggleShow={onToggleShowPassword}
-              autoComplete="new-password"
-              placeholder="At least 8 characters"
-            />
-            <label className="field">
-              Confirm password
-              <input
-                type={showPassword ? 'text' : 'password'}
-                autoComplete="new-password"
-                value={confirmPassword}
-                onChange={(event) => onConfirmPasswordChange(event.target.value)}
-                placeholder="Repeat password"
-                required
-              />
-            </label>
+        <section className="auth-form registration-account" aria-label="Your account" hidden={section !== 'account'}>
+          <RegistrationStudentId value={studentNumber} status={studentNumberStatus} onRetry={onRetryStudentNumber} />
+          <Input label="Full name" name="fullName" value={fullName} onChange={onFullNameChange}
+            autoComplete="name" isDisabled={form.busy} isRequired
+            onBlur={() => form.touch('name')} error={nameError} />
+          <Input label="Email" name="email" type="email" isReadOnly={verifiedEmail} value={email}
+            onChange={onEmailChange} placeholder="you@example.com" autoComplete="email"
+            autoCapitalize="none" spellCheck={false} isDisabled={form.busy} isRequired
+            hint={verifiedEmail ? undefined : 'Use your own email, not a parent’s.'}
+            onBlur={() => form.touch('email')} error={emailError} />
+          <div className="registration-pair">
+            <AuthPasswordField label="Password" value={password} onChange={onPasswordChange}
+              show={showPassword} onToggleShow={onToggleShowPassword} autoComplete="new-password"
+              disabled={form.busy} onBlur={() => form.touch('password')} error={passwordError} />
+            <Input label="Confirm password" name="confirmPassword" type={showPassword ? 'text' : 'password'}
+              autoComplete="new-password" value={confirmPassword} onChange={onConfirmPasswordChange}
+              isDisabled={form.busy} isRequired onBlur={() => form.touch('confirmation')} error={confirmationError} />
           </div>
-        )}
+          <div className="registration-actions">
+            <Button type="submit" color="primary" className="auth-form__submit" isDisabled={form.busy}>
+              Continue
+            </Button>
+          </div>
+          {section === 'account' && error}
+        </section>
 
-        {errorMessage && <div className="form-error" role="alert">{errorMessage}</div>}
+        <section className="auth-form registration-contact-section" aria-label="Parent or guardian and consent"
+          hidden={section !== 'contacts'}>
+          <ParentContactFields contacts={parentContacts} onChange={onParentContactsChange} disabled={form.busy} showErrors={contactsAttempted}
+            activeContactId={activeContactId} onActiveContactChange={setActiveContactId} />
+          <div className="registration-policies" role="group" aria-label="Agreements">
+            <RegistrationPolicy kind="face" checked={faceConsent} onChange={onFaceConsentChange}
+              disabled={form.busy} visionProvider={visionProvider} localBackup={localBackup} />
+            <RegistrationPolicy kind="contacts" checked={contactPolicyAccepted} onChange={onContactPolicyChange} disabled={form.busy} />
+          </div>
+          {faceOptionsLoading ? <p className="registration-unavailable" role="status">Checking face registration availability…</p>
+            : faceOptionsError ? <div className="registration-unavailable" role="alert">
+              <p>{faceOptionsError}</p>
+              <Button onPress={onRetryFaceOptions} isDisabled={form.busy}>Try again</Button>
+            </div>
+              : !faceEnabled && <p className="registration-unavailable" role="status">AI face registration is currently unavailable. Please try again later or contact the school.</p>}
+          <div className="registration-actions registration-actions--split">
+            <Button className="registration-actions__back" onPress={() => setSection('account')} isDisabled={form.busy}>
+              <IconChevronLeft /><span>Back</span>
+            </Button>
+            <Button type="submit" color="primary" className="auth-form__submit" isLoading={form.busy}
+              isDisabled={faceOptionsLoading || !faceEnabled || !!faceOptionsError}>
+              {form.busy ? 'Creating account…' : faceOptionsLoading ? 'Checking availability…' : 'Continue to face photos'}
+            </Button>
+          </div>
+          {section === 'contacts' && error}
+        </section>
 
-        <button type="submit" className="btn btn--primary auth-form__submit" disabled={busy}>
-          {submitLabel}
-        </button>
+        <footer className="auth-card__footer registration-footer">
+          <p className="auth-card__switch">
+            Have an account?{' '}
+            <Button color="link-gray" onPress={onSwitchToLogin} isDisabled={form.busy}>Sign in</Button>
+          </p>
+          {!verifiedEmail && <p className="auth-card__switch">
+            Staff member?{' '}
+            <Button color="link-gray" onPress={() => onSwitchRole('teacher')} isDisabled={form.busy}>Activate your account</Button>
+          </p>}
+        </footer>
+      </RegistrationShell>
+    </form>
+  );
+}
+
+function StaffActivationForm({
+  verifiedEmail = false, email, onEmailChange, password, onPasswordChange, confirmPassword, onConfirmPasswordChange,
+  showPassword, onToggleShowPassword, staffNumber, onStaffNumberChange, teacherName, onTeacherNameChange,
+  errorMessage, busy, onSubmit, onSwitchToLogin, onBack
+}: StaffFields) {
+  const form = useAuthFormInteraction(busy, onSubmit);
+  const nameError = form.showIssue('name') && !teacherName.trim() ? 'Enter your full name.' : undefined;
+  const staffError = form.showIssue('staff') && !staffNumber.trim() ? 'Enter your staff ID.' : undefined;
+  const emailError = form.showIssue('email') && !email.trim() ? 'Enter your work email.' : undefined;
+  const passwordError = form.showIssue('password') ? passwordIssue(password, password) || undefined : undefined;
+  const confirmationError = form.showIssue('confirmation') && password !== confirmPassword ? 'Passwords do not match.' : undefined;
+  return (
+    <form className="auth-card auth-controls" onSubmit={form.submit} aria-busy={form.busy} noValidate>
+      {onBack && <Button color="link-gray" className="auth-card__back" onPress={onBack} isDisabled={form.busy}>
+        <IconChevronLeft /><span>Back to home</span>
+      </Button>}
+      <header className="auth-card__header">
+        <h2 className="auth-card__title">Activate your staff account</h2>
+        <p className="auth-card__sub">Your email is verified. Confirm your staff details and choose a password.</p>
+      </header>
+      <div className="auth-form">
+        <Input label="Full name" name="fullName" value={teacherName} onChange={onTeacherNameChange}
+          autoComplete="name" isRequired isDisabled={form.busy} error={nameError} onBlur={() => form.touch('name')} />
+        <Input label="Staff ID" name="staffNumber" value={staffNumber} onChange={onStaffNumberChange}
+          placeholder="STAFF-0142" isRequired isDisabled={form.busy} error={staffError} onBlur={() => form.touch('staff')} />
+        <Input label="Work email" name="email" type="email" isReadOnly={verifiedEmail} value={email}
+          onChange={onEmailChange} placeholder="you@school.org" autoComplete="email" isRequired
+          isDisabled={form.busy} error={emailError} onBlur={() => form.touch('email')} />
+        <AuthPasswordField label="Password" value={password} onChange={onPasswordChange}
+          show={showPassword} onToggleShow={onToggleShowPassword} autoComplete="new-password"
+          disabled={form.busy} error={passwordError} onBlur={() => form.touch('password')} />
+        <Input label="Confirm password" name="confirmPassword" type={showPassword ? 'text' : 'password'}
+          autoComplete="new-password" value={confirmPassword} onChange={onConfirmPasswordChange} isRequired
+          isDisabled={form.busy} error={confirmationError} onBlur={() => form.touch('confirmation')} />
+        <AuthFormMessage message={nameError || staffError || emailError || passwordError || confirmationError ? undefined : errorMessage} />
+        <Button type="submit" color="primary" className="auth-form__submit" isLoading={form.busy}>
+          {form.busy ? 'Creating account…' : 'Activate staff account'}
+        </Button>
       </div>
-
-      <div className="auth-card__switch">
-        Already have an account?{' '}
-        <button type="button" onClick={onSwitchToLogin}>
-          Sign in
-        </button>
-      </div>
+      <footer className="auth-card__footer">
+        <p className="auth-card__switch">
+          Already have an account?{' '}
+          <Button color="link-gray" onPress={onSwitchToLogin} isDisabled={form.busy}>Sign in</Button>
+        </p>
+      </footer>
     </form>
   );
 }

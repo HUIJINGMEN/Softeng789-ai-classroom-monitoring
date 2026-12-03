@@ -1,7 +1,8 @@
 import { useDialogFocus } from '../../hooks/useDialogFocus';
-import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 import { apiMessage } from '../../lib/apiClient';
 import { prepareFeedbackPhoto } from '../../lib/imageCompression';
+import { FeedbackVoiceInput, useFeedbackDictation } from '../../features/feedback-dictation';
 import {
   createProgressReport,
   recognizeStudent,
@@ -33,6 +34,8 @@ interface Props {
   readonly onSaved: (studentName: string) => void;
 }
 
+const FEEDBACK_CHARACTER_LIMIT = 500;
+
 export default function TeacherCaptureFlow({ initialFile, classes, defaultClassId, onClassSelected, onClose, onSaved }: Props) {
   const [courseOfferingId, setCourseOfferingId] = useState(defaultClassId || classes[0]?.courseOfferingId || '');
   const [photo, setPhoto] = useState<Blob | null>(null);
@@ -41,6 +44,8 @@ export default function TeacherCaptureFlow({ initialFile, classes, defaultClassI
   const [studentId, setStudentId] = useState('');
   const [choosingStudent, setChoosingStudent] = useState(false);
   const [comment, setComment] = useState('');
+  const voice = useFeedbackDictation(setComment);
+  const lengthHintId = useId();
   const [stage, setStage] = useState<'preparing' | 'recognizing' | 'ready'>('preparing');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -111,7 +116,9 @@ export default function TeacherCaptureFlow({ initialFile, classes, defaultClassI
     onClassSelected(firstClassId);
   }, [classes, courseOfferingId, onClassSelected]);
 
-  const valid = useMemo(() => Boolean(photo && courseOfferingId && studentId && comment.trim()), [photo, courseOfferingId, studentId, comment]);
+  // Keep a long transcript intact for editing rather than silently cutting off what the teacher said.
+  const overLimit = comment.length > FEEDBACK_CHARACTER_LIMIT;
+  const valid = Boolean(photo && courseOfferingId && studentId && comment.trim() && !overLimit && !voice.active);
 
   const selectClass = (id: string) => {
     setCourseOfferingId(id);
@@ -147,7 +154,7 @@ export default function TeacherCaptureFlow({ initialFile, classes, defaultClassI
         <main className="teacher-capture__body">
           <section className="teacher-capture__photo">
             {preview ? <img src={preview} alt="Classroom capture for feedback" /> : <div className="teacher-capture__photo-placeholder">Preparing photo…</div>}
-            <button type="button" onClick={() => retakeRef.current?.click()}>Retake</button>
+            <button type="button" disabled={voice.active || saving} onClick={() => retakeRef.current?.click()}>Retake</button>
             <input ref={retakeRef} type="file" accept="image/*" capture="environment" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void processPhoto(file); }} />
           </section>
 
@@ -158,7 +165,7 @@ export default function TeacherCaptureFlow({ initialFile, classes, defaultClassI
             </div>
             <label className="teacher-capture__field">
               <span>Class</span>
-              <select value={courseOfferingId} onChange={(event) => selectClass(event.target.value)}>
+              <select value={courseOfferingId} disabled={voice.active || saving} onChange={(event) => selectClass(event.target.value)}>
                 {classes.length === 0 && <option value="">No available classes</option>}
                 {classes.map((item) => <option key={item.courseOfferingId} value={item.courseOfferingId}>{item.label}</option>)}
               </select>
@@ -177,6 +184,7 @@ export default function TeacherCaptureFlow({ initialFile, classes, defaultClassI
               <button
                 type="button"
                 className="teacher-capture__change-student"
+                disabled={voice.active || saving}
                 onClick={() => setChoosingStudent(true)}
               >
                 Not the right student? <strong>Change</strong>
@@ -187,7 +195,7 @@ export default function TeacherCaptureFlow({ initialFile, classes, defaultClassI
                 <select
                   value={studentId}
                   onChange={(event) => setStudentId(event.target.value)}
-                  disabled={!selectedClass || stage !== 'ready'}
+                  disabled={!selectedClass || stage !== 'ready' || voice.active || saving}
                 >
                   <option value="">Select a student</option>
                   {selectedClass?.students.map((student) => (
@@ -197,11 +205,20 @@ export default function TeacherCaptureFlow({ initialFile, classes, defaultClassI
               </label>
             )}
 
-            <label className="teacher-capture__field teacher-capture__field--feedback">
-              <span>Feedback for the report</span>
-              <textarea maxLength={500} rows={4} value={comment} onChange={(event) => setComment(event.target.value)} placeholder="What did you observe? Keep it clear and useful for the report." />
-              <small>{comment.length}/500</small>
-            </label>
+            <div className="teacher-capture__field">
+              <label htmlFor={`${lengthHintId}-comment`} className="feedback-editor__label">Feedback for the report</label>
+              <FeedbackVoiceInput voice={voice} disabled={saving || (!voice.active && comment.length >= FEEDBACK_CHARACTER_LIMIT)}
+                counter={<small id={lengthHintId} className="feedback-editor__count" data-over-limit={overLimit}>
+                  {comment.length}/{FEEDBACK_CHARACTER_LIMIT}
+                </small>}>
+                <textarea id={`${lengthHintId}-comment`} maxLength={FEEDBACK_CHARACTER_LIMIT} rows={4} value={comment}
+                  aria-describedby={overLimit ? `${lengthHintId} ${lengthHintId}-error` : lengthHintId} aria-invalid={overLimit || undefined}
+                  onChange={(event) => setComment(event.target.value)} placeholder="What did you observe? Keep it clear and useful for the report." />
+              </FeedbackVoiceInput>
+              {overLimit && <p id={`${lengthHintId}-error`} className="feedback-editor__notice feedback-editor__notice--error">
+                Shorten the feedback before submitting.
+              </p>}
+            </div>
             {error && <div className="teacher-capture__error" role="alert">{error}</div>}
           </section>
         </main>

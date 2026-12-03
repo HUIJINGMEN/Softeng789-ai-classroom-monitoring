@@ -132,7 +132,7 @@ export default function AddStudentModal({ isAdmin, onClose, onCreated }: Props) 
             <input value={studentNumber} onChange={(event) => setStudentNumber(event.target.value)} autoComplete="off" required />
           </label>
           <label className="field">
-            <span>University email</span>
+            <span>Email</span>
             <input type="email" value={universityEmail} onChange={(event) => setUniversityEmail(event.target.value)} autoComplete="email" required />
           </label>
           <label className="field">

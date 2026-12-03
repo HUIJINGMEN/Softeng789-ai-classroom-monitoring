@@ -17,6 +17,8 @@ import type {
 
 interface UseStudentProfileRecordsOptions {
   studentRecordId?: string;
+  /** Report summaries are Admin-only; teachers never request them. */
+  loadReportSummaries: boolean;
   showToast: (message: string) => void;
   onAccomplishmentUpdated: (accomplishment: Accomplishment) => void;
 }
@@ -32,6 +34,7 @@ export interface StudentFeedbackInput {
  */
 export function useStudentProfileRecords({
   studentRecordId,
+  loadReportSummaries,
   showToast,
   onAccomplishmentUpdated
 }: UseStudentProfileRecordsOptions) {
@@ -83,7 +86,7 @@ export function useStudentProfileRecords({
 
   const refreshSummaries = useCallback(async () => {
     const requestId = ++summariesRequestRef.current;
-    if (!studentRecordId) {
+    if (!studentRecordId || !loadReportSummaries) {
       setSummaries([]);
       return;
     }
@@ -93,7 +96,7 @@ export function useStudentProfileRecords({
     } catch (error) {
       if (requestId === summariesRequestRef.current) showToast(apiMessage(error));
     }
-  }, [showToast, studentRecordId]);
+  }, [loadReportSummaries, showToast, studentRecordId]);
 
   const refreshAccomplishments = useCallback(async () => {
     const requestId = ++accomplishmentsRequestRef.current;

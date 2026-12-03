@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { apiMessage } from '../../lib/apiClient';
-import { createCameraSession, type FrameResult } from '../webcam-events';
+import type { FrameResult } from '../../lib/camera';
+import { createKioskCameraSession } from './kioskCamera';
 import { cancelAttempt, confirmCandidate, getDevice, submitCapture } from './api';
 import { captureVideoFrame } from './kioskCapture';
 import {
@@ -24,7 +25,7 @@ export type KioskCameraState = 'idle' | 'starting' | 'running' | 'failed';
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 /**
- * Device-side kiosk loop: local presence → one capture → candidates → self-confirmation → reset.
+ * Device-side kiosk loop: provider-specific capture → candidates → self-confirmation → reset.
  * `paused` stops automatic captures, e.g. while staff have the exit dialog open.
  */
 export function useKioskDevice(paused = false) {
@@ -147,7 +148,8 @@ export function useKioskDevice(paused = false) {
     setCamera('starting');
     setCameraMessage('');
     gate.current.reset();
-    const session = createCameraSession(video, {
+    let session: ReturnType<typeof createKioskCameraSession>;
+    try { session = createKioskCameraSession(video, {
       onState: () => undefined,
       onFrame: handleFrame,
       onMedia: stream => { if (stream && mounted.current) setCamera('running'); },
@@ -156,12 +158,16 @@ export function useKioskDevice(paused = false) {
         setCamera('failed');
         setCameraMessage('The kiosk camera stopped. Ask a staff member to restart it.');
       }
-    });
+    }, device.visionProvider); }
+    catch {
+      setCamera('failed'); setCameraMessage('The kiosk visual provider is unavailable. Ask staff to reload the kiosk.');
+      return undefined;
+    }
     void session.start();
     return () => session.stop();
     // Restart only when the kiosk first loads or staff asks for a camera restart.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [device !== null, cameraEpoch, handleFrame]);
+  }, [device !== null, device?.visionProvider, cameraEpoch, handleFrame]);
 
   // Re-arm presence detection when the screen returns to scanning, so the same student is not rescanned.
   useEffect(() => {

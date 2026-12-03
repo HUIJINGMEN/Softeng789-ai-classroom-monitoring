@@ -18,6 +18,9 @@ public interface StudentRepository extends JpaRepository<Student, UUID> {
 
     Optional<Student> findByStudentNumberIgnoreCase(String studentNumber);
 
+    @Query("select student.studentNumber from Student student where student.studentNumber like concat(:prefix, '%')")
+    List<String> findStudentNumbersStartingWith(@Param("prefix") String prefix);
+
     Optional<Student> findByUniversityEmailIgnoreCase(String universityEmail);
 
     List<Student> findByApprovalStatusOrderByCreatedAtAsc(String approvalStatus);

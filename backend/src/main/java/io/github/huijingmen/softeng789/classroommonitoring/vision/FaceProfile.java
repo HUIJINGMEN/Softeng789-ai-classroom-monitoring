@@ -4,7 +4,7 @@ import jakarta.persistence.*;
 import java.time.Instant;
 import java.util.UUID;
 
-/** New pilot templates are independent of the legacy registration/photo store. */
+/** Encrypted visual enrollment payload: legacy vectors or a CARES identity reference. */
 @Entity
 @Table(name = "cv_face_profiles")
 public class FaceProfile {

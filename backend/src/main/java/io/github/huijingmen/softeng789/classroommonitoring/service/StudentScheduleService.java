@@ -4,11 +4,13 @@ import io.github.huijingmen.softeng789.classroommonitoring.billing.domain.Lesson
 import io.github.huijingmen.softeng789.classroommonitoring.billing.domain.LessonCreditStatus;
 import io.github.huijingmen.softeng789.classroommonitoring.billing.domain.LessonMakeupRequest;
 import io.github.huijingmen.softeng789.classroommonitoring.billing.domain.LessonMakeupRequestStatus;
+import io.github.huijingmen.softeng789.classroommonitoring.billing.domain.LessonPaymentCoverage;
 import io.github.huijingmen.softeng789.classroommonitoring.billing.repository.LessonMakeupRequestRepository;
 import io.github.huijingmen.softeng789.classroommonitoring.billing.domain.StudentSessionPackage;
 import io.github.huijingmen.softeng789.classroommonitoring.billing.domain.InvoiceStatus;
 import io.github.huijingmen.softeng789.classroommonitoring.billing.repository.StudentSessionPackageRepository;
 import io.github.huijingmen.softeng789.classroommonitoring.billing.service.LessonCreditService;
+import io.github.huijingmen.softeng789.classroommonitoring.billing.service.LessonPaymentCoverageService;
 import io.github.huijingmen.softeng789.classroommonitoring.dto.StudentScheduleDtos.CoverageStatus;
 import io.github.huijingmen.softeng789.classroommonitoring.dto.StudentScheduleDtos.StudentScheduleResponse;
 import io.github.huijingmen.softeng789.classroommonitoring.dto.StudentScheduleDtos.StudentScheduleSessionResponse;
@@ -46,6 +48,7 @@ public class StudentScheduleService {
     private final LessonCreditService creditService;
     private final LessonMakeupRequestRepository makeupRequestRepository;
     private final StudentSupportRequestRepository supportRequestRepository;
+    private final LessonPaymentCoverageService paymentCoverage;
 
     public StudentScheduleService(
             CourseEnrollmentRepository enrollmentRepository,
@@ -54,7 +57,8 @@ public class StudentScheduleService {
             StudentSessionPackageRepository packageRepository,
             LessonCreditService creditService,
             LessonMakeupRequestRepository makeupRequestRepository,
-            StudentSupportRequestRepository supportRequestRepository
+            StudentSupportRequestRepository supportRequestRepository,
+            LessonPaymentCoverageService paymentCoverage
     ) {
         this.enrollmentRepository = enrollmentRepository;
         this.sessionRepository = sessionRepository;
@@ -63,6 +67,7 @@ public class StudentScheduleService {
         this.creditService = creditService;
         this.makeupRequestRepository = makeupRequestRepository;
         this.supportRequestRepository = supportRequestRepository;
+        this.paymentCoverage = paymentCoverage;
     }
 
     /** One read model for the student's calendar and lesson-account state. The browser never joins
@@ -120,6 +125,7 @@ public class StudentScheduleService {
                         (newest, ignored) -> newest
                 ));
 
+        var payments = paymentCoverage.load(studentId, credits);
         List<StudentScheduleSessionResponse> rows = sessions.stream()
                 .map(session -> row(
                         session,
@@ -127,7 +133,8 @@ public class StudentScheduleService {
                         currentCredits.get(session.getId()),
                         originalCredits.get(session.getId()),
                         requestFor(session, currentCredits, originalCredits, pendingRequests),
-                        leaveRequests.get(session.getId())
+                        leaveRequests.get(session.getId()),
+                        payments.forLesson(session)
                 ))
                 .toList();
         return new StudentScheduleResponse(studentId, summary(rows, packages, credits), rows);
@@ -151,10 +158,11 @@ public class StudentScheduleService {
             LessonCredit currentCredit,
             LessonCredit originalCredit,
             LessonMakeupRequest makeupRequest,
-            StudentSupportRequest leaveRequest
+            StudentSupportRequest leaveRequest,
+            LessonPaymentCoverage payment
     ) {
         LessonCredit visibleCredit = currentCredit != null ? currentCredit : originalCredit;
-        CoverageStatus coverage = coverage(session, attendance, currentCredit, originalCredit);
+        CoverageStatus coverage = coverage(session, attendance, visibleCredit, payment);
         ClassroomSession related = relatedSession(session, currentCredit, originalCredit);
         Room room = session.getRoomEntity();
         var offering = session.getCourseOffering();
@@ -177,6 +185,7 @@ public class StudentScheduleService {
                 visibleCredit == null ? null : visibleCredit.getId(),
                 visibleCredit == null ? null : visibleCredit.getStatus(),
                 coverage,
+                payment,
                 related == null ? null : related.getId(),
                 related == null ? null : related.getDate(),
                 visibleCredit == null ? null : visibleCredit.getExpiresOn(),
@@ -203,12 +212,12 @@ public class StudentScheduleService {
     private CoverageStatus coverage(
             ClassroomSession session,
             AttendanceRecord attendance,
-            LessonCredit currentCredit,
-            LessonCredit originalCredit
+            LessonCredit credit,
+            LessonPaymentCoverage payment
     ) {
         if (session.getStatus() == SessionStatus.CANCELLED) return CoverageStatus.NOT_REQUIRED;
-        LessonCredit credit = currentCredit != null ? currentCredit : originalCredit;
         if (credit == null) {
+            if (payment == LessonPaymentCoverage.COVERED) return CoverageStatus.COVERED;
             return attendance != null && attendance.getStatus() != AttendanceStatus.UNKNOWN
                     ? CoverageStatus.UNPAID_ATTENDANCE
                     : CoverageStatus.UNCOVERED;
@@ -246,12 +255,11 @@ public class StudentScheduleService {
         int upcoming = (int) rows.stream().filter(row -> !row.date().isBefore(today))
                 .filter(row -> row.status() != SessionStatus.CANCELLED).count();
         int coveredUpcoming = (int) rows.stream().filter(row -> !row.date().isBefore(today))
-                .filter(row -> row.coverageStatus() == CoverageStatus.COVERED
-                        || row.coverageStatus() == CoverageStatus.MAKEUP_SCHEDULED)
+                .filter(row -> row.paymentCoverage() == LessonPaymentCoverage.COVERED)
                 .count();
         int uncoveredUpcoming = (int) rows.stream().filter(row -> !row.date().isBefore(today))
                 .filter(row -> row.status() != SessionStatus.CANCELLED)
-                .filter(row -> row.coverageStatus() == CoverageStatus.UNCOVERED)
+                .filter(row -> row.paymentCoverage() != LessonPaymentCoverage.COVERED)
                 .count();
         int purchased = packages.stream()
                 .filter(item -> item.getStatus()

@@ -10,15 +10,18 @@ public class RegistrationFaceController {
     private final RegistrationFaceService service;
     private final SessionAuthService auth;
     private final VisionGateway gateway;
-    public RegistrationFaceController(RegistrationFaceService service, SessionAuthService auth, VisionGateway gateway) {
+    private final VisionProviderPolicy provider;
+    public RegistrationFaceController(RegistrationFaceService service, SessionAuthService auth, VisionGateway gateway, VisionProviderPolicy provider) {
         this.service = service; this.auth = auth; this.gateway = gateway;
+        this.provider = provider;
     }
     @ModelAttribute
     void noCache(jakarta.servlet.http.HttpServletResponse response) { response.setHeader("Cache-Control", "no-store"); }
 
     @GetMapping("/api/auth/registration-options")
     public Map<String, Object> options() {
-        return Map.of("faceEnabled", gateway.enabled(), "noticeVersion", RegistrationFaceService.NOTICE);
+        return Map.of("faceEnabled", gateway.enabled(), "noticeVersion", service.notice(), "provider", provider.provider(),
+                "localBackup", provider.hasLocalBackup());
     }
     @GetMapping("/api/admin/students/{id}/registration-face")
     public RegistrationFaceService.Review review(@PathVariable UUID id,

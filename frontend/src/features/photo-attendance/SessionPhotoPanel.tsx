@@ -8,6 +8,11 @@ import { buildDecisions } from './reviewModel';
 import type { PhotoReview, RosterStudent } from './types';
 import './photoAttendance.css';
 
+function enrollmentStatus(student: RosterStudent): string {
+  if (student.enrolled) return 'Enrolled';
+  return student.consentActive ? 'Ready to enroll' : 'No active consent';
+}
+
 export default function SessionPhotoPanel({ sessionId, onSaved, onManualAttendance, initialCameraOpen = false }: { sessionId: string; onSaved: () => Promise<void> | void; onManualAttendance?: () => void; initialCameraOpen?: boolean }) {
   const [statusLoaded, setStatusLoaded] = useState(false);
   const [enabled, setEnabled] = useState(false); const [roster, setRoster] = useState<RosterStudent[]>([]);
@@ -88,7 +93,7 @@ export default function SessionPhotoPanel({ sessionId, onSaved, onManualAttendan
   }
   if (!enabled) return error ? <section className="vision-panel"><p role="alert">Photo attendance: {error}</p>
       {onManualAttendance && <button type="button" className="btn" onClick={onManualAttendance}>Open manual attendance</button>}</section>
-    : initialCameraOpen ? <section className="vision-panel"><p role="status">{statusLoaded ? 'Photo attendance is unavailable. Use manual attendance for this session.' : 'Loading photo attendance…'}</p>
+    : initialCameraOpen ? <section className="vision-panel"><p><output>{statusLoaded ? 'Photo attendance is unavailable. Use manual attendance for this session.' : 'Loading photo attendance…'}</output></p>
       {statusLoaded && onManualAttendance && <button type="button" className="btn" onClick={onManualAttendance}>Open manual attendance</button>}</section> : null;
   const faces = review?.result.recognition.faces ?? [];
   return <section className="vision-panel" aria-label="Photo attendance">
@@ -99,7 +104,7 @@ export default function SessionPhotoPanel({ sessionId, onSaved, onManualAttendan
       <p>Students give optional consent in their portal before supervised enrollment.</p>
       <button className="btn" disabled={busy} onClick={() => { setError(''); void getRoster(sessionId).then(setRoster).catch(e => setError(apiMessage(e))); }}>Refresh consent status</button>
       <ul className="vision-roster">{roster.map(student => <li key={student.studentId}>
-        <span>{student.name} ({student.studentNumber}) · {student.enrolled ? 'Enrolled' : student.consentActive ? 'Ready to enroll' : 'No active consent'}</span>
+        <span>{student.name} ({student.studentNumber}) · {enrollmentStatus(student)}</span>
         <button className="btn btn--sm" disabled={!student.consentActive || busy || !!enrolling || cameraOpen} onClick={() => setEnrolling(student)}>{student.enrolled ? 'Replace enrollment' : 'Enroll face'}</button>
       </li>)}</ul>
     </details>
@@ -126,6 +131,9 @@ export default function SessionPhotoPanel({ sessionId, onSaved, onManualAttendan
     </>}
     {review?.state === 'PENDING' && !expired && !cameraOpen && <>
       <p>Review expires at {new Date(review.expiresAt).toLocaleTimeString()}. Suggestions are uncalibrated pilot results; scores are cosine similarity, not confidence percentages.</p>
+      {review.result.recognition.provider === 'cares+local'
+        ? <p role="note">Students enrolled while CARES was unavailable were matched by the local backup model; everyone else by CARES.</p>
+        : review.result.recognition.fallback && <p role="note">Matched by the local backup model, not the CARES laboratory service.</p>}
       <PhotoFaceReview key={review.id} review={review} preview={preview} choices={choices} late={late} busy={busy}
         onChoose={chooseIdentity} onLate={(faceId, value) => { setLate(current => ({ ...current, [faceId]: value })); setConfirmed(false); }} />
       {!!faces.length && <>
@@ -134,9 +142,9 @@ export default function SessionPhotoPanel({ sessionId, onSaved, onManualAttendan
       </>}
     </>}
     {onManualAttendance && !cameraOpen && <button type="button" className="btn" disabled={busy} onClick={onManualAttendance}>Open manual attendance</button>}
-    {expired && <p role="status">This review has expired. Take a new photo or use manual attendance.</p>}
-    {busy && <p role="status">{review ? 'Saving review…' : 'Preparing or recognizing photo…'}</p>}
-    {error && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}
+    {expired && <p><output>This review has expired. Take a new photo or use manual attendance.</output></p>}
+    {busy && <p><output>{review ? 'Saving review…' : 'Preparing or recognizing photo…'}</output></p>}
+    {error && <p role="alert">{error}</p>}{message && <p><output>{message}</output></p>}
     {photo && !cameraOpen && <button className="btn" disabled={busy} onClick={() => { setPhoto(null); setReview(null); setChoices({}); setConfirmed(false); }}>Discard photo</button>}
   </section>;
 }

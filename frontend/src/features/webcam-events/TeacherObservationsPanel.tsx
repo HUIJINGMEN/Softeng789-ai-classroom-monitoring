@@ -6,9 +6,15 @@ import { reviewGroups } from './reviewGroups';
 import ObservationRoster from './ObservationRoster';
 import type { AttendanceRow } from '../../types';
 
-export default function TeacherObservationsPanel({ sessionId, attendance, attendanceUnavailable, onShowSharedVideos }: {
+function connectionSummary(data: SharingDashboard | null, error: string, stale: boolean, connected: number): string {
+  if (!data) return error ? 'Class students unavailable' : 'Loading…';
+  if (!data.enabled) return 'Observation sharing disabled on this server';
+  return stale ? 'Updates stale · connection status unknown' : `${connected}/${data.students.length} cameras connected`;
+}
+
+export default function TeacherObservationsPanel({ sessionId, attendance, attendanceUnavailable, onShowSharedVideos }: Readonly<{
   sessionId: string; attendance: readonly AttendanceRow[]; attendanceUnavailable: boolean; onShowSharedVideos?: () => void;
-}) {
+}>) {
   const [data, setData] = useState<SharingDashboard | null>(null);
   const [error, setError] = useState('');
   const [received, setReceived] = useState(0);
@@ -60,19 +66,18 @@ export default function TeacherObservationsPanel({ sessionId, attendance, attend
     } catch (error) { setReviewError(error instanceof Error ? error.message : 'Review could not be saved.'); }
     finally { setBusy(null); }
   }
-  return <section className="webcam-events" aria-label="Shared webcam observations">
-    <div className="webcam-events__heading"><h2>Class students</h2><span>Voluntary sharing</span></div>
-    {data?.enabled && <p>Select a student for video and observations. Attendance is recorded separately.</p>}
+  return <section className="webcam-events webcam-events--teacher" aria-label="Shared webcam observations">
+    <div className="webcam-events__heading webcam-events__teacher-heading">
+      <div><h2>Class students</h2>
+        {data?.enabled && <p>Select a student for video and observations. Attendance is recorded separately.</p>}
+      </div>
+      <div className="webcam-events__controls">
+        <span className="webcam-events__connection-status" role="status" data-connected={Boolean(data?.enabled && !stale && connected)}>{connectionSummary(data, error, stale, connected)}</span>
+        <button className="btn" type="button" onClick={() => setRefresh(v => v + 1)}>Refresh observations</button>
+      </div>
+    </div>
     {data && !data.enabled && <p>Observation sharing is disabled on this server. Shared live video, if enabled, is under Shared videos only.</p>}
     {((data && !data.enabled) || (!data && error)) && onShowSharedVideos && <button className="btn" type="button" onClick={onShowSharedVideos}>Open shared videos</button>}
-    <details className="observation-notice"><summary>About these observations</summary>
-      <p>Students explicitly opt in on their own devices. Account names identify the sender, not the person in front of the camera. A missing face or changed head direction does not establish absence, sleep or attention. Review never changes attendance, grades or reports. Records expire after 24 hours or disappear when the student withdraws.</p>
-      {data && <p><small>Last received: {new Date(received).toLocaleTimeString()}. {page === 0 ? 'Updates every 5 seconds while visible.' : 'Older report page: use Refresh for current status.'}</small></p>}
-    </details>
-    <div className="webcam-events__controls">
-      <button className="btn" type="button" onClick={() => setRefresh(v => v + 1)}>Refresh observations</button>
-      <span role="status">{!data ? (error ? 'Class students unavailable' : 'Loading…') : !data.enabled ? 'Observation sharing disabled on this server' : stale ? 'Updates stale · connection status unknown' : `${connected}/${data.students.length} cameras connected`}</span>
-    </div>
     {error && <p role="alert" className="webcam-events__error">{error}{data && ' Last received data is retained below; it is not live.'}</p>}
     {data?.enabled && <>
       <ObservationRoster key={sessionId} sessionId={sessionId} students={data.students} stale={stale} query={query} onQuery={setQuery} attendance={attendance} attendanceUnavailable={attendanceUnavailable} />
@@ -103,5 +108,9 @@ export default function TeacherObservationsPanel({ sessionId, attendance, attend
       </div>
       </details>
     </>}
+    <details className="observation-notice"><summary>About these observations</summary>
+      <p>Students explicitly opt in on their own devices. Account names identify the sender, not the person in front of the camera. A missing face or changed head direction does not establish absence, sleep or attention. Review never changes attendance, grades or reports. Records expire after 24 hours or disappear when the student withdraws.</p>
+      {data && <p><small>Last received: {new Date(received).toLocaleTimeString()}. {page === 0 ? 'Updates every 5 seconds while visible.' : 'Older report page: use Refresh for current status.'}</small></p>}
+    </details>
   </section>;
 }

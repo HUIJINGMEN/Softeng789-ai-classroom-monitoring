@@ -1,5 +1,7 @@
 package io.github.huijingmen.softeng789.classroommonitoring.service;
 
+import io.github.huijingmen.softeng789.classroommonitoring.studentnumber.StudentNumberService;
+
 import io.github.huijingmen.softeng789.classroommonitoring.dto.CreateStudentRequest;
 import io.github.huijingmen.softeng789.classroommonitoring.dto.FaceEnrollmentCaptureResponse;
 import io.github.huijingmen.softeng789.classroommonitoring.dto.PendingStudentResponse;
@@ -46,6 +48,7 @@ public class StudentService {
     private final SessionAuthService sessionAuthService;
     private final TeacherScopeSupport teacherScopeSupport;
     private final RegistrationFaceService registrationFaces;
+    private final StudentNumberService studentNumbers;
 
     public StudentService(
             StudentRepository studentRepository,
@@ -55,9 +58,11 @@ public class StudentService {
             FaceEnrollmentStorageService faceEnrollmentStorageService,
             SessionAuthService sessionAuthService,
             TeacherScopeSupport teacherScopeSupport,
-            RegistrationFaceService registrationFaces
+            RegistrationFaceService registrationFaces,
+            StudentNumberService studentNumbers
     ) {
         this.registrationFaces = registrationFaces;
+        this.studentNumbers = studentNumbers;
         this.studentRepository = studentRepository;
         this.faceEnrollmentRepository = faceEnrollmentRepository;
         this.courseLookupService = courseLookupService;
@@ -314,7 +319,10 @@ public class StudentService {
                 student.getCreatedAt(),
                 student.getUpdatedAt(),
                 student.getStatus(),
-                student.getLevel()
+                student.getLevel(),
+                includeCaptures ? student.getParentContacts().stream().map(contact ->
+                        new io.github.huijingmen.softeng789.classroommonitoring.dto.ParentContactRequest(
+                                contact.getPhone(), contact.getEmail())).toList() : List.of()
         );
     }
 
@@ -414,12 +422,15 @@ public class StudentService {
                 throw new ResponseStatusException(CONFLICT, "Student number already exists.");
             }
         });
+        if (studentNumbers.isReserved(studentNumber)) {
+            throw new ResponseStatusException(CONFLICT, "That student ID is reserved for a registration in progress. Use a different ID.");
+        }
     }
 
     private void requireUniqueUniversityEmail(String universityEmail, UUID currentId) {
         studentRepository.findByUniversityEmailIgnoreCase(universityEmail.trim()).ifPresent(existing -> {
             if (!existing.getId().equals(currentId)) {
-                throw new ResponseStatusException(CONFLICT, "University email already exists.");
+                throw new ResponseStatusException(CONFLICT, "That email already exists.");
             }
         });
     }

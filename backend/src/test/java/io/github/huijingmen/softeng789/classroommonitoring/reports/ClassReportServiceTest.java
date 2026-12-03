@@ -59,13 +59,36 @@ class ClassReportServiceTest {
     ClassReportModels.Scope scope;
     LocalDate from = LocalDate.now(ZoneId.of("Pacific/Auckland")).minusDays(10);
 
+    /** Reports are Admin-only, so API calls run as an administrator; the class teacher must be refused. */
+    private String adminToken() {
+        var admin = new Teacher(); String id = UUID.randomUUID().toString().substring(0, 8);
+        admin.setStaffNumber("ADMIN-" + id); admin.setEmail(id + "@admin.test"); admin.setName("Report Admin"); admin.setRole("ADMIN");
+        admin = teachers.save(admin);
+        return "Bearer " + auth.issueToken("ADMIN", admin.getId(), admin.getName(), admin.getEmail(), null).token();
+    }
+    private String teacherToken() {
+        return "Bearer " + auth.issueToken("TEACHER", teacher.getId(), teacher.getName(), teacher.getEmail(), null).token();
+    }
+    @Test void teachersCannotUseClassReports() throws Exception {
+        var report = service.prepare(scope, teacher.getId());
+        String token = teacherToken();
+        mvc.perform(get("/api/class-reports/draft").with(browserSession(token))
+                .param("courseOfferingId", offering.getId().toString()).param("dateFrom", scope.dateFrom().toString())
+                .param("dateTo", scope.dateTo().toString())).andExpect(status().isForbidden());
+        for (String path : List.of("/api/class-reports/" + report.id(), "/api/class-reports/history/" + offering.getId()))
+            mvc.perform(get(path).with(browserSession(token))).andExpect(status().isForbidden());
+        mvc.perform(post("/api/class-reports/prepare").with(browserSession(token)).contentType("application/json")
+                .content(json.writeValueAsString(scope))).andExpect(status().isForbidden());
+        mvc.perform(post("/api/class-reports/" + report.id() + "/finalize").with(browserSession(token)).contentType("application/json")
+                .content("{\"version\":" + report.version() + "}")).andExpect(status().isForbidden());
+    }
     @Test void browsingDraftDoesNotCreateOrUpdateIt() throws Exception {
         long before = reports.count();
         assertThat(service.loadDraft(scope, teacher.getId())).isNull();
         assertThat(reports.count()).isEqualTo(before);
         var prepared = service.prepare(scope, teacher.getId());
         assertThat(service.loadDraft(scope, teacher.getId())).isEqualTo(prepared);
-        String token = "Bearer " + auth.issueToken("TEACHER", teacher.getId(), teacher.getName(), teacher.getEmail(), null).token();
+        String token = adminToken();
         mvc.perform(get("/api/class-reports/draft").with(browserSession(token))
                 .param("courseOfferingId", offering.getId().toString()).param("dateFrom", scope.dateFrom().toString())
                 .param("dateTo", scope.dateTo().toString())).andExpect(status().isOk());
@@ -261,7 +284,7 @@ class ClassReportServiceTest {
         String studentToken = "Bearer " + auth.issueToken("STUDENT", first.getId(), first.getFullName(), first.getUniversityEmail(), "APPROVED").token();
         for (String path : List.of("/api/class-reports/" + report.id(), "/api/class-reports/history/" + offering.getId())) mvc.perform(get(path).with(browserSession(studentToken))).andExpect(status().isForbidden());
         mvc.perform(post("/api/class-reports/prepare").with(browserSession(studentToken)).contentType("application/json").content(json.writeValueAsString(scope))).andExpect(status().isForbidden());
-        String token = "Bearer " + auth.issueToken("TEACHER", teacher.getId(), teacher.getName(), teacher.getEmail(), null).token();
+        String token = adminToken();
         mvc.perform(post("/api/class-reports/prepare").with(browserSession(token)).contentType("application/json").content("{}")).andExpect(status().isBadRequest());
         mvc.perform(post("/api/class-reports/" + report.id() + "/finalize").with(browserSession(token)).contentType("application/json").content("{}")).andExpect(status().isBadRequest());
         Teacher outsider = new Teacher(); String suffix = UUID.randomUUID().toString(); outsider.setName("Other"); outsider.setStaffNumber(suffix); outsider.setEmail(suffix + "@staff.test"); outsider.setRole("TEACHER"); outsider = teachers.save(outsider);

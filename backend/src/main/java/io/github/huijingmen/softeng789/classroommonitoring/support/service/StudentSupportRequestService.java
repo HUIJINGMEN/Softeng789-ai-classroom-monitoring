@@ -197,10 +197,7 @@ public class StudentSupportRequestService {
         if (session == null || request.leaveReason() == null) {
             throw new ResponseStatusException(BAD_REQUEST, "Choose the lesson and reason for your leave request.");
         }
-        if (session.getStatus() == ClassroomSession.SessionStatus.CANCELLED
-                || session.getStartTime().isBefore(Instant.now())) {
-            throw new ResponseStatusException(BAD_REQUEST, "Leave can only be requested for an upcoming lesson.");
-        }
+        LeaveRequestNotice.validate(session, Instant.now());
         if (requestRepository.existsByStudent_IdAndSession_IdAndStatusIn(
                 studentId,
                 session.getId(),

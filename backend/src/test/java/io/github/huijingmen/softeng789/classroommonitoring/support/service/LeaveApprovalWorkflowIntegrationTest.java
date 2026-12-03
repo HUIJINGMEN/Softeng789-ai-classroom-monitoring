@@ -26,6 +26,7 @@ import io.github.huijingmen.softeng789.classroommonitoring.support.dto.StudentSu
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.time.temporal.ChronoUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -103,7 +104,7 @@ class LeaveApprovalWorkflowIntegrationTest {
         session.setCourseOffering(offering);
         session.setRoom("Studio 1");
         // Relative school-local dates never expire as the CI calendar advances.
-        setLessonDate(LocalDate.now(SessionClock.AUCKLAND).plusDays(2));
+        setLessonDate(LocalDate.now(SessionClock.AUCKLAND).plusDays(3));
         session.setStatus(ClassroomSession.SessionStatus.SCHEDULED);
         session = sessionRepository.save(session);
     }
@@ -131,6 +132,22 @@ class LeaveApprovalWorkflowIntegrationTest {
                     assertThat(attendance.getAbsenceNote()).contains("Approved leave request");
                     assertThat(attendance.getAbsenceNote()).contains("Approved before the lesson.");
                 });
+    }
+
+    @Test
+    void rejectsNewLeaveForAnUpcomingLessonInsideTheNoticeWindow() {
+        Instant start = Instant.now().plus(36, ChronoUnit.HOURS);
+        session.setDate(start.atZone(SessionClock.AUCKLAND).toLocalDate());
+        session.setStartTime(start);
+        session.setEndTime(start.plus(1, ChronoUnit.HOURS));
+        sessionRepository.saveAndFlush(session);
+
+        assertThatThrownBy(() -> requestService.submit(student.getId(), leaveRequest()))
+                .isInstanceOfSatisfying(ResponseStatusException.class, exception -> {
+                    assertThat(exception.getStatusCode()).isEqualTo(BAD_REQUEST);
+                    assertThat(exception.getReason()).contains("at least 48 hours");
+                });
+        assertThat(requestService.studentRequests(student.getId())).isEmpty();
     }
 
     @Test

@@ -1,7 +1,9 @@
+import hashlib
 import io
 import json
 import os
 from pathlib import Path
+import tempfile
 import threading
 import unittest
 from unittest.mock import patch
@@ -11,7 +13,7 @@ import numpy as np
 from PIL import Image
 from fastapi.testclient import TestClient
 from app.main import app
-from app.services.vision import VisionEngine, classify, decode_image, normalized, POSES
+from app.vision_ai.legacy_local.face_engine import LegacyLocalFaceEngine, classify, decode_image, model_file, normalized, POSES
 
 
 def photo(width=320, height=240):
@@ -50,7 +52,7 @@ class VisionTests(unittest.TestCase):
     def test_capture_check_api_auth_limits_and_safe_response(self):
         engine = self.fake_engine()
         with patch.dict(os.environ, {'CV_SERVICE_KEY': 't' * 32}), TestClient(app) as client, \
-                patch('app.api.vision.available_engine', return_value=engine), patch.object(engine, 'faces', return_value=[]):
+                patch('app.vision_ai.routes.available_face_provider', return_value=engine), patch.object(engine, 'faces', return_value=[]):
             files = {'image': ('capture.png', photo(), 'image/png')}
             self.assertEqual(client.post('/v2/face/check-capture', files=files).status_code, 401)
             headers = {'X-CV-Service-Key': 't' * 32}
@@ -81,9 +83,17 @@ class VisionTests(unittest.TestCase):
         self.assertEqual(decode_image(out.getvalue()).shape, (30, 20, 3))
 
     def fake_engine(self):
-        engine = VisionEngine.__new__(VisionEngine); engine.lock = threading.Lock()
+        engine = LegacyLocalFaceEngine.__new__(LegacyLocalFaceEngine); engine.lock = threading.Lock()
         engine.threshold = .5; engine.margin = .08; engine.version = 'test'; engine.threshold_version = 'test:.5:.08'
         return engine
+
+    def test_observe_returns_clipped_face_boxes_without_matching(self):
+        engine = self.fake_engine()
+        with patch.object(engine, 'faces', return_value=[np.array([160, 120, 320, 240])]), \
+                patch.object(engine, 'embedding') as embed:
+            result = engine.observe(photo())
+        self.assertEqual(result, {'count': 1, 'boxes': [{'x': .5, 'y': .5, 'width': .5, 'height': .5}]})
+        embed.assert_not_called()
 
     def test_duplicate_matches_need_teacher_review(self):
         engine = self.fake_engine()
@@ -114,7 +124,7 @@ class VisionTests(unittest.TestCase):
         engine = self.fake_engine()
         for reasons in [['BLUR'], ['LIGHTING'], ['FACE_TOO_SMALL'], ['BLUR', 'LIGHTING']]:
             with self.subTest(reasons=reasons), patch.dict(os.environ, {'CV_SERVICE_KEY': 't' * 32}), TestClient(app) as client, \
-                    patch('app.api.vision.available_engine', return_value=engine), \
+                    patch('app.vision_ai.routes.available_face_provider', return_value=engine), \
                     patch.object(engine, 'faces', return_value=[np.zeros(15)]), \
                     patch.object(engine, 'quality', side_effect=[[], [], reasons]), \
                     patch.object(engine, 'embedding', return_value=np.array(vector())):
@@ -161,15 +171,30 @@ class VisionTests(unittest.TestCase):
             headers = {'X-CV-Service-Key': 't' * 32}
             self.assertEqual(client.post('/v2/face/recognize', headers=headers, content=b'x' * (9 * 1024 * 1024 + 1)).status_code, 413)
             self.assertEqual(client.post('/v2/face/recognize', headers=headers, data={'subjects': 'not-json'}, files={'image': ('test.png', photo(), 'image/png')}).status_code, 422)
-            with patch('app.api.vision.available_engine', return_value=self.fake_engine()):
+            with patch('app.vision_ai.routes.available_face_provider', return_value=self.fake_engine()):
                 roster = [{'studentId': str(uuid4()), 'modelVersion': 'test', 'templates': [[0] * 128]}]
                 self.assertEqual(client.post('/v2/face/recognize', headers=headers, data={'subjects': json.dumps(roster)}, files={'image': ('test.png', photo(), 'image/png')}).status_code, 422)
+
+    def test_manifest_cannot_point_outside_the_model_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / 'models'
+            folder.mkdir()
+            (Path(tmp) / 'outside.onnx').write_bytes(b'x')
+            (folder / 'inside.onnx').write_bytes(b'x')
+            self.assertEqual(model_file(folder, 'inside.onnx'), (folder / 'inside.onnx').resolve())
+            for name in ['../outside.onnx', str(Path(tmp) / 'outside.onnx'), 'sub/inside.onnx', '..', '.', '', None]:
+                with self.subTest(name=name), self.assertRaises(RuntimeError):
+                    model_file(folder, name)
+            (folder / 'manifest.json').write_text(json.dumps({'version': 'v', 'models': [
+                {'file': '../outside.onnx', 'sha256': hashlib.sha256(b'x').hexdigest()}]}))
+            with patch.dict(os.environ, {'CV_MODEL_DIR': str(folder)}), self.assertRaises(RuntimeError):
+                LegacyLocalFaceEngine()
 
     def test_real_pinned_models_load_and_no_face_smoke(self):
         folder = Path(__file__).resolve().parents[2] / 'models'
         if not (folder / 'manifest.json').exists(): self.skipTest('Run scripts/install_cv_models.py for real-model smoke testing.')
         with patch.dict(os.environ, {'CV_MODEL_DIR': str(folder)}):
-            engine = VisionEngine()
+            engine = LegacyLocalFaceEngine()
             self.assertEqual(engine.recognize(photo(), [])['faces'], [])
             self.assertEqual(engine.check_capture(photo()), {'accepted': False, 'reasons': ['NO_FACE']})
             captures = [photo()] * 7
@@ -179,7 +204,7 @@ class VisionTests(unittest.TestCase):
     def test_successful_api_contract_with_synthetic_inference(self):
         engine = self.fake_engine()
         with patch.dict(os.environ, {'CV_SERVICE_KEY': 't' * 32}), TestClient(app) as client, \
-                patch('app.api.vision.available_engine', return_value=engine), \
+                patch('app.vision_ai.routes.available_face_provider', return_value=engine), \
                 patch.object(engine, 'faces', return_value=[np.array([10, 10, 100, 100])]), \
                 patch.object(engine, 'quality', return_value=[]), patch.object(engine, 'embedding', return_value=np.array(vector())):
             headers = {'X-CV-Service-Key': 't' * 32}

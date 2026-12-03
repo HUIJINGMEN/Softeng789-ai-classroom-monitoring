@@ -28,6 +28,7 @@ export interface StudentApiResponse {
   updatedAt: string;
   status: 'ACTIVE' | 'WITHDRAWN';
   level: StudentLevel;
+  parentContacts?: import('../types').ParentContact[];
 }
 
 export interface FaceEnrollmentCaptureApiResponse {

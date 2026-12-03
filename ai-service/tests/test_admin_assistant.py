@@ -7,11 +7,11 @@ import httpx
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.api.admin_assistant import router
-from app.config.settings import LlmRuntime, PrivateLlmSettings
-from app.dependencies import get_admin_assistant_planner
-from app.models.admin_assistant import AssistantPlanRequest, AssistantPlanResponse
-from app.providers.openai_admin_assistant import AssistantUnavailable, InvalidAssistantPlan, OpenAICompatibleAssistantPlanner
+from app.text_ai.api.admin_assistant import router
+from app.text_ai.settings import LlmRuntime, PrivateLlmSettings
+from app.text_ai.dependencies import get_admin_assistant_planner
+from app.text_ai.schemas.admin_assistant import AssistantPlanRequest, AssistantPlanResponse
+from app.text_ai.providers.openai_compatible_admin_assistant import AssistantUnavailable, InvalidAssistantPlan, OpenAICompatibleAssistantPlanner
 
 
 PLAN = {"intent": "ATTENDANCE", "studentQuery": "Ana Ngata", "courseQuery": "",

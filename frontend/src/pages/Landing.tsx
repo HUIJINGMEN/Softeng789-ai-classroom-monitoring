@@ -2,11 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import BrandMark, { BRAND_NAME } from '../components/BrandMark';
 import AuthPage from './AuthPage';
 import type { Auth } from '../hooks/useAuth';
+import LandingVideo from '../components/landing/LandingVideo';
 
 type AuthMode = 'login' | 'register';
 
 /** Matches the slide transition duration on .landing__auth-slot .auth-card. */
-const CLOSE_ANIMATION_MS = 700;
+const CLOSE_ANIMATION_MS = 220;
 
 export default function Landing({ auth }: { readonly auth: Auth }) {
   // authOpen controls whether the auth layer is mounted at all.
@@ -16,6 +17,9 @@ export default function Landing({ auth }: { readonly auth: Auth }) {
   const [authVisible, setAuthVisible] = useState(false);
   const [authMode, setAuthMode] = useState<AuthMode>('login');
   const closeTimeoutRef = useRef<number>();
+  const openAnimationRef = useRef<number>();
+  const openerRef = useRef<HTMLButtonElement | null>(null);
+  const authSlotRef = useRef<HTMLDivElement | null>(null);
 
   // The teacher/student console sets body[data-theme="dark"] and leaves it
   // there after logout — several shared classes (e.g. .field input's text
@@ -28,13 +32,26 @@ export default function Landing({ auth }: { readonly auth: Auth }) {
 
   const playCloseAnimation = useCallback(() => {
     window.clearTimeout(closeTimeoutRef.current);
+    window.cancelAnimationFrame(openAnimationRef.current ?? 0);
     setAuthVisible(false);
     closeTimeoutRef.current = window.setTimeout(() => {
       setAuthOpen(false);
-    }, CLOSE_ANIMATION_MS);
+    }, window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 0 : CLOSE_ANIMATION_MS);
   }, []);
 
-  useEffect(() => () => window.clearTimeout(closeTimeoutRef.current), []);
+  useEffect(() => () => {
+    window.clearTimeout(closeTimeoutRef.current);
+    window.cancelAnimationFrame(openAnimationRef.current ?? 0);
+  }, []);
+
+  useEffect(() => {
+    if (authVisible) authSlotRef.current?.querySelector<HTMLElement>('.auth-card__title')?.focus();
+  }, [authVisible]);
+
+  // Wait for React to reveal the landing controls before restoring keyboard focus.
+  useEffect(() => {
+    if (!authOpen) openerRef.current?.focus();
+  }, [authOpen]);
 
   // Opening the panel is only a state change, not a real navigation — with
   // no history entry pushed, the browser's Back button skips straight past
@@ -48,15 +65,16 @@ export default function Landing({ auth }: { readonly auth: Auth }) {
     return () => window.removeEventListener('popstate', handlePopState);
   }, [authOpen, playCloseAnimation]);
 
-  const openAuth = (mode: AuthMode) => {
+  const openAuth = (mode: AuthMode, opener: HTMLButtonElement) => {
     window.clearTimeout(closeTimeoutRef.current);
+    openerRef.current = opener;
     setAuthMode(mode);
     setAuthOpen(true);
     window.history.pushState({ authPanel: true }, '');
     // Double rAF: let the browser paint the off-screen starting state first,
     // then flip to the entered state so the transition actually animates.
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => setAuthVisible(true));
+    openAnimationRef.current = window.requestAnimationFrame(() => {
+      openAnimationRef.current = window.requestAnimationFrame(() => setAuthVisible(true));
     });
   };
 
@@ -72,15 +90,7 @@ export default function Landing({ auth }: { readonly auth: Auth }) {
 
   return (
     <div className={`landing${authOpen ? ' landing--auth-open' : ''}`}>
-      <video
-        className="landing__video"
-        src="/media/landing-bg.mp4"
-        autoPlay
-        muted
-        loop
-        playsInline
-        preload="auto"
-      />
+      <LandingVideo />
       <div className="landing__scrim" aria-hidden="true" />
 
       <header className="landing__top">
@@ -92,27 +102,23 @@ export default function Landing({ auth }: { readonly auth: Auth }) {
         </div>
       </header>
 
-      <main className={`landing__main${authOpen ? ' landing__main--hidden' : ''}`}>
+      <main className={`landing__main${authOpen ? ' landing__main--hidden' : ''}`} aria-hidden={authOpen}>
         <h1 className="landing__headline">
           <span className="landing__headline-line">See the classroom.</span>
           <span className="landing__headline-line">Support every student.</span>
         </h1>
-        <p className="landing__copy">
-          AI-assisted attendance and classroom activity, reviewed by educators.
-        </p>
-
         <div className="landing__actions">
           <button
             type="button"
             className="landing-btn landing-btn--primary"
-            onClick={() => openAuth('login')}
+            onClick={event => openAuth('login', event.currentTarget)}
           >
             Sign in
           </button>
           <button
             type="button"
             className="landing-btn landing-btn--ghost"
-            onClick={() => openAuth('register')}
+            onClick={event => openAuth('register', event.currentTarget)}
           >
             Create account
           </button>
@@ -120,7 +126,7 @@ export default function Landing({ auth }: { readonly auth: Auth }) {
       </main>
 
       {authOpen && (
-        <div className={`landing__auth-slot${authVisible ? ' landing__auth-slot--visible' : ''}`}>
+        <div ref={authSlotRef} className={`landing__auth-slot${authVisible ? ' landing__auth-slot--visible' : ''}`} role="main" aria-label="Account access">
           <AuthPage auth={auth} initialMode={authMode} onBack={closeAuth} />
         </div>
       )}

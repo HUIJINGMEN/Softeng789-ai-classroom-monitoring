@@ -1,5 +1,10 @@
 # System Architecture
 
+> Current visual provider: CARES is the default; legacy local models are retained
+> but inactive. The historical roadmap below is superseded for visual-provider
+> wiring by [cares-visual-provider.md](cares-visual-provider.md). Live FACE/HPE
+> compatibility still requires the documented server-connectivity/schema checks.
+
 This repository is a SOFTENG 789 research prototype for an AI-enhanced student management and
 classroom monitoring system for in-person classes.
 

@@ -1,6 +1,10 @@
 package io.github.huijingmen.softeng789.classroommonitoring.entity;
 
 import jakarta.persistence.Column;
+import jakarta.persistence.CollectionTable;
+import jakarta.persistence.ElementCollection;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.OrderColumn;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
@@ -12,6 +16,8 @@ import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
 import jakarta.persistence.Version;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 @Entity
@@ -53,7 +59,18 @@ public class Student {
     // different times, just like it already hosts different courses (see Campus/Room instead).
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
-    private StudentLevel level = StudentLevel.LEVEL_1;
+    private StudentLevel level = StudentLevel.UNSET;
+
+    @ElementCollection
+    @CollectionTable(name = "student_parent_contacts", joinColumns = @JoinColumn(name = "student_id"))
+    @OrderColumn(name = "contact_order")
+    private List<StudentParentContact> parentContacts = new ArrayList<>();
+
+    @Column(name = "registration_contact_policy_version", length = 64)
+    private String registrationContactPolicyVersion;
+
+    @Column(name = "registration_contact_policy_accepted_at")
+    private Instant registrationContactPolicyAcceptedAt;
 
     // "PENDING" or "APPROVED" — plain string to match Teacher.role/CourseOffering.status's style.
     // Only a brand-new self-registration starts PENDING; staff-created and pre-existing accounts
@@ -181,6 +198,12 @@ public class Student {
     public void setLevel(StudentLevel level) {
         this.level = level;
     }
+
+    public List<StudentParentContact> getParentContacts() { return parentContacts; }
+    public String getRegistrationContactPolicyVersion() { return registrationContactPolicyVersion; }
+    public void setRegistrationContactPolicyVersion(String value) { registrationContactPolicyVersion = value; }
+    public Instant getRegistrationContactPolicyAcceptedAt() { return registrationContactPolicyAcceptedAt; }
+    public void setRegistrationContactPolicyAcceptedAt(Instant value) { registrationContactPolicyAcceptedAt = value; }
 
     public String getApprovalStatus() {
         return approvalStatus;
