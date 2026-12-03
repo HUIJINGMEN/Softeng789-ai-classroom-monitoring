@@ -1,11 +1,16 @@
+import { useId } from 'react';
+
 interface Props {
   readonly label: string;
+  /** Short requirement shown under the input and linked to it for screen readers. */
+  readonly hint?: string;
   readonly value: string;
   readonly onChange: (value: string) => void;
   readonly show: boolean;
   readonly onToggleShow: () => void;
   readonly autoComplete: 'current-password' | 'new-password';
   readonly placeholder?: string;
+  readonly disabled?: boolean;
 }
 
 export default function PasswordField({
@@ -15,18 +20,25 @@ export default function PasswordField({
   show,
   onToggleShow,
   autoComplete,
-  placeholder
+  placeholder,
+  hint,
+  disabled = false
 }: Props) {
+  const inputId = useId();
+  const hintId = useId();
   return (
-    <label className="field">
-      {label}
+    <div className="field">
+      <label htmlFor={inputId}>{label}</label>
       <div className="password-field">
         <input
+          id={inputId}
           type={show ? 'text' : 'password'}
+          disabled={disabled}
           autoComplete={autoComplete}
           value={value}
           onChange={(event) => onChange(event.target.value)}
           placeholder={placeholder}
+          aria-describedby={hint ? hintId : undefined}
           required
         />
         <button
@@ -35,6 +47,7 @@ export default function PasswordField({
           onClick={onToggleShow}
           aria-label={show ? 'Hide password' : 'Show password'}
           aria-pressed={show}
+          disabled={disabled}
         >
           {show ? (
             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -51,6 +64,7 @@ export default function PasswordField({
           )}
         </button>
       </div>
-    </label>
+      {hint && <span id={hintId} className="field__hint">{hint}</span>}
+    </div>
   );
 }

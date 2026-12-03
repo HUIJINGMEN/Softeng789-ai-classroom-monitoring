@@ -24,7 +24,9 @@ function harness() {
         old?.cleanup?.(); effects[i] = {deps, cleanup: callback()};
       }); }
   };
-  class ApiError extends Error { constructor() { super('Expired'); this.status = 401; } }
+  class ApiError extends Error {
+    constructor(message = 'Expired', status = 401, code) { super(message); this.status = status; this.code = code; }
+  }
   const api = Object.fromEntries(['fetchCurrentUser', 'login', 'logout', 'registerStudent', 'registerTeacher']
     .map(name => [name, () => new Promise((resolve, reject) => requests.push({name, resolve, reject}))]));
   const browser = {localStorage: {getItem: key => storage.get(key) ?? null,
@@ -43,6 +45,24 @@ function harness() {
       listeners.get('storage')({key: 'classlens.session-change', newValue:next?'login:notice':'logout:notice', storageArea: browser.localStorage});
     }};
 }
+
+test('registration preserves machine-readable recovery codes independently of error wording', async () => {
+  const h = harness(); h.render();
+  h.requests[0].reject(new h.ApiError()); await flush();
+  const registration = h.render().registerStudent({}, []);
+  const code = 'STUDENT_NUMBER_RESERVATION_INVALID';
+  h.requests[1].reject(new h.ApiError('This number can no longer be used.', 409, code));
+  assert.equal(await registration, null);
+  assert.equal(h.render().errorCode, code);
+  assert.equal(h.render().error, 'This number can no longer be used.');
+  h.render().clearError();
+  assert.equal(h.render().errorCode, undefined);
+  assert.equal(h.render().error, '');
+  const retry = h.render().registerStudent({}, []);
+  h.requests[2].reject(new Error('student ID reservation wording without an API code'));
+  await retry;
+  assert.equal(h.render().errorCode, undefined);
+});
 
 for (const outcome of ['success', '401']) {
   test(`late restoration ${outcome} cannot overwrite or clear a newly logged-in session`, async () => {

@@ -21,6 +21,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+/** Reports are Admin-only (role access map). Teachers contribute through feedback notes, not reports. */
 @RestController
 @RequestMapping("/api/feedback-summaries")
 public class FeedbackSummaryController {
@@ -40,7 +41,7 @@ public class FeedbackSummaryController {
             @RequestParam(required = false) UUID studentId,
             @RequestHeader(value = "Authorization", required = false) String authorization
     ) {
-        UUID callerId = sessionAuthService.requireTeacher(authorization);
+        UUID callerId = sessionAuthService.requireAdmin(authorization);
         return feedbackSummaryService.listForCaller(callerId, studentId);
     }
 
@@ -49,7 +50,7 @@ public class FeedbackSummaryController {
             @Valid @RequestBody GenerateFeedbackSummaryRequest request,
             @RequestHeader(value = "Authorization", required = false) String authorization
     ) {
-        UUID callerId = sessionAuthService.requireTeacher(authorization);
+        UUID callerId = sessionAuthService.requireAdmin(authorization);
         return feedbackSummaryService.generate(request, callerId);
     }
 
@@ -61,7 +62,7 @@ public class FeedbackSummaryController {
             @Valid @RequestBody GenerateReportInsightRequest request,
             @RequestHeader(value = "Authorization", required = false) String authorization
     ) {
-        UUID callerId = sessionAuthService.requireTeacher(authorization);
+        UUID callerId = sessionAuthService.requireAdmin(authorization);
         return feedbackSummaryService.generateInsight(request, callerId);
     }
 
@@ -71,7 +72,7 @@ public class FeedbackSummaryController {
             @Valid @RequestBody ReviewFeedbackSummaryRequest request,
             @RequestHeader(value = "Authorization", required = false) String authorization
     ) {
-        UUID callerId = sessionAuthService.requireTeacher(authorization);
+        UUID callerId = sessionAuthService.requireAdmin(authorization);
         return feedbackSummaryService.review(id, request, callerId);
     }
 
@@ -80,7 +81,7 @@ public class FeedbackSummaryController {
             @PathVariable UUID id,
             @RequestHeader(value = "Authorization", required = false) String authorization
     ) {
-        UUID callerId = sessionAuthService.requireTeacher(authorization);
+        UUID callerId = sessionAuthService.requireAdmin(authorization);
         return feedbackSummaryService.publish(id, callerId);
     }
 
@@ -89,7 +90,7 @@ public class FeedbackSummaryController {
             @PathVariable UUID id,
             @RequestHeader(value = "Authorization", required = false) String authorization
     ) {
-        UUID callerId = sessionAuthService.requireTeacher(authorization);
+        UUID callerId = sessionAuthService.requireAdmin(authorization);
         return feedbackSummaryService.email(id, callerId);
     }
 }

@@ -14,6 +14,7 @@ import {
 import { apiMessage } from '../../lib/apiClient';
 import { formatSessionDateLabel, formatSessionTimeRange } from '../../lib/sessionTime';
 import Modal from '../Modal';
+import { LEAVE_NOTICE, leaveDeadlineLabel, leaveRequestState, useLeaveRequestClock } from './studentLeavePolicy';
 
 export interface ContactSchoolPreset {
   readonly type?: StudentRequestType;
@@ -30,7 +31,7 @@ interface Props {
 }
 
 const REQUEST_TYPES: ReadonlyArray<{ value: StudentRequestType; label: string; description: string; subject: string }> = [
-  { value: 'LEAVE', label: 'Report an absence', description: 'Tell the school about an upcoming lesson you cannot attend.', subject: 'Leave request' },
+  { value: 'LEAVE', label: 'Request leave', description: LEAVE_NOTICE, subject: 'Leave request' },
   { value: 'SCHEDULE_CHANGE', label: 'Class or timetable request', description: 'Ask about a class, time, room or enrolment change.', subject: 'Class or timetable request' },
   { value: 'MAKEUP', label: 'Make-up lesson question', description: 'Ask about an existing or possible replacement lesson.', subject: 'Make-up lesson question' },
   { value: 'PAYMENT_QUESTION', label: 'Payment or invoice question', description: 'Ask a question only. Payments still happen in the Payments page.', subject: 'Payment or invoice question' },
@@ -65,6 +66,7 @@ function requestContext(request: StudentSupportRequest) {
 }
 
 export default function ContactSchoolModal({ user, profile, schedule, preset, onClose, onSubmitted }: Props) {
+  const now = useLeaveRequestClock();
   const studentId = profile?.recordId ?? user.id;
   const studentName = profile?.name ?? user.name;
   const studentNumber = profile?.studentNumber ?? 'Student account';
@@ -95,8 +97,7 @@ export default function ContactSchoolModal({ user, profile, schedule, preset, on
   const [error, setError] = useState('');
   const [created, setCreated] = useState<StudentSupportRequest | null>(null);
 
-  const sessions = useMemo(() => (schedule?.sessions ?? [])
-    .filter((session) => session.status !== 'CANCELLED' && new Date(session.startTime).getTime() > Date.now())
+  const sessions = useMemo(() => [...(schedule?.sessions ?? [])]
     .sort((left, right) => left.startTime.localeCompare(right.startTime)), [schedule]);
   const courses = useMemo(() => Array.from(new Map(
     (schedule?.sessions ?? []).map((session) => [session.courseOfferingId, {
@@ -106,6 +107,17 @@ export default function ContactSchoolModal({ user, profile, schedule, preset, on
   ).values()).sort((left, right) => left.label.localeCompare(right.label)), [schedule]);
   const selectedType = typeCopy(type);
   const selectedSession = sessions.find((session) => session.id === sessionId) ?? null;
+  const selectedLeaveState = selectedSession ? leaveRequestState(selectedSession, now) : 'unavailable';
+  const leaveOptions = type === 'LEAVE' ? sessions.filter((session) => leaveRequestState(session, now) === 'open') : [];
+  const leaveHint = selectedSession && selectedLeaveState === 'open'
+    ? `Request by ${leaveDeadlineLabel(selectedSession)} (Auckland time).`
+    : selectedSession && selectedLeaveState === 'closed'
+      ? `Leave closed at ${leaveDeadlineLabel(selectedSession)} (Auckland time).`
+      : sessionId
+        ? 'The selected lesson is no longer available for leave. Choose another lesson.'
+        : leaveOptions.length === 0
+          ? 'No lessons currently meet the 48-hour notice requirement.'
+          : '';
 
   useEffect(() => {
     let active = true;
@@ -131,9 +143,16 @@ export default function ContactSchoolModal({ user, profile, schedule, preset, on
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (type === 'LEAVE' && !sessionId) {
-      setError('Choose the lesson you will miss.');
-      return;
+    if (type === 'LEAVE') {
+      if (!selectedSession) {
+        setError('Choose the lesson you will miss.');
+        return;
+      }
+      const leaveState = leaveRequestState(selectedSession, Date.now());
+      if (leaveState !== 'open') {
+        setError(leaveState === 'closed' ? LEAVE_NOTICE : 'This lesson is no longer available for leave.');
+        return;
+      }
     }
     setSaving(true);
     setError('');
@@ -212,7 +231,7 @@ export default function ContactSchoolModal({ user, profile, schedule, preset, on
       footer={<>
         <span className="contact-school-modal__footnote">This sends a request only. It does not change attendance or payment records.</span>
         <button type="button" className="btn" disabled={saving} onClick={onClose}>Cancel</button>
-        <button type="submit" className="btn btn--primary" disabled={saving || !subject.trim() || !message.trim()}>
+        <button type="submit" className="btn btn--primary" disabled={saving || !subject.trim() || !message.trim() || (type === 'LEAVE' && selectedLeaveState !== 'open')}>
           {saving ? 'Sending…' : 'Send to school'}
         </button>
       </>}
@@ -283,18 +302,20 @@ export default function ContactSchoolModal({ user, profile, schedule, preset, on
               <div className="contact-school-leave-fields">
                 <label className="field">
                   <span>Lesson you will miss <small>Required</small></span>
-                  <select required value={sessionId} onChange={(event) => {
+                  <select required value={sessionId} aria-describedby={leaveHint ? 'contact-leave-deadline' : undefined} onChange={(event) => {
                     const nextId = event.target.value;
                     const session = sessions.find((item) => item.id === nextId);
                     setSessionId(nextId);
                     setCourseOfferingId(session?.courseOfferingId ?? '');
+                    setError('');
                   }}>
-                    <option value="">Choose an upcoming lesson</option>
-                    {sessions.map((session) => (
+                    <option value="">Choose a lesson available for leave</option>
+                    {sessionId && selectedLeaveState !== 'open' && <option value={sessionId} disabled>Selected lesson is unavailable for leave</option>}
+                    {leaveOptions.map((session) => (
                       <option value={session.id} key={session.id}>{session.courseCode} · {formatSessionDateLabel(session.date)} · {formatSessionTimeRange(session.startTime, session.endTime, session.date)}</option>
                     ))}
                   </select>
-                  {sessions.length === 0 && <small>No upcoming lessons are available. Choose “Something else” to contact the office.</small>}
+                  {leaveHint && <small id="contact-leave-deadline" className="contact-school-leave-hint">{leaveHint}</small>}
                 </label>
                 <label className="field">
                   <span>Reason <small>Required</small></span>

@@ -31,6 +31,10 @@ live-video:
   enabled: ${LIVE_VIDEO_ENABLED:false}
 
 cv:
+  provider: ${CV_PROVIDER:cares}
+  # Empty or "local": the local model keeps face attendance working while CARES is unreachable (default).
+  # "none": CARES only. Must match the AI service.
+  fallback-provider: ${CV_FALLBACK_PROVIDER:}
   enabled: ${CV_ENABLED:false}
   service-url: ${CV_SERVICE_URL:http://127.0.0.1:8000}
   service-key: ${CV_SERVICE_KEY:}

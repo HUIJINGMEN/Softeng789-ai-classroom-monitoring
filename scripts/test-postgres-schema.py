@@ -92,6 +92,22 @@ def main():
                 subprocess.run(["docker", "exec", "-i", container, "pg_restore", "--exit-on-error", "--no-owner", "--no-privileges",
                     "-U", "postgres", "-d", "classlens_schema_localcopy"], stdin=source, check=True, capture_output=True)
             databases.append("classlens_schema_localcopy")
+        legacy_backup = os.environ.get("CLASSLENS_LEGACY_WEBCAM_BACKUP")
+        if legacy_backup:
+            backup = Path(legacy_backup).resolve(strict=True)
+            if not backup.is_file() or backup.stat().st_size == 0:
+                raise RuntimeError("Expected a non-empty historical local backup.")
+            sql("postgres", "CREATE DATABASE classlens_schema_locallegacy")
+            with backup.open("rb") as source:
+                subprocess.run(["docker", "exec", "-i", container, "pg_restore", "--exit-on-error", "--no-owner", "--no-privileges",
+                    "-U", "postgres", "-d", "classlens_schema_locallegacy"], stdin=source, check=True, capture_output=True)
+            overlay = run("python3", str(ROOT / "scripts/prepare-local-legacy-webcam-migrations.py"))
+            print("Validating historical local V7 and row-preserving kiosk upgrade on disposable restore", flush=True)
+            run("mvn", "-q", "-f", str(ROOT / "backend/pom.xml"), "-Dtest=PostgresLocalLegacyUpgradeTest",
+                "-DschemaCheck.url=jdbc:postgresql://127.0.0.1:" + port + "/classlens_schema_locallegacy",
+                "-DschemaCheck.localMigrationDir=" + overlay, "test")
+            run("mvn", "-q", "-f", str(ROOT / "backend/pom.xml"), "-Dtest=PostgresSchemaContractTest",
+                "-DschemaCheck.url=jdbc:postgresql://127.0.0.1:" + port + "/classlens_schema_locallegacy", "test")
         for database in databases:
             print("Validating versioned migrations:", database, flush=True)
             run("mvn", "-q", "-f", str(ROOT / "backend/pom.xml"), "-Dtest=PostgresMigrationTest",

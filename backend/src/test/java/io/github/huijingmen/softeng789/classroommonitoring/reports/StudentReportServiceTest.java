@@ -81,13 +81,40 @@ class StudentReportServiceTest {
         scope = new Scope(student.getId(), LocalDate.of(2026, 1, 1), LocalDate.of(2026, 12, 31), List.of(offering.getId()));
         when(ai.generate(any(), any())).thenReturn(new Generation("Evidence-based summary.", "Recorded strengths.", "Recorded next steps.", "QWEN:test"));
     }
+    /** Reports are Admin-only, so API calls run as an administrator; the class teacher must be refused. */
+    private String adminToken() {
+        var admin = new Teacher(); String id = UUID.randomUUID().toString().substring(0, 8);
+        admin.setStaffNumber("ADMIN-" + id); admin.setEmail(id + "@admin.test"); admin.setName("Report Admin"); admin.setRole("ADMIN");
+        admin = teachers.save(admin);
+        return "Bearer " + auth.issueToken("ADMIN", admin.getId(), admin.getName(), admin.getEmail(), null).token();
+    }
+    private String teacherToken() {
+        return "Bearer " + auth.issueToken("TEACHER", teacher.getId(), teacher.getName(), teacher.getEmail(), null).token();
+    }
+    @Test void teachersCannotUseStudentReportsOrReportSummaries() throws Exception {
+        View report = service.prepare(scope, teacher.getId());
+        String token = teacherToken();
+        mvc.perform(get("/api/student-reports/draft").with(browserSession(token))
+                .param("studentId", student.getId().toString()).param("dateFrom", scope.dateFrom().toString())
+                .param("dateTo", scope.dateTo().toString()).param("courseOfferingIds", offering.getId().toString()))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/student-reports/" + report.id()).with(browserSession(token))).andExpect(status().isForbidden());
+        mvc.perform(post("/api/student-reports/prepare").with(browserSession(token)).contentType("application/json")
+                .content(json.writeValueAsString(scope))).andExpect(status().isForbidden());
+        mvc.perform(post("/api/student-reports/workspace").with(browserSession(token)).contentType("application/json")
+                .content(json.writeValueAsString(new StudentReportWorkspace.Request(List.of(scope))))).andExpect(status().isForbidden());
+        mvc.perform(post("/api/student-reports/" + report.id() + "/publish").with(browserSession(token)).contentType("application/json")
+                .content(json.writeValueAsString(new Revision(report.version())))).andExpect(status().isForbidden());
+        mvc.perform(get("/api/feedback-summaries").with(browserSession(token)).param("studentId", student.getId().toString()))
+                .andExpect(status().isForbidden());
+    }
     @Test void browsingDraftDoesNotCreateOrUpdateIt() throws Exception {
         long before = savedReports.count();
         assertThat(service.loadDraft(scope, teacher.getId())).isNull();
         assertThat(savedReports.count()).isEqualTo(before);
         var prepared = service.prepare(scope, teacher.getId());
         assertThat(service.loadDraft(scope, teacher.getId())).isEqualTo(prepared);
-        String token = "Bearer " + auth.issueToken("TEACHER", teacher.getId(), teacher.getName(), teacher.getEmail(), null).token();
+        String token = adminToken();
         mvc.perform(get("/api/student-reports/draft").with(browserSession(token))
                 .param("studentId", student.getId().toString()).param("dateFrom", scope.dateFrom().toString())
                 .param("dateTo", scope.dateTo().toString()).param("courseOfferingIds", offering.getId().toString()))
@@ -156,7 +183,7 @@ class StudentReportServiceTest {
         assertThat(row.otherDraft()).isNull();
     }
     @Test void workspaceEndpointValidatesBatchAndDoesNotAllowStudentAccess() throws Exception {
-        String staffToken = "Bearer " + auth.issueToken("TEACHER", teacher.getId(), teacher.getName(), teacher.getEmail(), null).token();
+        String staffToken = adminToken();
         mvc.perform(post("/api/student-reports/workspace").with(browserSession(staffToken))
                 .contentType("application/json").content("{\"scopes\":[null]}"))
                 .andExpect(status().isBadRequest());
@@ -186,7 +213,7 @@ class StudentReportServiceTest {
         assertThat(captured.getValue().reportBody()).contains(student.getStudentNumber(), "Student course record", "Student attendance");
     }
     @Test void authenticatedApiGeneratesReviewsPublishesAndRestrictsStudentAccess() throws Exception {
-        String staffToken = "Bearer " + auth.issueToken("TEACHER", teacher.getId(), teacher.getName(), teacher.getEmail(), null).token();
+        String staffToken = adminToken();
         var prepared = mvc.perform(post("/api/student-reports/prepare").with(browserSession(staffToken))
                         .contentType("application/json").content(json.writeValueAsString(scope)))
                 .andExpect(status().isOk()).andReturn();

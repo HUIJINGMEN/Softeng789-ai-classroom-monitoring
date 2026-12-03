@@ -4,7 +4,6 @@ import ClassAttendanceTab from './ClassAttendanceTab';
 import ClassDetailTabs, { type ClassDetailTabDef } from './ClassDetailTabs';
 import ClassHeaderCard from './ClassHeaderCard';
 import ClassOverviewTab from './ClassOverviewTab';
-import ClassReportsTab from './ClassReportsTab';
 import ClassSessionsCard from './ClassSessionsCard';
 import MiniAttendanceRing from './MiniAttendanceRing';
 import Pager from './Pager';
@@ -24,14 +23,14 @@ import { usePagination } from '../lib/table';
 import type { Console } from '../hooks/useConsole';
 import type { Student } from '../types';
 
-type TabKey = 'overview' | 'students' | 'sessions' | 'attendance' | 'reports';
+type TabKey = 'overview' | 'students' | 'sessions' | 'attendance';
 
 const TABS: ClassDetailTabDef<TabKey>[] = [
   { key: 'overview', label: 'Overview' },
   { key: 'sessions', label: 'Schedule' },
   { key: 'students', label: 'Students' },
-  { key: 'attendance', label: 'Class Attendance' },
-  { key: 'reports', label: 'Reports' }
+  { key: 'attendance', label: 'Class Attendance' }
+  // No Reports tab: class reports are Admin-only (role access map).
 ];
 
 interface Props {
@@ -269,14 +268,6 @@ export default function MyClassDetail({ klass, console: c, onBack }: Props) {
           attendanceRowsForSession={c.attendanceRowsForSession}
           students={roster}
           onOpenStudent={openStudent}
-        />
-      )}
-
-      {tab === 'reports' && (
-        <ClassReportsTab
-          courseOfferingId={klass.id}
-          classLabel={`${klass.courseCode} · ${klass.academicTerm}`}
-          console={c}
         />
       )}
     </div>

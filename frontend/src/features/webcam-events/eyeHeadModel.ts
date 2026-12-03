@@ -1,4 +1,4 @@
-import type { FrameResult } from './cameraSession';
+import type { FrameResult } from '../../lib/camera';
 import { matrixPose, poseDifference, type Pose } from './observationModel';
 
 // Experimental observation thresholds, NOT validated sleep/fatigue/attention cutoffs.

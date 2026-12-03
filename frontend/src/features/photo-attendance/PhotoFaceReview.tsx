@@ -73,7 +73,7 @@ export default function PhotoFaceReview({ review, preview, choices, late, busy, 
             const selected = choices[face.faceId] === student.studentId;
             return <button key={student.studentId} type="button" className="btn vision-candidate" disabled={busy || used.has(student.studentId)}
               aria-label={`Select ${student.name} for face ${index + 1}`} aria-pressed={selected} onClick={() => onChoose(face.faceId, student.studentId)}>
-              <strong>{selected ? 'Selected: ' : ''}{student.name}</strong><span>{student.studentNumber} · Similarity {candidate.similarity.toFixed(3)}{used.has(student.studentId) ? ' · Selected for another face' : ''}</span>
+              <strong>{selected ? 'Selected: ' : ''}{student.name}</strong><span>{student.studentNumber} · {candidate.similarity == null ? 'Laboratory identity suggestion · score not supplied' : `Similarity ${candidate.similarity.toFixed(3)}`}{used.has(student.studentId) ? ' · Selected for another face' : ''}</span>
             </button>;
           })}
         </div> : <p>No identity suggestion. Choose only if you can verify this person; otherwise exclude this face and use manual attendance.</p>}

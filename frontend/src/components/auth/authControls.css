@@ -1,0 +1,92 @@
+/* Untitled UI Free adapters. All rules are opt-in; no app-wide reset or theme override. */
+.auth-card.auth-controls {
+  --ac-text: #f5f5f5;
+  --ac-muted: #b7b7b7;
+  --ac-label: #dedede;
+  --ac-input: #151515;
+  --ac-border: #666666;
+  --ac-focus: #eeeeee;
+  --ac-error: #f2b8b5;
+  --auth-accent: #eeeeee;
+  --auth-line: #454545;
+  color-scheme: dark;
+}
+.auth-controls .uui-input { display: flex; flex-direction: column; align-items: stretch; gap: 6px; min-width: 0; }
+.auth-controls .uui-input__label { color: var(--ac-label); font: 500 13px/1.5 var(--font-body); cursor: default; }
+.auth-controls .uui-input__group { position: relative; display: flex; align-items: center; width: 100%; min-width: 0; border: 1px solid var(--ac-border); border-radius: 8px; background: var(--ac-input); transition: border-color 160ms ease, background-color 160ms ease; }
+.auth-controls .uui-input__group[data-hovered], .auth-controls .uui-input__group:hover { border-color: #7a7a7a; }
+.auth-controls .uui-input__group[data-focus-within] { border-color: var(--ac-focus); outline: 2px solid var(--ac-focus); outline-offset: 2px; }
+.auth-controls .uui-input[data-invalid] .uui-input__group { border-color: var(--ac-error); }
+.auth-controls .uui-input[data-invalid] .uui-input__group[data-focus-within] { outline-color: var(--ac-error); }
+.auth-controls .uui-input[data-disabled] .uui-input__group { border-color: #424242; background: #202020; cursor: not-allowed; outline: none; }
+.auth-card.auth-controls .uui-input .uui-input__control {
+  width: 100%; min-width: 0; min-height: 46px; height: 46px; margin: 0; padding: 11px 13px;
+  border: 0; border-radius: 7px; outline: none; background: transparent; box-shadow: none;
+  color: var(--ac-text); font: 400 16px/1.5 var(--font-body); caret-color: var(--ac-focus);
+}
+.auth-card.auth-controls .uui-input .uui-input__control::placeholder { color: #a6a6a6; opacity: 1; }
+.auth-card.auth-controls .uui-input .uui-input__control:disabled { color: #a8a8a8; cursor: not-allowed; opacity: 1; }
+.auth-card.auth-controls .uui-input .uui-input__control[readonly] { color: #c4c4c4; }
+.auth-card.auth-controls .uui-input .uui-input__control:-webkit-autofill {
+  -webkit-text-fill-color: var(--ac-text); caret-color: var(--ac-focus);
+  box-shadow: 0 0 0 1000px var(--ac-input) inset; background-clip: padding-box;
+}
+.auth-card.auth-controls .uui-input .uui-input__control:autofill { color: var(--ac-text); background: var(--ac-input); }
+.auth-card.auth-controls .uui-input__group:has(.uui-input__reveal) .uui-input__control { padding-right: 48px; }
+.auth-controls .uui-input__reveal { position: absolute; inset-block: 0; right: 0; display: grid; place-items: center; width: 44px; height: 46px; padding: 0; border: 0; border-radius: 7px; background: transparent; color: var(--ac-muted); cursor: pointer; transition: color 160ms ease, background-color 160ms ease; }
+.auth-controls .uui-input__reveal:hover:not(:disabled) { color: var(--ac-text); background: #252525; }
+.auth-controls .uui-input__reveal[data-focus-visible] { outline: 2px solid var(--ac-focus); outline-offset: -5px; }
+.auth-controls .uui-input__reveal svg { width: 18px; height: 18px; }
+.auth-controls .uui-input__reveal:disabled { color: #777777; cursor: not-allowed; }
+.auth-controls .uui-input__feedback { display: block; min-height: 20px; color: var(--ac-muted); font: 400 12px/1.6 var(--font-body); overflow-wrap: anywhere; }
+.auth-controls .uui-input__feedback[data-error] { color: var(--ac-error); }
+.auth-controls .uui-input__feedback:has([data-password-valid]) { color: var(--ac-label); }
+.auth-controls .uui-button { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; max-width: 100%; padding: 10px 14px; border: 1px solid var(--ac-border); border-radius: 8px; background: #1b1b1b; color: var(--ac-label); font: 600 14px/1.5 var(--font-body); cursor: pointer; text-align: center; text-decoration: none; transition: color 160ms ease, border-color 160ms ease, background-color 160ms ease; }
+.auth-controls .uui-button:hover:not(:disabled) { border-color: #888888; background: #2a2a2a; color: #ffffff; }
+.auth-controls .uui-button[data-pressed] { background: #333333; }
+.auth-controls .uui-button[data-focus-visible], .auth-controls .uui-button:focus-visible { outline: 2px solid var(--ac-focus); outline-offset: 3px; }
+.auth-controls .uui-button--primary { min-height: 48px; border-color: #ededed; background: #ededed; color: #171717; }
+.auth-controls .uui-button--primary:hover:not(:disabled) { border-color: #ffffff; background: #ffffff; color: #111111; }
+.auth-controls .uui-button--primary[data-pressed] { background: #d6d6d6; }
+.auth-controls .uui-button:disabled { background: #2b2b2b; border-color: #454545; color: #aaaaaa; cursor: not-allowed; opacity: 1; }
+.auth-controls .uui-button[data-loading] { cursor: wait; }
+.auth-controls .uui-button--link-gray { min-height: 36px; padding: 4px 2px; border-color: transparent; border-radius: 4px; background: transparent; color: var(--ac-label); font-size: 13px; font-weight: 500; }
+.auth-controls .uui-button--link-gray:hover:not(:disabled) { border-color: transparent; background: transparent; color: #ffffff; }
+.auth-controls .uui-button--link-gray [data-text] { text-decoration: underline; text-decoration-color: transparent; text-underline-offset: 4px; transition: text-decoration-color 160ms ease; }
+.auth-controls .uui-button--link-gray:hover [data-text] { text-decoration-color: currentColor; }
+.auth-controls .uui-button--link-gray:disabled { background: transparent; border-color: transparent; color: #888888; }
+.auth-controls .uui-button__spinner { flex: 0 0 16px; width: 16px; height: 16px; }
+.auth-controls .uui-button__spinner-arc { transform-origin: center; animation: auth-control-spin 900ms linear infinite; }
+.auth-controls .auth-form__submit { width: 100%; margin-top: 8px; }
+.auth-controls .auth-feedback { grid-column: 1 / -1; min-height: 40px; margin: 0; color: var(--ac-error); font: 400 13px/1.5 var(--font-body); overflow-wrap: anywhere; }
+.auth-controls .registration-account > .uui-input { align-self: start; }
+.auth-controls .uui-input--password .uui-input__feedback { min-height: 40px; }
+.auth-controls .uui-checkbox { position: relative; display: flex; align-items: flex-start; gap: 10px; min-height: 44px; padding-block: 6px; color: var(--ac-label); font: 400 13px/1.6 var(--font-body); cursor: pointer; }
+.auth-controls .uui-checkbox__box { display: grid; place-items: center; flex: 0 0 18px; width: 18px; height: 18px; margin-top: 2px; border: 1px solid #818181; border-radius: 5px; background: #151515; color: #151515; transition: border-color 160ms ease, background-color 160ms ease; }
+.auth-controls .uui-checkbox[data-hovered] .uui-checkbox__box { border-color: #eeeeee; }
+.auth-controls .uui-checkbox__box[data-selected] { background: #eeeeee; border-color: #eeeeee; }
+.auth-controls .uui-checkbox__box[data-focus-visible] { outline: 2px solid var(--ac-focus); outline-offset: 3px; }
+.auth-controls .uui-checkbox__box svg { width: 14px; height: 14px; opacity: 0; transition: opacity 160ms ease; }
+.auth-controls .uui-checkbox__box[data-selected] svg { opacity: 1; }
+.auth-controls .uui-checkbox[data-disabled] { color: #a6a6a6; cursor: not-allowed; }
+.auth-controls .uui-checkbox__box[data-disabled] { border-color: #555555; background: #303030; }
+.auth-controls .uui-checkbox__box[data-disabled][data-selected] { background: #9a9a9a; }
+.auth-controls .registration-policy { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 4px 12px; }
+/* Matches the checkbox label's padding and line height so both texts share a baseline. */
+.auth-controls .registration-policy .uui-button { min-height: 0; margin-top: 0; padding: 5px 2px; line-height: 1.6; }
+.auth-controls .registration-policies { gap: 8px; }
+.auth-controls select:focus-visible { outline: 2px solid var(--ac-focus); outline-offset: 2px; }
+.auth-controls .registration-parents__picker select { min-height: 44px; padding-inline: 10px 28px; border: 1px solid #555555; border-radius: 8px; background: #151515; color: #eeeeee; }
+.auth-controls .registration-parents__picker svg { right: 8px; top: 14px; }
+.auth-controls .registration-footer .auth-card__switch button { color: var(--ac-label); }
+.auth-controls ::selection { background: #d6d6d6; color: #151515; }
+@keyframes auth-control-spin { to { transform: rotate(360deg); } }
+@media (max-width: 520px) {
+  .auth-controls .registration-policy { grid-template-columns: minmax(0, 1fr); }
+  .auth-controls .registration-policy .uui-button { justify-self: start; margin: -4px 0 0 28px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .auth-controls .uui-input__group, .auth-controls .uui-button, .auth-controls .uui-input__reveal,
+  .auth-controls .uui-checkbox__box, .auth-controls .uui-checkbox__box svg { transition: none; }
+  .auth-controls .uui-button__spinner-arc { animation: none; }
+}

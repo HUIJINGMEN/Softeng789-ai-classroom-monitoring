@@ -63,4 +63,37 @@ fail_on_match \
     "features/webcam-events/" \
     "$FRONTEND_SRC/pages" "$FRONTEND_SRC/components" "$FRONTEND_SRC/lib" "$FRONTEND_SRC/hooks"
 
+# Like fail_on_match, but matches of $allowed are permitted (an explicit allowlist).
+fail_on_match_except() {
+    description=$1
+    pattern=$2
+    allowed=$3
+    shift 3
+    matches=$(grep -R -n -E --include='*.ts' --include='*.tsx' "$pattern" "$@" | grep -v -E "$allowed" || true)
+    if [ -n "$matches" ]; then
+        printf '%s\n%s\n' "$description" "$matches" >&2
+        exit 1
+    fi
+}
+
+# payments/model.ts is the deliberate framework-free public model (see its header);
+# it is the ONLY payments file other than the index that outside code may import.
+fail_on_match_except \
+    "Payments consumers may import only the public index or the public model (features/payments/model)." \
+    "(features|\.\.)/payments/" \
+    "(features|\.\.)/payments/model'" \
+    "$FRONTEND_SRC/pages" "$FRONTEND_SRC/components" "$FRONTEND_SRC/lib" "$FRONTEND_SRC/hooks" \
+    "$FRONTEND_SRC/features/student-overview"
+
+fail_on_match \
+    "Shared camera code must not depend on any feature; features depend on lib/camera, never the reverse." \
+    "(features/|from '\.\./\.\./)" \
+    "$FRONTEND_SRC/lib/camera"
+
+fail_on_match \
+    "Student make-up and photo-attendance consumers must import from the feature's public index." \
+    "(features|\.\.)/(student-makeup|photo-attendance)/" \
+    "$FRONTEND_SRC/pages" "$FRONTEND_SRC/components" "$FRONTEND_SRC/lib" "$FRONTEND_SRC/hooks" \
+    "$FRONTEND_SRC/features/webcam-events" "$FRONTEND_SRC/features/student-overview"
+
 printf 'Frontend module boundaries: OK\n'

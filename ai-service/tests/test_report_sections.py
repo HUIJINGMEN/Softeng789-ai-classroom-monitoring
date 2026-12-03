@@ -1,7 +1,7 @@
 import unittest
 from pydantic import ValidationError
-from app.models.report_summary import FeedbackSummaryRequest, ReportAudience, ReportSection
-from app.services.report_summary_prompt import build_summary_messages
+from app.text_ai.schemas.report_summary import FeedbackSummaryRequest, ReportAudience, ReportSection
+from app.text_ai.prompts.report_summary import build_summary_messages
 
 
 class ReportSectionPromptTest(unittest.TestCase):

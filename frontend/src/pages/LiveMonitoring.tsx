@@ -2,10 +2,8 @@ import { TeacherLiveVideo } from '../features/live-video';
 import { TeacherObservationsPanel } from '../features/webcam-events';
 import { useMemo, useState } from 'react';
 import BackButton from '../components/BackButton';
-import { IconMonitor } from '../components/icons';
 import SearchField from '../components/SearchField';
 import { sessionRoomLabel } from '../lib/classroomApi';
-import { sessionDisplayName } from '../lib/eventDisplay';
 import { statusClass } from '../lib/format';
 import { studentIsEnrolledInSession } from '../lib/studentCourses';
 import type { Console } from '../hooks/useConsole';
@@ -35,11 +33,13 @@ export default function LiveMonitoring({ console: c }: { readonly console: Conso
   return (
     <div className="page__inner live-monitoring-workspace">
       <BackButton label="Back to classrooms" onClick={() => setViewingSessionId(null)} className="page-action" />
-      <h1>{sessionDisplayName(c.activeSession)}</h1>
-      <p>{c.activeSession.dateLabel} · {c.activeSession.time} · {sessionRoomLabel(c.activeSession)}</p>
+      <header className="live-monitoring-header">
+        <h1>{c.activeSession.course}</h1>
+        <p>{c.activeSession.dateLabel} · {c.activeSession.time} · {sessionRoomLabel(c.activeSession)}</p>
+      </header>
       {c.activeSession.recordId
         ? <>
-          <div className="live-monitoring-modes" aria-label="Monitoring view">
+          <div className="live-monitoring-modes" role="group" aria-label="Monitoring view">
             <button type="button" className="live-monitoring-modes__option" aria-pressed={!videoOnly} onClick={() => setVideoOnly(false)}>Student list</button>
             <button type="button" className="live-monitoring-modes__option" aria-pressed={videoOnly} onClick={() => setVideoOnly(true)}>Shared videos only</button>
           </div>
@@ -68,21 +68,12 @@ function LiveMonitoringPicker({
   }, [sessions, students, query]);
 
   return (
-    <div className="page__inner">
-      <section className="card dashboard-enter stagger-0">
-        <div className="card__head">
-          <div className="card__title-row">
-            <span className="icon-inline icon-inline--title" aria-hidden="true">
-              <IconMonitor />
-            </span>
-            <div>
-              <div className="card__title">Choose a classroom to monitor</div>
-              <div className="card__sub">
-                Search by room, course, teacher or student, then pick one to open its live view.
-              </div>
-            </div>
-          </div>
-        </div>
+    <div className="page__inner live-monitoring-workspace">
+      <header className="live-monitoring-header">
+        <h1>Live monitoring</h1>
+        <p>Choose a classroom to view student observations and shared video.</p>
+      </header>
+      <section className="card live-monitoring-picker" aria-label="Classrooms">
 
         {sessions.length === 0 ? (
           <div className="empty">No classroom sessions have been scheduled yet.</div>
@@ -92,7 +83,7 @@ function LiveMonitoringPicker({
               className="card-list-search"
               value={query}
               onChange={setQuery}
-              placeholder="Room, course, teacher or student"
+              placeholder="Search by room, course, teacher or student"
               autoFocus
             />
 

@@ -1,15 +1,14 @@
 package io.github.huijingmen.softeng789.classroommonitoring.service;
 
+import io.github.huijingmen.softeng789.classroommonitoring.studentnumber.StudentNumberService;
+
 import io.github.huijingmen.softeng789.classroommonitoring.dto.AuthResponse;
 import io.github.huijingmen.softeng789.classroommonitoring.dto.LoginRequest;
 import io.github.huijingmen.softeng789.classroommonitoring.dto.RegisterStudentRequest;
 import io.github.huijingmen.softeng789.classroommonitoring.dto.RegisterTeacherRequest;
-import io.github.huijingmen.softeng789.classroommonitoring.entity.CourseEnrollment;
-import io.github.huijingmen.softeng789.classroommonitoring.entity.CourseOffering;
 import io.github.huijingmen.softeng789.classroommonitoring.entity.Student;
+import io.github.huijingmen.softeng789.classroommonitoring.entity.StudentLevel;
 import io.github.huijingmen.softeng789.classroommonitoring.entity.Teacher;
-import io.github.huijingmen.softeng789.classroommonitoring.repository.CourseEnrollmentRepository;
-import io.github.huijingmen.softeng789.classroommonitoring.repository.CourseOfferingRepository;
 import io.github.huijingmen.softeng789.classroommonitoring.repository.StudentRepository;
 import io.github.huijingmen.softeng789.classroommonitoring.repository.TeacherRepository;
 import io.github.huijingmen.softeng789.classroommonitoring.vision.RegistrationFaceService;
@@ -18,7 +17,6 @@ import io.github.huijingmen.softeng789.classroommonitoring.auth.accountlinks.Acc
 import io.github.huijingmen.softeng789.classroommonitoring.auth.accountlinks.AccountPasswordPolicy;
 import java.util.List;
 import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -43,35 +41,29 @@ public class AuthService {
 
     private final StudentRepository studentRepository;
     private final TeacherRepository teacherRepository;
-    private final CourseLookupService courseLookupService;
-    private final CourseOfferingRepository courseOfferingRepository;
-    private final CourseEnrollmentRepository courseEnrollmentRepository;
     private final FaceRegistrationVerifier faceRegistrationVerifier;
     private final FaceEnrollmentService faceEnrollmentService;
     private final RegistrationFaceService registrationFaces;
     private final PasswordEncoder passwordEncoder;
     private final SessionAuthService sessionAuthService;
     private final AccountLinkProofs accountLinks;
+    private final StudentNumberService studentNumbers;
 
     public AuthService(
             StudentRepository studentRepository,
             TeacherRepository teacherRepository,
-            CourseLookupService courseLookupService,
-            CourseOfferingRepository courseOfferingRepository,
-            CourseEnrollmentRepository courseEnrollmentRepository,
             FaceRegistrationVerifier faceRegistrationVerifier,
             FaceEnrollmentService faceEnrollmentService,
             SessionAuthService sessionAuthService,
             PasswordEncoder passwordEncoder,
             RegistrationFaceService registrationFaces,
-            AccountLinkProofs accountLinks
+            AccountLinkProofs accountLinks,
+            StudentNumberService studentNumbers
     ) {
         this.registrationFaces = registrationFaces;
+        this.studentNumbers = studentNumbers;
         this.studentRepository = studentRepository;
         this.teacherRepository = teacherRepository;
-        this.courseLookupService = courseLookupService;
-        this.courseOfferingRepository = courseOfferingRepository;
-        this.courseEnrollmentRepository = courseEnrollmentRepository;
         this.faceRegistrationVerifier = faceRegistrationVerifier;
         this.faceEnrollmentService = faceEnrollmentService;
         this.sessionAuthService = sessionAuthService;
@@ -86,6 +78,7 @@ public class AuthService {
             List<MultipartFile> captureImages
     ) {
         AccountPasswordPolicy.require(request.password());
+        RegistrationContactPolicy.require(request);
         String studentNumber = request.studentNumber().trim();
         String email = request.universityEmail().trim();
         // New students no longer need mailbox proof. Keep cross-role identity conflicts explicit
@@ -94,8 +87,6 @@ public class AuthService {
             throw new ResponseStatusException(CONFLICT,
                     "This email belongs to a staff account. Use staff activation or contact an administrator.");
         }
-        List<CourseOffering> selectedClasses = resolveSelectedClasses(request.classOfferingIds());
-        String courseCode = courseLookupService.normaliseCourseCode(selectedClasses.get(0).getCourse().getCode());
         String[] names = splitFullName(request.fullName().trim());
 
         Optional<Student> existingByNumber = studentRepository.findByStudentNumberIgnoreCase(studentNumber);
@@ -135,7 +126,8 @@ public class AuthService {
             existing.setFirstName(names[0]);
             existing.setLastName(names[1]);
             existing.setConsentGiven(request.consentGiven());
-            existing.setLevel(request.level());
+            // Keep any level and course assignments already made by an administrator.
+            RegistrationContactPolicy.record(existing, request);
             existing.setPasswordHash(passwordEncoder.encode(request.password()));
             // existing.version is still whatever was loaded above — if another request claimed
             // this same record in between, Hibernate's version check fails this save with an
@@ -143,7 +135,6 @@ public class AuthService {
             // silently overwriting the other's password.
             // Flush before the enrollment consent path locks/refreshes the student row.
             Student saved = studentRepository.saveAndFlush(existing);
-            enrolInSelectedClasses(saved, selectedClasses);
             if (verifiedCaptures != null) faceEnrollmentService.persistVerifiedCaptures(saved.getId(), verifiedCaptures);
             if (prepared != null) registrationFaces.save(saved.getId(), prepared);
             return sessionAuthService.issueToken(SessionAuthService.ROLE_STUDENT, saved.getId(), saved.getFullName(),
@@ -151,69 +142,43 @@ public class AuthService {
         }
 
         if (studentRepository.findByUniversityEmailIgnoreCase(email).isPresent()) {
-            throw new ResponseStatusException(CONFLICT, "That university email is already registered.");
+            throw new ResponseStatusException(CONFLICT, "That email is already registered.");
         }
+        // The school assigns the student ID: a new account may only use the number reserved for this form.
+        // Check before face inference, then consume it with the account write.
+        studentNumbers.requireUsable(studentNumber, request.studentNumberReservation());
 
         FaceRegistrationVerifier.VerifiedCaptureSet verifiedCaptures =
                 request.attendanceMode() == null && request.consentGiven() ? faceRegistrationVerifier.verify(studentNumber, captureMetadata, captureImages) : null;
 
         var prepared = request.attendanceMode() == null ? null : registrationFaces.prepare(request, captureMetadata, captureImages);
+        studentNumbers.consume(studentNumber, request.studentNumberReservation());
         Student student = new Student();
         student.setStudentNumber(studentNumber);
         student.setUniversityEmail(email);
         student.setFirstName(names[0]);
         student.setLastName(names[1]);
-        student.setCourse(courseCode);
+        student.setCourse("");
         student.setSeat("Unassigned");
         // Self-registration never asks for a programme — "Unassigned" reads like a real (if odd)
         // programme name here, unlike a seat assignment where the word actually fits. Left blank;
         // the frontend shows "Not provided" for an empty value instead of the raw empty string.
         student.setProgramme("");
         student.setConsentGiven(request.consentGiven());
-        student.setLevel(request.level());
+        student.setLevel(StudentLevel.UNSET);
+        RegistrationContactPolicy.record(student, request);
         student.setPasswordHash(passwordEncoder.encode(request.password()));
         // New registrations, including explicit-mode claims above, require Admin review.
         student.setApprovalStatus("PENDING");
         student = studentRepository.saveAndFlush(student);
-        enrolInSelectedClasses(student, selectedClasses);
 
-        // Enrollment material joins the account/class transaction. Pending CV material remains
+        // Enrollment material joins the account transaction. Pending CV material remains
         // separate from active profiles until Admin approval; any storage failure rolls back all.
         if (verifiedCaptures != null) faceEnrollmentService.persistVerifiedCaptures(student.getId(), verifiedCaptures);
         if (prepared != null) registrationFaces.save(student.getId(), prepared);
 
         return sessionAuthService.issueToken(SessionAuthService.ROLE_STUDENT, student.getId(), student.getFullName(),
                 student.getUniversityEmail(), student.getApprovalStatus());
-    }
-
-    private List<CourseOffering> resolveSelectedClasses(List<UUID> classOfferingIds) {
-        Set<UUID> requestedIds = Set.copyOf(classOfferingIds);
-        List<CourseOffering> selected = courseOfferingRepository.findAllById(requestedIds);
-        boolean allAvailable = selected.size() == requestedIds.size()
-                && selected.stream().allMatch(offering -> "ACTIVE".equals(offering.getStatus()));
-        if (!allAvailable) {
-            throw new ResponseStatusException(BAD_REQUEST,
-                    "One or more selected classes are no longer open for registration. Refresh and try again.");
-        }
-        return selected;
-    }
-
-    // Registration only accepts real, active Admin-provisioned classes. They are resolved and
-    // validated as a complete set above; a stale or archived selection fails the submission
-    // instead of silently creating a student whose requested class is missing. Enrolments start
-    // PENDING until Admin approves the registration (see StudentService.approveStudent).
-    private void enrolInSelectedClasses(Student student, List<CourseOffering> selectedClasses) {
-        for (CourseOffering offering : selectedClasses) {
-            if (courseEnrollmentRepository.findByStudent_IdAndCourseOffering_Id(
-                    student.getId(), offering.getId()).isPresent()) {
-                continue;
-            }
-            CourseEnrollment enrollment = new CourseEnrollment();
-            enrollment.setStudent(student);
-            enrollment.setCourseOffering(offering);
-            enrollment.setStatus(CourseEnrollment.EnrollmentStatus.PENDING);
-            courseEnrollmentRepository.save(enrollment);
-        }
     }
 
     @Transactional

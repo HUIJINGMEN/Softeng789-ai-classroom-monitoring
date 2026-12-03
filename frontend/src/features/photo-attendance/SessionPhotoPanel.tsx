@@ -126,6 +126,9 @@ export default function SessionPhotoPanel({ sessionId, onSaved, onManualAttendan
     </>}
     {review?.state === 'PENDING' && !expired && !cameraOpen && <>
       <p>Review expires at {new Date(review.expiresAt).toLocaleTimeString()}. Suggestions are uncalibrated pilot results; scores are cosine similarity, not confidence percentages.</p>
+      {review.result.recognition.provider === 'cares+local'
+        ? <p role="note">Students enrolled while CARES was unavailable were matched by the local backup model; everyone else by CARES.</p>
+        : review.result.recognition.fallback && <p role="note">Matched by the local backup model, not the CARES laboratory service.</p>}
       <PhotoFaceReview key={review.id} review={review} preview={preview} choices={choices} late={late} busy={busy}
         onChoose={chooseIdentity} onLate={(faceId, value) => { setLate(current => ({ ...current, [faceId]: value })); setConfirmed(false); }} />
       {!!faces.length && <>

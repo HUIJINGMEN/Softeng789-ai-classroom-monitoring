@@ -170,7 +170,7 @@ Benchmark warm and cold inference separately on the target CPU. Proposed warm p9
 
 | Area | Files |
 | --- | --- |
-| Inference and model supply | `ai-service/app/services/vision.py`, `app/api/vision.py`, `app/api/vision_boundary.py`, `app/main.py`, `requirements-cv.txt`, `models-manifest.json`, `scripts/install_cv_models.py` |
+| Inference and model supply | `ai-service/app/vision_ai/legacy_local/face_engine.py`, `app/vision_ai/routes.py`, `app/vision_ai/http_boundary.py`, `app/main.py`, `requirements-cv.txt`, `models-manifest.json`, `scripts/install_cv_models.py` |
 | Authorization, consent, crypto, review transactions | `backend/.../vision/` and `AttendanceRecord.java` |
 | Registration without biometrics | Auth/staff controllers, request DTOs, registration services and `StudentService.java`; `AuthPage.tsx`, `RegisterForm.tsx`, `AddStudentModal.tsx` |
 | UI | `frontend/src/features/photo-attendance/`, `SessionDetail.tsx`, `StudentPortal.tsx`, `MobileStudentPortal.tsx` |

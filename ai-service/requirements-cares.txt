@@ -1,0 +1,3 @@
+-r requirements.txt
+# Image validation/compression only. CARES does not require local OpenCV models.
+Pillow==13.0.0

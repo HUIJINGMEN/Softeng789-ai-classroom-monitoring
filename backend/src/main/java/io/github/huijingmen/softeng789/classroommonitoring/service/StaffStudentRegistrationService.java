@@ -1,5 +1,7 @@
 package io.github.huijingmen.softeng789.classroommonitoring.service;
 
+import io.github.huijingmen.softeng789.classroommonitoring.studentnumber.StudentNumberService;
+
 import io.github.huijingmen.softeng789.classroommonitoring.dto.StaffCreateStudentRequest;
 import io.github.huijingmen.softeng789.classroommonitoring.dto.StaffCreateStudentResponse;
 import io.github.huijingmen.softeng789.classroommonitoring.entity.CourseEnrollment;
@@ -27,14 +29,17 @@ public class StaffStudentRegistrationService {
     private final CourseEnrollmentRepository enrollmentRepository;
     private final FaceEnrollmentService faceEnrollmentService;
     private final TeacherScopeSupport access;
+    private final StudentNumberService studentNumbers;
 
     public StaffStudentRegistrationService(
             StudentRepository studentRepository,
             CourseOfferingRepository courseOfferingRepository,
             CourseEnrollmentRepository enrollmentRepository,
             FaceEnrollmentService faceEnrollmentService,
-            TeacherScopeSupport access
+            TeacherScopeSupport access,
+            StudentNumberService studentNumbers
     ) {
+        this.studentNumbers = studentNumbers;
         this.studentRepository = studentRepository;
         this.courseOfferingRepository = courseOfferingRepository;
         this.enrollmentRepository = enrollmentRepository;
@@ -55,8 +60,11 @@ public class StaffStudentRegistrationService {
         if (studentRepository.findByStudentNumberIgnoreCase(number).isPresent()) {
             throw new ResponseStatusException(CONFLICT, "That student ID already exists.");
         }
+        if (studentNumbers.isReserved(number)) {
+            throw new ResponseStatusException(CONFLICT, "That student ID is reserved for a registration in progress. Use a different ID.");
+        }
         if (studentRepository.findByUniversityEmailIgnoreCase(email).isPresent()) {
-            throw new ResponseStatusException(CONFLICT, "That university email already exists.");
+            throw new ResponseStatusException(CONFLICT, "That email already exists.");
         }
 
         Set<UUID> requestedIds = Set.copyOf(request.classOfferingIds());

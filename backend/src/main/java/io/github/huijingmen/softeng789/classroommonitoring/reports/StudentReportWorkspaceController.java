@@ -5,6 +5,7 @@ import jakarta.validation.Valid;
 import java.util.List;
 import org.springframework.web.bind.annotation.*;
 
+/** Reports are Admin-only (role access map). Teachers contribute through feedback notes, not reports. */
 @RestController
 @RequestMapping("/api/student-reports/workspace")
 public class StudentReportWorkspaceController {
@@ -16,6 +17,6 @@ public class StudentReportWorkspaceController {
     @PostMapping
     public List<StudentReportWorkspace.Row> list(@Valid @RequestBody StudentReportWorkspace.Request request,
                                                 @RequestHeader("Authorization") String token) {
-        return workspace.list(request, auth.requireTeacher(token));
+        return workspace.list(request, auth.requireAdmin(token));
     }
 }

@@ -21,6 +21,7 @@ import io.github.huijingmen.softeng789.classroommonitoring.auth.accountlinks.Acc
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import io.github.huijingmen.softeng789.classroommonitoring.studentnumber.StudentNumberService;
 import java.util.Base64;
 import java.util.Comparator;
 import java.util.List;
@@ -64,6 +65,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class StudentRegistrationFaceGateTest {
     @Autowired MockMvc mvc;
+    @Autowired StudentNumberService studentNumbers;
+    private final java.util.Map<String, String> reservedNumbers = new java.util.HashMap<>();
     @Autowired AccountLinkRepository accountLinks;
     @Autowired TeacherRepository teachers;
     private static final Path STORAGE_ROOT = Path.of("target/test-student-registration-face-gate");
@@ -129,7 +132,7 @@ class StudentRegistrationFaceGateTest {
                 .isInstanceOf(ResponseStatusException.class)
                 .hasMessageContaining("Face verification did not pass");
 
-        assertNoRegistrationWasCreated("FACE-REJECTED");
+        assertNoRegistrationWasCreated(number("FACE-REJECTED"));
     }
 
     @Test
@@ -143,7 +146,7 @@ class StudentRegistrationFaceGateTest {
                 .isInstanceOf(ResponseStatusException.class)
                 .hasMessageContaining("mismatched result");
 
-        assertNoRegistrationWasCreated("FACE-MISMATCH");
+        assertNoRegistrationWasCreated(number("FACE-MISMATCH"));
     }
 
     @Test
@@ -157,7 +160,7 @@ class StudentRegistrationFaceGateTest {
                 .isInstanceOf(ResponseStatusException.class)
                 .hasMessageContaining("temporarily unavailable");
 
-        assertNoRegistrationWasCreated("FACE-UNAVAILABLE");
+        assertNoRegistrationWasCreated(number("FACE-UNAVAILABLE"));
     }
 
     @Test
@@ -167,13 +170,15 @@ class StudentRegistrationFaceGateTest {
                 captureMetadataJson(),
                 captureImages());
 
-        Student student = studentRepository.findByStudentNumberIgnoreCase("FACE-VERIFIED").orElseThrow();
+        Student student = studentRepository.findByStudentNumberIgnoreCase(number("FACE-VERIFIED")).orElseThrow();
         assertThat(gateway.transactionObserved()).isFalse();
         assertThat(student.getApprovalStatus()).isEqualTo("PENDING");
         assertThat(student.getFaceEnrollmentStatus()).isEqualTo(FaceEnrollmentStatus.VERIFIED);
         assertThat(courseEnrollmentRepository
                 .findByStudent_IdAndStatus(student.getId(), CourseEnrollment.EnrollmentStatus.PENDING))
-                .hasSize(1);
+                .isEmpty();
+        assertThat(student.getLevel()).isEqualTo(StudentLevel.UNSET);
+        assertThat(student.getCourse()).isEmpty();
         assertThat(faceEnrollmentRepository.findByStudent_Id(student.getId()).orElseThrow().getStatus())
                 .isEqualTo(FaceEnrollmentStatus.VERIFIED);
     }
@@ -197,7 +202,7 @@ class StudentRegistrationFaceGateTest {
                 .andExpect(jsonPath("$.token").doesNotExist()).andReturn();
         String session = created.getResponse().getHeaders("Set-Cookie").stream()
                 .filter(value -> value.startsWith("classlens-session=")).findFirst().orElseThrow();
-        var student = studentRepository.findByStudentNumberIgnoreCase("DIRECT-HTTP").orElseThrow();
+        var student = studentRepository.findByStudentNumberIgnoreCase(number("DIRECT-HTTP")).orElseThrow();
         mvc.perform(get("/api/students/" + student.getId()).cookie(new Cookie("classlens-session",
                 session.substring("classlens-session=".length(), session.indexOf(';')))))
                 .andExpect(status().isForbidden());
@@ -211,7 +216,7 @@ class StudentRegistrationFaceGateTest {
         existing.setCourse("SOFTENG 789"); existing.setSeat("A1"); existing.setProgramme("Engineering");
         existing = studentRepository.saveAndFlush(existing);
         var existingId = existing.getId();
-        assertThatThrownBy(() -> authService.registerStudent(request("EXISTING-STUDENT", "existing@example.test"),
+        assertThatThrownBy(() -> authService.registerStudent(request("EXISTING-STUDENT", "existing@example.test", null),
                 captureMetadataJson(), captureImages())).isInstanceOf(ResponseStatusException.class)
                 .hasMessageContaining("already exists");
         var unchanged = studentRepository.findById(existingId).orElseThrow();
@@ -219,6 +224,25 @@ class StudentRegistrationFaceGateTest {
         assertThat(unchanged.getFirstName()).isEqualTo("Original");
         assertThat(courseEnrollmentRepository.count()).isZero();
         assertThat(faceEnrollmentRepository.count()).isZero();
+    }
+
+    @Test void aNewRegistrationMustUseTheStudentIdReservedForItsForm() throws Exception {
+        var reserved = studentNumbers.reserve();
+        assertThatThrownBy(() -> authService.registerStudent(request(reserved.studentNumber(), "no-token@example.test", null),
+                captureMetadataJson(), captureImages())).isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("Reload the page");
+        assertThatThrownBy(() -> authService.registerStudent(request("261130998", "made-up@example.test", reserved.reservationToken()),
+                captureMetadataJson(), captureImages())).isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("Reload the page");
+        assertNoRegistrationWasCreated(reserved.studentNumber());
+
+        authService.registerStudent(request(reserved.studentNumber(), "first-use@example.test", reserved.reservationToken()),
+                captureMetadataJson(), captureImages());
+        assertThat(studentRepository.findByStudentNumberIgnoreCase(reserved.studentNumber())).isPresent();
+        assertThat(studentNumbers.isReserved(reserved.studentNumber())).isFalse();
+        assertThatThrownBy(() -> authService.registerStudent(request(reserved.studentNumber(), "second-use@example.test", reserved.reservationToken()),
+                captureMetadataJson(), captureImages())).isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("already registered");
     }
 
     @Test void studentRegistrationCannotReuseAStaffEmail() throws Exception {
@@ -229,10 +253,21 @@ class StudentRegistrationFaceGateTest {
         assertThatThrownBy(() -> authService.registerStudent(request("STAFF-COLLISION", staffEmail),
                 captureMetadataJson(), captureImages())).isInstanceOf(ResponseStatusException.class)
                 .hasMessageContaining("staff account");
-        assertNoRegistrationWasCreated("STAFF-COLLISION");
+        assertNoRegistrationWasCreated(number("STAFF-COLLISION"));
     }
 
-    private RegisterStudentRequest request(String studentNumber, String email) {
+    /** A registration using a newly reserved school student ID; {@code label} names it in assertions. */
+    private RegisterStudentRequest request(String label, String email) {
+        var reserved = studentNumbers.reserve();
+        reservedNumbers.put(label, reserved.studentNumber());
+        return request(reserved.studentNumber(), email, reserved.reservationToken());
+    }
+
+    private String number(String label) {
+        return reservedNumbers.get(label);
+    }
+
+    private RegisterStudentRequest request(String studentNumber, String email, String reservationToken) {
         return new RegisterStudentRequest(
                 studentNumber,
                 email,
@@ -241,7 +276,10 @@ class StudentRegistrationFaceGateTest {
                 List.of(offering.getId()),
                 "secure-password",
                 true,
-                StudentLevel.LEVEL_4
+                StudentLevel.LEVEL_4,
+                null, false, null, null,
+                List.of(new io.github.huijingmen.softeng789.classroommonitoring.dto.ParentContactRequest("+64 21 123 4567", "parent@example.test")),
+                true, "registration-parent-contact-v1", reservationToken
         );
     }
 

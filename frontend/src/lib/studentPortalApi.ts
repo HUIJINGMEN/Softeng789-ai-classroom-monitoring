@@ -44,6 +44,13 @@ export type StudentScheduleCoverageStatus =
   | 'UNCOVERED'
   | 'NOT_REQUIRED';
 
+export type StudentSchedulePaymentCoverage =
+  | 'COVERED'
+  | 'PAYMENT_DUE'
+  | 'PAYMENT_UNDER_REVIEW'
+  | 'NOT_COVERED'
+  | 'NOT_REQUIRED';
+
 export interface StudentScheduleSession {
   id: string;
   courseOfferingId: string;
@@ -62,6 +69,7 @@ export interface StudentScheduleSession {
   lessonCreditId: string | null;
   lessonCreditStatus: LessonCreditStatus | null;
   coverageStatus: StudentScheduleCoverageStatus;
+  paymentCoverage?: StudentSchedulePaymentCoverage;
   relatedSessionId: string | null;
   relatedSessionDate: string | null;
   creditExpiresOn: string | null;

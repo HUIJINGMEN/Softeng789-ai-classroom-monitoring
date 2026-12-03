@@ -79,6 +79,7 @@ export default function StudentProfile({ profile, console: c, isAdmin }: Props) 
 
   const records = useStudentProfileRecords({
     studentRecordId: profile.recordId,
+    loadReportSummaries: isAdmin,
     showToast: c.showToast,
     onAccomplishmentUpdated: c.updateAccomplishment
   });
@@ -118,7 +119,7 @@ export default function StudentProfile({ profile, console: c, isAdmin }: Props) 
         }}
         onAddFeedback={() => setAddingFeedback(true)}
         onAddAccomplishment={() => setAddingAccomplishment(true)}
-        onPrepareReport={() => setPreparingReport(true)}
+        onPrepareReport={isAdmin ? () => setPreparingReport(true) : undefined}
         onReviewAccomplishment={setReviewingAccomplishment}
       />
 
@@ -136,7 +137,7 @@ export default function StudentProfile({ profile, console: c, isAdmin }: Props) 
         }}
         onAddFeedback={() => setAddingFeedback(true)}
         onAddAccomplishment={() => setAddingAccomplishment(true)}
-        onPrepareReport={() => setPreparingReport(true)}
+        onPrepareReport={isAdmin ? () => setPreparingReport(true) : undefined}
         onToggleStudentStatus={() => {
           if (profile.accountStatus === 'active') {
             setConfirmingWithdraw(true);
@@ -211,7 +212,7 @@ export default function StudentProfile({ profile, console: c, isAdmin }: Props) 
         />
       )}
 
-      {preparingReport && profile.recordId && (
+      {isAdmin && preparingReport && profile.recordId && (
         <StudentReportFlow
           studentId={profile.recordId}
           studentName={profile.name}

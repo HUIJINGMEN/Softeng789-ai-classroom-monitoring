@@ -1,5 +1,6 @@
 package io.github.huijingmen.softeng789.classroommonitoring.vision;
 
+import io.github.huijingmen.softeng789.classroommonitoring.studentnumber.StudentNumberService;
 import tools.jackson.databind.ObjectMapper;
 import io.github.huijingmen.softeng789.classroommonitoring.dto.*;
 import io.github.huijingmen.softeng789.classroommonitoring.entity.*;
@@ -33,7 +34,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     "spring.datasource.url=jdbc:h2:mem:registration-face-test;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE",
     "spring.datasource.driver-class-name=org.h2.Driver", "spring.datasource.username=sa",
     "spring.datasource.password=", "spring.jpa.hibernate.ddl-auto=create-drop",
-    "cv.encryption-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+    "cv.encryption-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", "cv.provider=local"
 })
 @ActiveProfiles("postgres")
 @AutoConfigureMockMvc
@@ -63,6 +64,7 @@ class RegistrationFaceTest {
     @Autowired AttendanceRecordRepository attendance;
     @Autowired StudentCheckInService checkins;
     @Autowired SessionAuthService auth;
+    @Autowired StudentNumberService studentNumbers;
     @Autowired VisionService vision;
     @Autowired ObjectMapper json;
     @Autowired MockMvc mvc;
@@ -97,8 +99,12 @@ class RegistrationFaceTest {
     }
     RegisterStudentRequest request(String mode, boolean consent, boolean adult, String notice) {
         String suffix = UUID.randomUUID().toString().replace("-", "");
-        return new RegisterStudentRequest(suffix, suffix + "@student.test", "Registration Student", offering.getCourse().getCode(),
-                List.of(offering.getId()), "testing-password", consent, StudentLevel.LEVEL_4, mode, adult, notice);
+        var reserved = studentNumbers.reserve();
+        return new RegisterStudentRequest(reserved.studentNumber(), suffix + "@student.test", "Registration Student", offering.getCourse().getCode(),
+                List.of(offering.getId()), "testing-password", consent, StudentLevel.LEVEL_4, mode, adult, notice, null,
+                List.of(new io.github.huijingmen.softeng789.classroommonitoring.dto.ParentContactRequest("+64 21 123 4567", "parent@example.test"),
+                        new io.github.huijingmen.softeng789.classroommonitoring.dto.ParentContactRequest("+64 22 765 4321", "guardian@example.test")),
+                true, "registration-parent-contact-v1", reserved.reservationToken());
     }
     RegisterStudentRequest faceRequest() { return request("FACE", true, true, RegistrationFaceService.NOTICE); }
     String metadata() { return "[" + String.join(",", poses.stream().map(p -> "{\"pose\":\"" + p + "\"}").toList()) + "]"; }
@@ -158,7 +164,7 @@ class RegistrationFaceTest {
         when(gateway.enabled()).thenReturn(false);
         var result = manual();
         assertThat(result.approvalStatus()).isEqualTo("PENDING");
-        assertThat(enrollments.findByStudent_IdAndStatus(result.id(), CourseEnrollment.EnrollmentStatus.PENDING)).hasSize(1);
+        assertThat(enrollments.findByStudent_IdAndStatus(result.id(), CourseEnrollment.EnrollmentStatus.PENDING)).isEmpty();
         mvc.perform(post("/api/admin/students/" + result.id() + "/approve").with(browserSession(teacherToken))
                 .contentType("application/json").content("{\"identityConfirmed\":true}")).andExpect(status().isForbidden());
         mvc.perform(post("/api/admin/students/" + result.id() + "/approve").with(browserSession(adminToken))
@@ -166,7 +172,7 @@ class RegistrationFaceTest {
         mvc.perform(post("/api/admin/students/" + result.id() + "/approve").with(browserSession(adminToken))
                 .contentType("application/json").content("{\"identityConfirmed\":true}")).andExpect(status().isOk());
         assertThat(registration.me(result.token()).approvalStatus()).isEqualTo("APPROVED");
-        assertThat(enrollments.findByStudent_IdAndStatus(result.id(), CourseEnrollment.EnrollmentStatus.ACTIVE)).hasSize(1);
+        assertThat(enrollments.findByStudent_IdAndStatus(result.id(), CourseEnrollment.EnrollmentStatus.ACTIVE)).isEmpty();
         assertThat(profiles.findById(result.id())).isEmpty();
         verify(gateway, never()).enroll(anyList());
     }
@@ -189,6 +195,10 @@ class RegistrationFaceTest {
         var profile = profiles.findById(result.id()).orElseThrow();
         assertThat(profile.enrolledBy).isEqualTo(admin.getId());
         assertThat(profile.encryptedTemplates).doesNotContain("templates", "[1.0");
+        // Courses are now assigned by staff after registration approval.
+        var enrollment = new CourseEnrollment(); enrollment.setStudent(students.findById(result.id()).orElseThrow());
+        enrollment.setCourseOffering(offering); enrollment.setStatus(CourseEnrollment.EnrollmentStatus.ACTIVE);
+        enrollments.save(enrollment);
         var session = new ClassroomSession(); session.setCourse("Test"); session.setRoom("Test room"); session.setTeacher(admin);
         session.setCourseOffering(offering); session.setDate(LocalDate.now());
         session.setStartTime(Instant.now().minusSeconds(60));
@@ -271,6 +281,17 @@ class RegistrationFaceTest {
         mvc.perform(get("/api/auth/registration-options"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.faceEnabled").value(true));
     }
+    @Test void registrationStoresBothParentContactsAndPolicyWhileIgnoringSelfAssignedLevelAndCourses() {
+        var request = faceRequest();
+        var result = registration.registerStudent(request, metadata(), captures());
+        var saved = students.findById(result.id()).orElseThrow();
+        assertThat(saved.getLevel()).isEqualTo(StudentLevel.UNSET);
+        assertThat(saved.getCourse()).isEmpty();
+        assertThat(saved.getRegistrationContactPolicyVersion()).isEqualTo("registration-parent-contact-v1");
+        assertThat(saved.getRegistrationContactPolicyAcceptedAt()).isNotNull();
+        assertThat(enrollments.findByStudent_IdAndStatus(result.id(), CourseEnrollment.EnrollmentStatus.PENDING)).isEmpty();
+        assertThat(studentsService.getStudent(result.id()).parentContacts()).containsExactlyElementsOf(request.parentContacts());
+    }
     @Test void browserMultipartRegistrationCreatesPendingFaceReview() throws Exception {
         var r = faceRequest(); var call = multipart("/api/auth/register/student")
                 .file(new MockMultipartFile("registration", "", "application/json", json.writeValueAsBytes(r)))
@@ -289,7 +310,8 @@ class RegistrationFaceTest {
                 .isInstanceOf(ResponseStatusException.class);
         String proof = activation.issue(admin.getId(), AssistedAccountActivation.Kind.STUDENT, student.getId()).link().split("account-link=")[1];
         var verified = new RegisterStudentRequest(r.studentNumber(), r.universityEmail(), r.fullName(), r.course(),
-                r.classOfferingIds(), r.password(), r.consentGiven(), r.level(), r.attendanceMode(), r.adultConfirmed(), r.noticeVersion(), proof);
+                r.classOfferingIds(), r.password(), r.consentGiven(), r.level(), r.attendanceMode(), r.adultConfirmed(), r.noticeVersion(), proof,
+                r.parentContacts(), r.contactPolicyAccepted(), r.contactPolicyVersion(), r.studentNumberReservation());
         var claimed = registration.registerStudent(verified, null, List.of());
         assertThat(claimed.id()).isEqualTo(student.getId()); assertThat(claimed.approvalStatus()).isEqualTo("PENDING");
         assertThatThrownBy(() -> registration.registerStudent(r, null, List.of())).isInstanceOf(ResponseStatusException.class);
@@ -303,7 +325,8 @@ class RegistrationFaceTest {
                 .isInstanceOf(ResponseStatusException.class);
         String proof = activation.issue(admin.getId(), AssistedAccountActivation.Kind.STUDENT, student.getId()).link().split("account-link=")[1];
         var verified = new RegisterStudentRequest(r.studentNumber(), r.universityEmail(), r.fullName(), r.course(),
-                r.classOfferingIds(), r.password(), r.consentGiven(), r.level(), r.attendanceMode(), r.adultConfirmed(), r.noticeVersion(), proof);
+                r.classOfferingIds(), r.password(), r.consentGiven(), r.level(), r.attendanceMode(), r.adultConfirmed(), r.noticeVersion(), proof,
+                r.parentContacts(), r.contactPolicyAccepted(), r.contactPolicyVersion(), r.studentNumberReservation());
         var claimed = registration.registerStudent(verified, null, List.of());
         assertThat(claimed.approvalStatus()).isEqualTo("PENDING");
     }

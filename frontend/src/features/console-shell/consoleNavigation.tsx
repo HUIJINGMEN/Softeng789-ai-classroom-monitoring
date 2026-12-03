@@ -160,7 +160,7 @@ export function buildConsoleNavigation(
         navAchievements,
         navEvents,
         navHealthAlerts,
-        navReports,
+        // No Reports entry: reports are Admin-only (role access map).
         navSettings
       ];
   return navEntries;

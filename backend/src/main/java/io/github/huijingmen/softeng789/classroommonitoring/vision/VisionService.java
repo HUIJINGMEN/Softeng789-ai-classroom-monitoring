@@ -13,9 +13,7 @@ import java.security.MessageDigest;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
-import java.util.concurrent.Semaphore;
 import java.util.function.Supplier;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -24,68 +22,91 @@ import static org.springframework.http.HttpStatus.*;
 
 @Service
 public class VisionService {
-    public static final String NOTICE = "adult-pilot-v1";
+    public static final String NOTICE = "adult-pilot-cares-v1";
+    /** Also discloses the encrypted local backup template kept when `cv.fallback-provider=local`. */
+    public static final String BACKUP_NOTICE = "adult-pilot-cares-backup-v1";
     private final FaceProfileRepository profiles;
     private final PhotoReviewRepository reviews;
-    private final StudentCheckInRepository checkins;
     private final CourseEnrollmentRepository enrollments;
     private final ClassroomSessionRepository sessions;
     private final AttendanceRecordRepository attendance;
     private final StaffAccessService access;
     private final VisionGateway gateway;
+    private final VisionProviderPolicy provider;
     private final VisionCrypto crypto;
     private final ObjectMapper json;
     private final EntityManager em;
     private final TransactionTemplate tx;
     private final AttendanceReviewHistory history;
-    // This CPU pilot deliberately admits one inference at a time, without holding a DB transaction.
-    private final Semaphore inference = new Semaphore(1);
+    private final VisionInferenceGate inferenceGate;
+    private final VisionPayloadValidator validator;
+    private final VisionPayloadRetention payloadRetention;
 
-    public VisionService(FaceProfileRepository profiles, PhotoReviewRepository reviews, StudentCheckInRepository checkins,
+    public VisionService(FaceProfileRepository profiles, PhotoReviewRepository reviews,
             CourseEnrollmentRepository enrollments, ClassroomSessionRepository sessions,
             AttendanceRecordRepository attendance, StaffAccessService access, VisionGateway gateway,
-            VisionCrypto crypto, ObjectMapper json, EntityManager em, PlatformTransactionManager manager, AttendanceReviewHistory history) {
+            VisionCrypto crypto, ObjectMapper json, EntityManager em, PlatformTransactionManager manager, AttendanceReviewHistory history,
+            VisionProviderPolicy provider, VisionInferenceGate inferenceGate, VisionPayloadValidator validator,
+            VisionPayloadRetention payloadRetention) {
+        this.provider = provider;
         this.history = history;
-        this.profiles = profiles; this.reviews = reviews; this.checkins = checkins; this.enrollments = enrollments;
+        this.profiles = profiles; this.reviews = reviews; this.enrollments = enrollments;
         this.sessions = sessions; this.attendance = attendance; this.access = access;
         this.gateway = gateway; this.crypto = crypto; this.json = json; this.em = em;
         tx = new TransactionTemplate(manager);
+        this.inferenceGate = inferenceGate; this.validator = validator; this.payloadRetention = payloadRetention;
     }
 
-    public record Profile(boolean enabled, boolean consentActive, boolean enrolled, Instant expiresAt, String noticeVersion) {}
+    public record Profile(boolean enabled, boolean consentActive, boolean enrolled, Instant expiresAt, String noticeVersion,
+            String provider, boolean localBackup) {}
     public record Consent(boolean granted, boolean adultConfirmed, String noticeVersion) {}
     public record Decision(String faceId, UUID studentId, String status) {}
     public record ReviewRequest(boolean teacherConfirmed, List<Decision> decisions) {}
     public record ReviewResult(UUID id, String state, Instant expiresAt, JsonNode result) {}
     public record Snapshot(ArrayNode subjects, ArrayNode roster) {}
+    public String providerName() { return provider.provider(); }
+    /** The notice a student accepts now. */
+    public String notice() { return provider.hasLocalBackup() ? BACKUP_NOTICE : NOTICE; }
 
     /** Read-only facade for kiosk eligibility and revision checks; no biometric material is returned. */
     public boolean kioskProfileMatches(UUID studentId, String revision) {
-        return tx.execute(s -> em.createQuery("select p.revision from FaceProfile p where p.studentId = :id and "
-                + FaceProfile.READY_PREDICATE, UUID.class).setParameter("id", studentId).setParameter("now", Instant.now())
-                .getResultList().stream().anyMatch(current -> current.toString().equals(revision)));
+        return tx.execute(s -> em.createQuery("select p.revision, p.modelVersion, p.noticeVersion from FaceProfile p where p.studentId = :id and "
+                + FaceProfile.READY_PREDICATE, Object[].class).setParameter("id", studentId).setParameter("now", Instant.now())
+                .getResultList().stream().anyMatch(row -> row[0].toString().equals(revision)
+                        && consentCovers((String) row[1], (String) row[2])));
     }
     /** The shared face-ready query returns identifiers only, never template material. */
     public Set<UUID> faceReadyStudentIds(Collection<UUID> studentIds) {
         if (studentIds.isEmpty()) return Set.of();
-        return tx.execute(s -> new HashSet<>(em.createQuery(
-                "select p.studentId from FaceProfile p where p.studentId in :ids and " + FaceProfile.READY_PREDICATE, UUID.class)
-                .setParameter("ids", studentIds).setParameter("now", Instant.now()).getResultList()));
+        return tx.execute(s -> {
+            Set<UUID> result = new HashSet<>();
+            em.createQuery("select p.studentId, p.modelVersion, p.noticeVersion from FaceProfile p where p.studentId in :ids and "
+                    + FaceProfile.READY_PREDICATE, Object[].class)
+                    .setParameter("ids", studentIds).setParameter("now", Instant.now()).getResultList()
+                    .stream().filter(row -> consentCovers((String) row[1], (String) row[2]))
+                    .forEach(row -> result.add((UUID) row[0]));
+            return result;
+        });
     }
     public Profile profile(UUID studentId) {
         return tx.execute(s -> {
             var rows = em.createQuery("select case when " + FaceProfile.ACTIVE_PREDICATE + " then true else false end, "
-                    + "case when " + FaceProfile.READY_PREDICATE + " then true else false end, p.expiresAt "
+                    + "case when " + FaceProfile.READY_PREDICATE + " then true else false end, p.expiresAt, p.modelVersion, p.noticeVersion "
                     + "from FaceProfile p where p.studentId = :id", Object[].class)
                     .setParameter("id", studentId).setParameter("now", Instant.now()).getResultList();
-            if (rows.isEmpty()) return new Profile(gateway.enabled(), false, false, null, NOTICE);
+            if (rows.isEmpty()) return emptyProfile();
             var row = rows.getFirst();
-            return new Profile(gateway.enabled(), (Boolean) row[0], (Boolean) row[1], (Instant) row[2], NOTICE);
+            boolean active = (Boolean) row[0] && noticeMatches((String) row[4]);
+            return new Profile(gateway.enabled(), active, active && (Boolean) row[1] && consentCovers((String) row[3], (String) row[4]),
+                    (Instant) row[2], notice(), provider.provider(), provider.hasLocalBackup());
         });
+    }
+    private Profile emptyProfile() {
+        return new Profile(gateway.enabled(), false, false, null, notice(), provider.provider(), provider.hasLocalBackup());
     }
     private Profile profileView(FaceProfile p) {
         // The scalar query also sees pending consent/enrollment changes through auto-flush.
-        return p == null ? new Profile(gateway.enabled(), false, false, null, NOTICE) : profile(p.studentId);
+        return p == null ? emptyProfile() : profile(p.studentId);
     }
     public Profile consent(UUID studentId, Consent request) {
         if (request == null) throw new ResponseStatusException(BAD_REQUEST, "Consent choice is required.");
@@ -95,18 +116,19 @@ public class VisionService {
             if (request.granted()) {
                 gateway.requireEnabled();
                 requireEligible(student);
-                if (!request.adultConfirmed() || !NOTICE.equals(request.noticeVersion()))
+                String notice = notice();
+                if (!request.adultConfirmed() || !notice.equals(request.noticeVersion()))
                     throw new ResponseStatusException(BAD_REQUEST, "Read the current notice and confirm you are an adult volunteer.");
-                if (p.active()) return profileView(p);
+                if (p.active() && notice.equals(p.noticeVersion)) return profileView(p);
                 p.studentId = studentId; p.consentAt = Instant.now(); p.revokedAt = null;
-                p.expiresAt = Instant.now().plus(30, ChronoUnit.DAYS); p.noticeVersion = NOTICE;
+                p.expiresAt = Instant.now().plus(30, ChronoUnit.DAYS); p.noticeVersion = notice;
             } else {
                 if (p.studentId == null) return profileView(null);
                 p.revokedAt = Instant.now();
             }
             p.revision = UUID.randomUUID(); p.eraseTemplate(); profiles.save(p);
             // Any pending candidate list involving this student is now stale and must be erased.
-            invalidateReviews(studentId);
+            payloadRetention.invalidate(studentId);
             return profileView(p);
         });
     }
@@ -118,7 +140,9 @@ public class VisionService {
         UUID revision = tx.execute(s -> {
             access.requireStudentAccess(teacher, studentId);
             requireEligible(student(studentId));
-            return activeProfile(studentId).revision;
+            FaceProfile profile = activeProfile(studentId);
+            requireEnrollmentNotice(profile.noticeVersion);
+            return profile.revision;
         });
         JsonNode result = infer(() -> gateway.enroll(images));
         validateEnrollment(result);
@@ -130,7 +154,7 @@ public class VisionService {
             p.encryptedTemplates = crypto.encrypt("template:" + studentId, result.path("templates").toString());
             p.modelVersion = result.path("modelVersion").asText(); p.enrolledBy = teacher;
             p.enrolledAt = Instant.now(); p.revision = UUID.randomUUID();
-            invalidateReviews(studentId);
+            payloadRetention.invalidate(studentId);
             profiles.save(p);
             return profileView(p);
         });
@@ -143,12 +167,12 @@ public class VisionService {
             var ids = roster.stream().map(Student::getId).toList();
             // Both predicates use one timestamp and return IDs only, never templates.
             Instant now = Instant.now();
-            Set<UUID> active = ids.isEmpty() ? Set.of() : new HashSet<>(em.createQuery(
-                    "select p.studentId from FaceProfile p where p.studentId in :ids and " + FaceProfile.ACTIVE_PREDICATE, UUID.class)
-                    .setParameter("ids", ids).setParameter("now", now).getResultList());
-            Set<UUID> ready = ids.isEmpty() ? Set.of() : new HashSet<>(em.createQuery(
-                    "select p.studentId from FaceProfile p where p.studentId in :ids and " + FaceProfile.READY_PREDICATE, UUID.class)
-                    .setParameter("ids", ids).setParameter("now", now).getResultList());
+            Set<UUID> active = new HashSet<>();
+            if (!ids.isEmpty()) em.createQuery("select p.studentId, p.noticeVersion from FaceProfile p where p.studentId in :ids and "
+                    + FaceProfile.ACTIVE_PREDICATE, Object[].class).setParameter("ids", ids).setParameter("now", now)
+                    .getResultList().stream().filter(row -> noticeMatches((String) row[1]))
+                    .forEach(row -> active.add((UUID) row[0]));
+            Set<UUID> ready = faceReadyStudentIds(ids);
             return roster.stream().map(st -> Map.<String, Object>of(
                     "studentId", st.getId(), "name", st.getFullName(), "studentNumber", st.getStudentNumber(),
                     "consentActive", active.contains(st.getId()), "enrolled", ready.contains(st.getId()))).toList();
@@ -164,7 +188,7 @@ public class VisionService {
             return reviews.findByRequestedByAndRequestKey(teacher, requestKey).map(r -> {
                 if (!r.sessionId.equals(sessionId) || !r.requestDigest.equals(digest))
                     throw new ResponseStatusException(CONFLICT, "Request key was already used for a different photo or session.");
-                return view(r);
+                return toReviewResult(r);
             }).orElse(null);
         });
         if (previous != null) return previous;
@@ -182,13 +206,13 @@ public class VisionService {
             ObjectNode payload = json.createObjectNode(); payload.set("recognition", result); payload.set("roster", snapshot.roster());
             review.encryptedResult = crypto.encrypt("review:" + review.id, payload.toString());
             reviews.saveAndFlush(review);
-            return view(review);
+            return toReviewResult(review);
         });
     }
     public ReviewResult getReview(UUID teacher, UUID id) {
         return tx.execute(s -> {
             PhotoReview r = findReview(id, false); access.requireSessionAccess(teacher, r.sessionId);
-            return view(r);
+            return toReviewResult(r);
         });
     }
     public ReviewResult review(UUID teacher, UUID id, ReviewRequest request) {
@@ -203,7 +227,7 @@ public class VisionService {
             checkExpiry(r);
             String decision = encode(request.decisions().stream().sorted(Comparator.comparing(Decision::faceId, Comparator.nullsFirst(String::compareTo))).toList());
             if ("REVIEWED".equals(r.state)) {
-                if (decision.equals(crypto.decrypt("decision:" + id, r.encryptedDecision))) return view(r);
+                if (decision.equals(crypto.decrypt("decision:" + id, r.encryptedDecision))) return toReviewResult(r);
                 throw new ResponseStatusException(CONFLICT, "This photo has already been reviewed with different decisions.");
             }
             JsonNode payload = decode(crypto.decrypt("review:" + id, r.encryptedResult));
@@ -235,7 +259,7 @@ public class VisionService {
             if (!seen.equals(faces)) throw new ResponseStatusException(BAD_REQUEST, "Review every detected face, including exclusions.");
             r.state = "REVIEWED"; r.reviewedBy = teacher; r.reviewedAt = Instant.now();
             r.encryptedDecision = crypto.encrypt("decision:" + id, decision); reviews.save(r);
-            return view(r);
+            return toReviewResult(r);
         });
     }
 
@@ -253,7 +277,7 @@ public class VisionService {
                 .getResultList().forEach(p -> readyProfiles.put(p.studentId, p));
         for (Student student : students) {
             FaceProfile p = readyProfiles.get(student.getId());
-            if (p == null) continue;
+            if (!isUsableProfile(p)) continue;
             subjects.addObject().put("studentId", student.getId().toString()).put("modelVersion", p.modelVersion)
                     .set("templates", decode(crypto.decrypt("template:" + student.getId(), p.encryptedTemplates)));
             roster.addObject().put("studentId", student.getId().toString()).put("name", student.getFullName())
@@ -300,7 +324,7 @@ public class VisionService {
     }
     private FaceProfile activeProfile(UUID id) {
         FaceProfile p = profiles.findById(id).orElseThrow(this::stale);
-        if (!p.active()) throw stale();
+        if (!p.active() || !hasCurrentNotice(p)) throw stale();
         return p;
     }
     private ResponseStatusException stale() { return new ResponseStatusException(CONFLICT, "Consent, enrollment or the class roster changed. Capture a new photo after checking consent."); }
@@ -314,45 +338,13 @@ public class VisionService {
         if (!r.expiresAt.isAfter(Instant.now()) || r.encryptedResult == null)
             throw new ResponseStatusException(GONE, "This review expired. Take a new photo or use manual attendance.");
     }
-    private ReviewResult view(PhotoReview r) {
-        checkExpiry(r);
-        ObjectNode payload = (ObjectNode) decode(crypto.decrypt("review:" + r.id, r.encryptedResult));
-        payload.path("roster").forEach(n -> ((ObjectNode) n).remove(List.of("revision", "attendanceVersion")));
-        return new ReviewResult(r.id, r.state, r.expiresAt, payload);
+    private ReviewResult toReviewResult(PhotoReview review) {
+        checkExpiry(review);
+        ObjectNode payload = (ObjectNode) decode(crypto.decrypt("review:" + review.id, review.encryptedResult));
+        payload.path("roster").forEach(entry -> ((ObjectNode) entry).remove(List.of("revision", "attendanceVersion")));
+        return new ReviewResult(review.id, review.state, review.expiresAt, payload);
     }
-    private void invalidateReviews(UUID studentId) {
-        for (StudentCheckIn r : checkins.findByStudentIdOrderById(studentId)) {
-            em.refresh(r, LockModeType.PESSIMISTIC_WRITE);
-            r.erasePayload(); checkins.save(r);
-        }
-        for (PhotoReview r : reviews.findContainingStudent(studentId)) {
-            em.refresh(r, LockModeType.PESSIMISTIC_WRITE);
-            r.erasePayload(); r.expiresAt = Instant.now(); reviews.save(r);
-        }
-    }
-    @Scheduled(fixedDelay = 60000)
-    public void purge() {
-        // One profile per transaction avoids holding unrelated student locks while erasing reviews.
-        for (UUID id : profiles.findAll().stream().map(p -> p.studentId).toList()) {
-            tx.executeWithoutResult(s -> {
-                student(id);
-                FaceProfile p = profiles.findById(id).orElse(null);
-                if (p == null) return;
-                if (!p.active() && p.encryptedTemplates != null) {
-                    p.eraseTemplate(); p.revision = UUID.randomUUID(); profiles.save(p);
-                    invalidateReviews(p.studentId);
-                }
-            });
-        }
-        tx.executeWithoutResult(s -> {
-            for (PhotoReview r : reviews.findByExpiresAtBefore(Instant.now()).stream().sorted(Comparator.comparing(p -> p.id)).toList()) {
-                em.refresh(r, LockModeType.PESSIMISTIC_WRITE);
-                if (r.expiresAt.isAfter(Instant.now())) continue;
-                if (r.createdAt.isBefore(Instant.now().minus(90, ChronoUnit.DAYS))) reviews.delete(r);
-                else { r.erasePayload(); reviews.save(r); }
-            }
-        });
-    }
+    public void purge() { payloadRetention.purge(); }
     private void validateDecisions(ReviewRequest request) {
         if (request == null || !request.teacherConfirmed() || request.decisions() == null || request.decisions().size() > 30)
             throw new ResponseStatusException(BAD_REQUEST, "Teacher confirmation and up to 30 face decisions are required.");
@@ -363,50 +355,44 @@ public class VisionService {
         }
     }
     public JsonNode infer(Supplier<JsonNode> action) {
-        if (!inference.tryAcquire()) throw new ResponseStatusException(TOO_MANY_REQUESTS, "The CPU recognizer is busy. Retry shortly.");
-        try { return action.get(); } finally { inference.release(); }
+        return inferenceGate.execute(action);
     }
     public void checkImages(List<byte[]> images) {
-        long total = images.stream().mapToLong(b -> b.length).sum();
-        if (total > 7 * 1024 * 1024 || images.stream().anyMatch(b -> b.length == 0)) throw new ResponseStatusException(PAYLOAD_TOO_LARGE, "Use non-empty JPEG or PNG images totaling at most 7 MB.");
+        validator.checkImages(images);
     }
-    void validateEnrollment(JsonNode n) {
-        if (n == null || !n.path("qualityPassed").asBoolean() || !n.path("templates").isArray() || n.path("templates").size() != 7
-                || n.path("modelVersion").asText().isBlank() || n.path("modelVersion").asText().length() > 255) throw invalidService();
-        for (JsonNode vector : n.path("templates")) {
-            if (!vector.isArray() || vector.size() != 128) throw invalidService();
-            double norm = 0;
-            for (JsonNode number : vector) {
-                if (!number.isNumber() || !Double.isFinite(number.asDouble())) throw invalidService();
-                norm += number.asDouble() * number.asDouble();
-            }
-            if (Math.abs(norm - 1) > .01) throw invalidService();
-        }
+    void validateEnrollment(JsonNode result) {
+        validator.checkEnrollmentResult(result);
     }
-    public void validateRecognition(JsonNode n, Snapshot snapshot) {
-        if (n == null || !n.path("faces").isArray() || n.path("faces").size() > 30 || n.path("thresholdVersion").asText().isBlank()) throw invalidService();
-        Set<String> ids = new HashSet<>(); snapshot.subjects().forEach(p -> {
-            ids.add(p.path("studentId").asText());
-            if (!p.path("modelVersion").asText().equals(n.path("modelVersion").asText())) throw invalidService();
-        });
-        Set<String> faceIds = new HashSet<>();
-        for (JsonNode face : n.path("faces")) {
-            if (face.path("faceId").asText().isBlank() || !faceIds.add(face.path("faceId").asText()) || !face.path("box").isObject() || face.path("box").size() != 4) throw invalidService();
-            for (String key : List.of("x", "y", "width", "height")) {
-                JsonNode value = face.path("box").path(key);
-                if (!value.isNumber() || !Double.isFinite(value.asDouble()) || value.asDouble() < 0 || value.asDouble() > 1) throw invalidService();
-            }
-            if (!Set.of("MATCH_CANDIDATE", "UNCERTAIN", "UNKNOWN", "LOW_QUALITY").contains(face.path("decision").asText())
-                    || !face.path("qualityReasons").isArray() || !face.path("candidates").isArray() || face.path("candidates").size() > 3) throw invalidService();
-            Set<String> candidates = new HashSet<>();
-            for (JsonNode candidate : face.path("candidates")) {
-                JsonNode score = candidate.path("similarity");
-                if (!ids.contains(candidate.path("studentId").asText()) || !candidates.add(candidate.path("studentId").asText())
-                        || !score.isNumber() || !Double.isFinite(score.asDouble()) || score.asDouble() < -1 || score.asDouble() > 1) throw invalidService();
-            }
-        }
+    boolean isUsableProfile(FaceProfile profile) {
+        return profile != null && profile.active() && profile.encryptedTemplates != null && consentCovers(profile.modelVersion, profile.noticeVersion);
     }
-    private ResponseStatusException invalidService() { return new ResponseStatusException(BAD_GATEWAY, "The recognizer returned an invalid response. No attendance was changed."); }
+    private boolean hasCurrentNotice(FaceProfile profile) {
+        return noticeMatches(profile.noticeVersion);
+    }
+    /** Older CARES-only notices stay valid for using existing laboratory references. */
+    private boolean noticeMatches(String notice) {
+        return !provider.isCares() || NOTICE.equals(notice) || RegistrationFaceService.NOTICE.equals(notice)
+                || provider.hasLocalBackup() && isBackupNotice(notice);
+    }
+    private static boolean isBackupNotice(String notice) {
+        return BACKUP_NOTICE.equals(notice) || RegistrationFaceService.BACKUP_NOTICE.equals(notice);
+    }
+    /**
+     * Whether a profile's templates may be used under its notice. Local backup templates (alone or combined
+     * with a CARES reference) need a notice that discloses them; older CARES notices cover references only.
+     */
+    private boolean consentCovers(String version, String notice) {
+        if (!provider.supports(version) || !noticeMatches(notice)) return false;
+        return !provider.hasLocalBackup() || VisionProviderPolicy.CARES_VERSION.equals(version) || isBackupNotice(notice);
+    }
+    /** New enrollments store a backup template, which only the backup notices disclose. */
+    void requireEnrollmentNotice(String notice) {
+        if (provider.hasLocalBackup() && !isBackupNotice(notice)) throw new ResponseStatusException(CONFLICT,
+                "The face recognition notice has changed. The student must accept the current notice before enrollment.");
+    }
+    public void validateRecognition(JsonNode result, Snapshot snapshot) {
+        validator.checkRecognitionResult(result, snapshot.subjects());
+    }
     private String digest(byte[] bytes) {
         try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)); }
         catch (Exception e) { throw new IllegalStateException(e); }

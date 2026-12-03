@@ -30,7 +30,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     "spring.datasource.url=jdbc:h2:mem:vision-test;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE",
     "spring.datasource.driver-class-name=org.h2.Driver", "spring.datasource.username=sa",
     "spring.datasource.password=", "spring.jpa.hibernate.ddl-auto=create-drop",
-    "cv.encryption-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+    "cv.encryption-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", "cv.provider=local"
 })
 @ActiveProfiles("postgres")
 @AutoConfigureMockMvc
@@ -155,6 +155,7 @@ class VisionServiceTest {
 
     FaceProfile syntheticProfile(UUID id, String condition) {
         var p = new FaceProfile(); p.studentId = id; p.revision = UUID.randomUUID();
+        p.modelVersion = "test-model";
         p.consentAt = Instant.now().minus(2, ChronoUnit.DAYS);
         p.expiresAt = Instant.now().plus(1, ChronoUnit.DAYS);
         p.encryptedTemplates = "synthetic-readiness-marker"; // Never decrypted by readiness queries.

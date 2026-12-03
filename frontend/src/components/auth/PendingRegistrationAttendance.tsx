@@ -22,7 +22,7 @@ export default function PendingRegistrationAttendance({ studentId }: { studentId
     {choice?.attendanceMode === 'MANUAL' && <p>Manual attendance selected. Your registration does not require face photos.</p>}
     {choice?.attendanceMode === 'FACE' && <>
       <p>{choice.faceReviewState === 'EXPIRED' ? 'Your registration photos expired. Switch to manual attendance so an administrator can approve your account.' : 'Your face captures are awaiting administrator review. They are not active for attendance yet.'}</p>
-      <p>Switching to manual attendance removes your pending photos and templates. You can arrange face enrollment after approval.</p>
+      <p>Switching to manual attendance removes your pending ClassLens photos and reference. If CARES was used, laboratory photos require deletion by laboratory staff. You can arrange face enrollment after approval.</p>
       <button className="btn" disabled={busy} onClick={() => void useManual()}>{busy ? 'Updating…' : 'Remove photos and use manual attendance'}</button>
     </>}
     {error && <p role="alert">{error}</p>}

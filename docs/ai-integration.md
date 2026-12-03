@@ -243,5 +243,7 @@ Malformed model output or an unavailable provider fails without silently inventi
 - Keep evidence behind an authenticated URL with retention controls; do not embed video blobs in
   event JSON.
 
-The FastAPI project under `ai-service/` is a contract sandbox. Route handlers stay thin, application
-ports and prompts live under `app/services/`, and inference API details live under `app/providers/`.
+The FastAPI adapter under `ai-service/` separates `app/text_ai/` (report summaries,
+payment messages and assistant planning), `app/vision_ai/` (CARES and legacy local
+inference), and `app/legacy_api/` (compatibility routes). See the
+[adapter directory map](../ai-service/README.md#where-to-make-changes).

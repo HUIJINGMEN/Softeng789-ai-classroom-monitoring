@@ -76,6 +76,16 @@ public class VisionGateway {
         body.add("image", resource(photo, "capture.jpg"));
         return call("/v2/face/check-capture", body);
     }
+    public JsonNode pose(byte[] photo) {
+        var body = new SensitiveMultipartBody();
+        body.add("image", resource(photo, "frame.jpg"));
+        return call("/v2/face/pose", body);
+    }
+    public JsonNode frame(byte[] photo) {
+        var body = new SensitiveMultipartBody();
+        body.add("image", resource(photo, "frame.jpg"));
+        return call("/v2/face/frame", body);
+    }
     public record CaptureCheck(boolean accepted, List<String> reasons, String message) {}
     static CaptureCheck captureResult(JsonNode result) {
         if (result == null || !result.path("accepted").isBoolean() || !result.path("reasons").isArray()
@@ -91,7 +101,7 @@ public class VisionGateway {
         boolean accepted = result.path("accepted").asBoolean();
         if (accepted != reasons.isEmpty()) throw invalidCaptureResult();
         return new CaptureCheck(accepted, List.copyOf(reasons), accepted
-                ? "Photo quality passed. Identity is checked when all seven photos are submitted."
+                ? "Capture precheck passed. Teacher identity confirmation is still required."
                 : String.join(" ", messages));
     }
     private static ResponseStatusException invalidCaptureResult() {

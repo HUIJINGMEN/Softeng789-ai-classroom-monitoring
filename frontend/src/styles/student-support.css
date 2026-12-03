@@ -207,6 +207,14 @@
 
 .contact-school-leave-fields { margin-top: 14px; }
 .contact-school-leave-fields > .field:first-child { grid-column: 1 / -1; }
+.contact-school-leave-fields .contact-school-leave-hint {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 550;
+  letter-spacing: normal;
+  line-height: 1.4;
+  text-transform: none;
+}
 .contact-school-subject,
 .contact-school-message { margin-top: 14px; }
 .contact-school-message textarea { min-height: 132px; }

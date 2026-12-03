@@ -38,7 +38,8 @@ interface Props {
   readonly onBack: () => void;
   readonly onAddFeedback: () => void;
   readonly onAddAccomplishment: () => void;
-  readonly onPrepareReport: () => void;
+  /** Admin only; teachers have no report access. */
+  readonly onPrepareReport?: () => void;
   readonly onToggleStudentStatus: () => void;
   readonly onReviewAccomplishment: (accomplishment: Accomplishment) => void;
 }
@@ -89,9 +90,11 @@ export default function StudentProfileDesktopView({
           >
             <IconAward /> Add achievement
           </button>
-          <button type="button" className="btn btn--with-icon" onClick={onPrepareReport}>
-            <IconClipboardCheck /> Export &amp; share
-          </button>
+          {onPrepareReport && (
+            <button type="button" className="btn btn--with-icon" onClick={onPrepareReport}>
+              <IconClipboardCheck /> Export &amp; share
+            </button>
+          )}
         </div>
       </div>
 
@@ -123,7 +126,7 @@ export default function StudentProfileDesktopView({
               <div className="profile-hero__metric">{formatRate(student.rate)}</div>
             </div>
             <div>
-              <div className="stat__label">Reports</div>
+              <div className="stat__label">Feedback notes</div>
               <div className="profile-hero__metric">{records.progressReports.length}</div>
             </div>
           </div>
@@ -218,7 +221,7 @@ export default function StudentProfileDesktopView({
                 <span className="kv__v">{studentLevelLabel(student.level)}</span>
               </div>
               <div className="kv">
-                <span className="kv__k">University email</span>
+                <span className="kv__k">Email</span>
                 <span className="kv__v">{student.email || 'Not provided'}</span>
               </div>
               <div className="kv">

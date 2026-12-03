@@ -50,7 +50,9 @@ export default function KioskDeviceScreen({ onExit, exiting = false }: Props) {
   }, [privacyOpen]);
   const { device, flow, presence } = kiosk;
   const clock = useClock();
-  const prompt = presencePrompt(presence.status);
+  const automaticPresence = device?.visionProvider === 'local';
+  const prompt = automaticPresence ? presencePrompt(presence.status)
+    : { title: 'Check in for class', hint: 'Face the camera, then tap Check in now. The laboratory service will look for your name.' };
   const secondsLeft = flow.selectionDeadline === null ? 0 : Math.max(0, Math.ceil((flow.selectionDeadline - kiosk.now) / 1000));
   const scanning = flow.view === 'scanning';
   const progressStyle = { '--kiosk-progress': `${Math.round((scanning ? presence.progress : 0) * 100)}%` } as CSSProperties;
@@ -110,7 +112,7 @@ export default function KioskDeviceScreen({ onExit, exiting = false }: Props) {
             <div className="kiosk__state">
               <h1>{prompt.title}</h1>
               <p>{prompt.hint}</p>
-              <div className="kiosk__progress" aria-hidden="true"><span /></div>
+              {automaticPresence && <div className="kiosk__progress" aria-hidden="true"><span /></div>}
               <button type="button" className="btn kiosk__manual" disabled={kiosk.camera !== 'running'} onClick={kiosk.checkInNow}>
                 Check in now
               </button>

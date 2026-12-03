@@ -7,11 +7,12 @@ import type { FaceEnrollmentCapture } from '../../types';
 import { useRegistrationGuide } from '../../hooks/useRegistrationGuide';
 import { useCaptureSound } from '../../hooks/useCaptureSound';
 
-/** Local pose guidance with server acceptance for every automatic or manual capture. */
-export default function RegistrationCamera({ captures, onChange, busy, retakeIndex, onRetakeChange, noticeVersion }: {
+/** Guidance is provider-specific; every capture still needs server acceptance. */
+export default function RegistrationCamera({ captures, onChange, busy, retakeIndex, onRetakeChange, noticeVersion, visionProvider }: {
   captures: FaceEnrollmentCapture[]; onChange: (captures: FaceEnrollmentCapture[]) => void; busy: boolean;
   retakeIndex: number | null; onRetakeChange: (index: number | null) => void;
   noticeVersion: string;
+  visionProvider?: 'cares' | 'local';
 }) {
   const camera = useCameraCapture();
   const validation = useCaptureValidation('/api/auth/registration-capture-check', noticeVersion);
@@ -30,8 +31,9 @@ export default function RegistrationCamera({ captures, onChange, busy, retakeInd
   const locked = busy || validation.checking || !!success;
   const captureIndex = retakeIndex ?? captures.length;
   const step = REQUIRED_FACE_ENROLLMENT_STEPS[captureIndex];
+  const localGuidance = visionProvider === 'local';
   const guide = useRegistrationGuide(camera.videoRef, camera.stream, step?.pose,
-    automatic && !locked && !validation.error, () => void capture(), `${captureIndex}:${retakeIndex}:${captures.length}`);
+    automatic && !locked && !validation.error, () => void capture(), `${captureIndex}:${retakeIndex}:${captures.length}`, localGuidance);
   useEffect(() => { if (!guide.available) setAutomatic(false); }, [guide.available]);
   const direction = step?.pose.includes('left') ? 'left' : step?.pose.includes('right') ? 'right'
     : step?.pose === 'chin_up' ? 'up' : step?.pose === 'chin_down' ? 'down' : 'front';
@@ -57,9 +59,13 @@ export default function RegistrationCamera({ captures, onChange, busy, retakeInd
     if (next.length === REQUIRED_FACE_ENROLLMENT_STEPS.length) { setAutomatic(false); camera.stopCamera(); }
   }
   return <section aria-label="Registration webcam">
-    <p>Capture only yourself in good light. Turn gently and keep both eyes visible.
+    <details className="registration-guide__details">
+    <summary>Photo guidance and privacy</summary>
+    <p className="registration-guide__intro">Capture only yourself in good light. Turn gently and keep both eyes visible.
       Each photo is sent for a quality check before you continue and is not saved by that check.
-      All seven photos are checked again for quality and identity at submission. Local direction guidance does not verify liveness or ownership of a student ID.</p>
+      All seven photos are checked again for quality and identity at submission. Direction prompts do not verify liveness or ownership of a student ID.</p>
+    <p className="registration-guide__help">Follow the arrow in your mirrored preview. {localGuidance ? 'With auto capture on, hold the correct position for one second.' : 'Use Capture photo when you are ready; local model guidance is disabled in laboratory mode.'} Photos advance after the quality check.</p>
+    </details>
     <div className={`registration-guide${guide.progress > 0 ? ' is-aligned' : ''}${success ? ' is-success' : ''}`} hidden={!step && !success} style={{ aspectRatio: aspect }}>
       <video ref={camera.videoRef} muted playsInline className="registration-face-camera"
         onLoadedMetadata={event => { const video = event.currentTarget; if (video.videoHeight) setAspect(video.videoWidth / video.videoHeight); }} />
@@ -76,13 +82,12 @@ export default function RegistrationCamera({ captures, onChange, busy, retakeInd
     </div>}
     <canvas ref={camera.canvasRef} hidden />
     {step && <>
-      <p aria-live="polite"><strong>{retakeIndex === null ? 'Capture' : 'Retake capture'} {captureIndex + 1} of 7: {step.prompt}</strong></p>
-      <p className="registration-guide__help">Follow the arrow in your mirrored preview. With auto capture on, hold the correct position for one second. Photos advance after the quality check.</p>
+      <p className="sr-only" aria-live="polite"><strong>{retakeIndex === null ? 'Capture' : 'Retake capture'} {captureIndex + 1} of 7: {step.prompt}</strong></p>
       <progress className="registration-guide__progress" max={1} value={locked || !automatic ? 0 : guide.progress} aria-label="Hold still for automatic capture" />
       <div className="registration-guide__actions">
-      <button type="button" className="btn btn--primary" disabled={locked || !camera.stream || camera.isStarting || !guide.available}
-        aria-pressed={automatic} onClick={() => { if (soundEnabled) sound.unlock(); validation.clear(); setAutomatic(value => !value); }}>{automatic ? 'Pause auto capture' : 'Start auto capture'}</button>
-      <button type="button" className="btn" disabled={locked || !camera.stream || camera.isStarting} onClick={() => { if (soundEnabled) sound.unlock(); void capture(); }}>{validation.checking ? 'Checking photo…' : 'Capture pose manually'}</button>
+      {localGuidance && <button type="button" className="btn btn--primary" disabled={locked || !camera.stream || camera.isStarting || !guide.available}
+        aria-pressed={automatic} onClick={() => { if (soundEnabled) sound.unlock(); validation.clear(); setAutomatic(value => !value); }}>{automatic ? 'Pause auto capture' : 'Start auto capture'}</button>}
+      <button type="button" className="btn" disabled={locked || !camera.stream || camera.isStarting} onClick={() => { if (soundEnabled) sound.unlock(); void capture(); }}>{validation.checking ? 'Checking photo…' : 'Capture photo'}</button>
       <button type="button" className="btn" aria-pressed={soundEnabled} onClick={() => { if (!soundEnabled) sound.unlock(); setSoundEnabled(value => !value); }}>Sound {soundEnabled ? 'on' : 'off'}</button>
       {!camera.stream && <button type="button" className="btn" disabled={locked || camera.isStarting} onClick={() => void camera.startCamera()}>Retry camera</button>}
       {retakeIndex !== null && <button type="button" className="btn" disabled={busy} onClick={() => {
@@ -95,7 +100,7 @@ export default function RegistrationCamera({ captures, onChange, busy, retakeInd
     {validation.checking && <p role="status">Checking capture {captureIndex + 1}… Please hold on.</p>}
     {validation.error && <p ref={feedback} role="alert">Capture {captureIndex + 1}: {validation.error} This photo has not been added. Capture again to retry.</p>}
     {validation.rejectedPhoto && <figure><img className="registration-face-rejected" src={validation.rejectedPhoto} alt="Rejected photo from the current capture" /><figcaption>Rejected photo — not added</figcaption></figure>}
-    {camera.error && <p role="alert">{camera.error} You can return to account details and choose manual attendance.</p>}
+    {camera.error && <p role="alert">{camera.error} Retry the camera or contact the school for help.</p>}
     <div className="registration-face-captures">{captures.map((capture, index) => <figure key={capture.pose}>
       <img src={capture.photo} alt={`Registration capture ${index + 1}: ${capture.label}`} /><figcaption>{index + 1}. {capture.label}</figcaption>
       <button type="button" className="btn" disabled={locked || camera.isStarting} aria-pressed={retakeIndex === index}

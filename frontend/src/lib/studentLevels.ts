@@ -1,6 +1,7 @@
 import type { StudentLevel } from '../types';
 
 export const STUDENT_LEVEL_OPTIONS: { value: StudentLevel; label: string }[] = [
+  { value: 'UNSET', label: 'Not set' },
   { value: 'LEVEL_1', label: 'Level 1' },
   { value: 'LEVEL_2', label: 'Level 2' },
   { value: 'LEVEL_3', label: 'Level 3' },
@@ -17,7 +18,9 @@ export function studentLevelLabel(level: StudentLevel): string {
  *  sort), and no students yet reads as nothing rather than a misleading "Level 1" default. */
 export function summarizeLevels(levels: readonly StudentLevel[]): string | null {
   if (levels.length === 0) return null;
-  const indexes = levels.map((level) => STUDENT_LEVEL_OPTIONS.findIndex((option) => option.value === level));
+  const assigned = levels.filter(level => level !== 'UNSET');
+  if (assigned.length === 0) return 'Not set';
+  const indexes = assigned.map((level) => STUDENT_LEVEL_OPTIONS.findIndex((option) => option.value === level));
   const min = Math.min(...indexes);
   const max = Math.max(...indexes);
   if (min === max) return STUDENT_LEVEL_OPTIONS[min].label;

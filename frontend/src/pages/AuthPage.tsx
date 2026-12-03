@@ -5,11 +5,11 @@ import { hasRequiredEnrollmentCaptures } from '../lib/faceEnrollment';
 import { request } from '../lib/apiClient';
 import type { FaceEnrollmentCapture } from '../types';
 import RegisterForm from '../components/auth/RegisterForm';
-import { apiMessage } from '../lib/apiClient';
-import { listPublicClasses, type PublicClassSummaryApiResponse } from '../lib/classAdminApi';
 import { isEmailAddress } from '../lib/emailAddress';
 import type { Auth } from '../hooks/useAuth';
-import type { StudentLevel, UserRole } from '../types';
+import type { UserRole } from '../types';
+import { cleanParentContacts, CONTACT_POLICY_VERSION, parentContactIssue, type ParentContactDraft } from '../components/auth/studentRegistrationModel';
+import { useStudentNumberReservation } from '../hooks/useStudentNumberReservation';
 import AccountLinkRequestForm from '../features/account-access/AccountLinkRequestForm';
 import type { AccountLinkDetails } from '../features/account-access/api';
 import { passwordIssue } from '../features/account-access/accountLinkModel';
@@ -27,17 +27,25 @@ interface Props {
 export default function AuthPage({ auth, initialMode = 'login', onBack, verification, onRegistered }: Props) {
   const [mode, setMode] = useState<Mode>(initialMode);
   const [role, setRole] = useState<UserRole>(verification && verification.role !== 'STUDENT' ? 'teacher' : 'student');
-  const [attendanceMode, setAttendanceMode] = useState<'MANUAL' | 'FACE'>('MANUAL');
   const [faceStep, setFaceStep] = useState(false);
   const [consent, setConsent] = useState(false);
+  const [contactPolicyAccepted, setContactPolicyAccepted] = useState(false);
+  const [parentContacts, setParentContacts] = useState<ParentContactDraft[]>(() => [{ id: crypto.randomUUID(), phone: '', email: '' }]);
   const [captures, setCaptures] = useState<FaceEnrollmentCapture[]>([]);
-  const [options, setOptions] = useState({ faceEnabled: false, noticeVersion: '' });
+  const [options, setOptions] = useState<{ faceEnabled: boolean; noticeVersion: string; provider?: 'cares' | 'local'; localBackup?: boolean }>({ faceEnabled: false, noticeVersion: '' });
+  const [optionsLoading, setOptionsLoading] = useState(true);
+  const [optionsError, setOptionsError] = useState('');
+  const [optionsAttempt, setOptionsAttempt] = useState(0);
   useEffect(() => {
     let cancelled = false;
-    request<{ faceEnabled: boolean; noticeVersion: string }>('/api/auth/registration-options')
-      .then(value => { if (!cancelled) setOptions(value); }).catch(() => {});
+    setOptionsLoading(true);
+    setOptionsError('');
+    request<{ faceEnabled: boolean; noticeVersion: string; provider?: 'cares' | 'local'; localBackup?: boolean }>('/api/auth/registration-options')
+      .then(value => { if (!cancelled) setOptions(value); })
+      .catch(() => { if (!cancelled) setOptionsError('Could not check face registration availability. Please try again.'); })
+      .finally(() => { if (!cancelled) setOptionsLoading(false); });
     return () => { cancelled = true; };
-  }, []);
+  }, [optionsAttempt]);
   const [showPassword, setShowPassword] = useState(false);
   const [localError, setLocalError] = useState('');
 
@@ -45,58 +53,42 @@ export default function AuthPage({ auth, initialMode = 'login', onBack, verifica
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
 
-  const [studentNumber, setStudentNumber] = useState('');
+  // The school assigns student IDs: the server reserves one for this form so it can be shown before submission.
+  const studentId = useStudentNumberReservation(mode === 'register' && role === 'student');
+  const studentNumber = studentId.reservation?.studentNumber ?? '';
   const [fullName, setFullName] = useState('');
-  const [level, setLevel] = useState<StudentLevel>('LEVEL_1');
-  const [selectedClassIds, setSelectedClassIds] = useState<string[]>([]);
-
-  const [classes, setClasses] = useState<PublicClassSummaryApiResponse[]>([]);
-  const [classesLoading, setClassesLoading] = useState(true);
-  const [classesError, setClassesError] = useState('');
 
   const [staffNumber, setStaffNumber] = useState('');
   const [teacherName, setTeacherName] = useState('');
 
   const errorMessage = localError || auth.error;
-
+  // A reservation the server rejected (expired or already used) is replaced with a fresh student ID.
+  const discardStudentId = studentId.discard;
   useEffect(() => {
-    if (mode !== 'register' || role !== 'student') return;
-    let cancelled = false;
-    setClassesLoading(true);
-    setClassesError('');
-    listPublicClasses()
-      .then((result) => {
-        if (!cancelled) {
-          setClasses(result);
-          setClassesError('');
-        }
-      })
-      .catch((error) => {
-        if (!cancelled) setClassesError(apiMessage(error));
-      })
-      .finally(() => {
-        if (!cancelled) setClassesLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [mode, role]);
+    if (auth.errorCode === 'STUDENT_NUMBER_RESERVATION_INVALID') discardStudentId();
+  }, [auth.errorCode, discardStudentId]);
+
+  // Editing clears stale presentation errors; submission still uses the existing validators and APIs.
+  const editField = (setValue: (value: string) => void) => (value: string) => {
+    setValue(value);
+    setLocalError('');
+    auth.clearError();
+  };
 
   const switchMode = (next: Mode) => {
+    setShowPassword(false);
     setMode(next); setFaceStep(false); setCaptures([]); setConsent(false);
+    setContactPolicyAccepted(false);
     setLocalError('');
     auth.clearError();
   };
 
   const switchRole = (next: UserRole) => {
+    setShowPassword(false);
     setRole(next); setFaceStep(false); setCaptures([]); setConsent(false);
+    setContactPolicyAccepted(false);
     setLocalError('');
     auth.clearError();
-  };
-
-  const changeSelectedClasses = (ids: string[]) => {
-    setSelectedClassIds(ids);
-    setLocalError('');
   };
 
   const submitLogin = async (event: FormEvent) => {
@@ -106,13 +98,20 @@ export default function AuthPage({ auth, initialMode = 'login', onBack, verifica
       setLocalError('Enter your email and password.');
       return;
     }
+    if (!isEmailAddress(email.trim())) {
+      setLocalError('Enter a valid email address.');
+      return;
+    }
     await auth.login({ email: email.trim(), password });
   };
 
   const prepareFaceRegistration = () => {
-    if (attendanceMode !== 'FACE') return true;
     if (!options.faceEnabled) {
-      setLocalError('Face registration is unavailable. Choose manual attendance.');
+      setLocalError('AI face registration is currently unavailable. Please try again later or contact the school.');
+      return false;
+    }
+    if (!consent) {
+      setLocalError('Read and accept the face recognition policy before continuing.');
       return false;
     }
     if (!faceStep) {
@@ -128,12 +127,14 @@ export default function AuthPage({ auth, initialMode = 'login', onBack, verifica
 
   const submitStudentRegistration = async () => {
     if (!prepareFaceRegistration()) return;
-    const courseLabel = classes.filter((klass) => selectedClassIds.includes(klass.id)).map((klass) => klass.courseCode).join(', ');
-    const registered = await auth.registerStudent({ studentNumber: studentNumber.trim(), universityEmail: email.trim(),
-      fullName: fullName.trim(), course: courseLabel, classOfferingIds: selectedClassIds,
-      password, consentGiven: attendanceMode === 'FACE' && consent, level, attendanceMode,
-      adultConfirmed: attendanceMode === 'FACE' && consent, noticeVersion: options.noticeVersion, emailProof: verification?.token }, attendanceMode === 'FACE' ? captures : []);
-    if (registered) onRegistered?.();
+    if (!studentId.reservation) { setLocalError('Your student ID is still being assigned. Try again in a moment.'); return; }
+    const registered = await auth.registerStudent({ studentNumber: studentId.reservation.studentNumber,
+      studentNumberReservation: studentId.reservation.reservationToken, universityEmail: email.trim(),
+      fullName: fullName.trim(), password, consentGiven: consent, attendanceMode: 'FACE',
+      adultConfirmed: consent, noticeVersion: options.noticeVersion, emailProof: verification?.token,
+      parentContacts: cleanParentContacts(parentContacts), contactPolicyAccepted,
+      contactPolicyVersion: CONTACT_POLICY_VERSION }, captures);
+    if (registered) { studentId.discard(); onRegistered?.(); }
   };
 
   const submitRegister = async (event: FormEvent) => {
@@ -144,18 +145,17 @@ export default function AuthPage({ auth, initialMode = 'login', onBack, verifica
     if (issue) { setLocalError(issue); return; }
 
     if (role === 'student') {
-      if (!studentNumber.trim() || !email.trim() || !fullName.trim()) {
+      if (!email.trim() || !fullName.trim()) {
         setLocalError('Fill in every field.');
         return;
       }
       if (!isEmailAddress(email.trim())) {
-        setLocalError('Enter a valid university email address.');
+        setLocalError('Enter a valid email address.');
         return;
       }
-      if (selectedClassIds.length === 0) {
-        setLocalError('Select at least one class.');
-        return;
-      }
+      const contactIssue = parentContactIssue(parentContacts);
+      if (contactIssue) { setLocalError(contactIssue); return; }
+      if (!contactPolicyAccepted) { setLocalError('Read and accept the contact information policy before continuing.'); return; }
       await submitStudentRegistration();
       return;
     }
@@ -174,12 +174,22 @@ export default function AuthPage({ auth, initialMode = 'login', onBack, verifica
     if (registered) onRegistered?.();
   };
 
+  const checkStudentAccountDetails = () => {
+    const issue = passwordIssue(password, confirmPassword);
+    const message = !email.trim() || !fullName.trim()
+      ? 'Enter your full name and email.'
+      : !isEmailAddress(email.trim()) ? 'Enter a valid email address.'
+      : issue || (studentId.reservation ? '' : 'Your student ID is still being assigned. Try again in a moment.');
+    setLocalError(message || '');
+    return !message;
+  };
+
   if (mode === 'login') {
     return <LoginForm
       email={email}
-      onEmailChange={setEmail}
+      onEmailChange={editField(setEmail)}
       password={password}
-      onPasswordChange={setPassword}
+      onPasswordChange={editField(setPassword)}
       showPassword={showPassword}
       onToggleShowPassword={() => setShowPassword((current) => !current)}
       errorMessage={errorMessage}
@@ -201,9 +211,9 @@ export default function AuthPage({ auth, initialMode = 'login', onBack, verifica
 
 
   if (faceStep && role === 'student') return <StudentFaceRegistrationStep
+    visionProvider={options.provider} localBackup={options.localBackup}
     noticeVersion={options.noticeVersion}
-    fullName={fullName} studentNumber={studentNumber}
-    classLabels={classes.filter(c => selectedClassIds.includes(c.id)).map(c => c.courseCode)}
+    fullName={fullName}
     consentGiven={consent} onConsentChange={value => { setConsent(value); if (!value) setCaptures([]); }}
     captures={captures} onCapturesChange={(next) => { setCaptures(next); setLocalError(''); auth.clearError(); }} busy={auth.busy} errorMessage={errorMessage}
     onSubmit={submitRegister} onBackToDetails={() => { setFaceStep(false); setCaptures([]); setConsent(false); setLocalError(''); auth.clearError(); }}
@@ -211,33 +221,31 @@ export default function AuthPage({ auth, initialMode = 'login', onBack, verifica
 
   return (
     <RegisterForm
-      attendanceMode={attendanceMode} onAttendanceModeChange={setAttendanceMode} faceEnabled={options.faceEnabled}
+      faceEnabled={options.faceEnabled} visionProvider={options.provider} localBackup={options.localBackup}
+      faceOptionsLoading={optionsLoading} faceOptionsError={optionsError}
+      onRetryFaceOptions={() => setOptionsAttempt(attempt => attempt + 1)}
+      faceConsent={consent} onFaceConsentChange={setConsent}
+      contactPolicyAccepted={contactPolicyAccepted} onContactPolicyChange={setContactPolicyAccepted}
+      parentContacts={parentContacts} onParentContactsChange={contacts => { setParentContacts(contacts); setLocalError(''); }}
+      onCheckAccountDetails={checkStudentAccountDetails}
       verifiedEmail={!!verification}
       role={role}
+      studentNumber={studentNumber} studentNumberStatus={studentId.status} onRetryStudentNumber={studentId.retry}
       onSwitchRole={switchRole}
       email={email}
-      onEmailChange={setEmail}
+      onEmailChange={editField(setEmail)}
       password={password}
-      onPasswordChange={setPassword}
+      onPasswordChange={editField(setPassword)}
       confirmPassword={confirmPassword}
-      onConfirmPasswordChange={setConfirmPassword}
+      onConfirmPasswordChange={editField(setConfirmPassword)}
       showPassword={showPassword}
       onToggleShowPassword={() => setShowPassword((current) => !current)}
       fullName={fullName}
-      onFullNameChange={setFullName}
-      studentNumber={studentNumber}
-      onStudentNumberChange={setStudentNumber}
-      level={level}
-      onLevelChange={setLevel}
-      classes={classes}
-      classesLoading={classesLoading}
-      classesError={classesError}
-      selectedClassIds={selectedClassIds}
-      onClassSelectionChange={changeSelectedClasses}
+      onFullNameChange={editField(setFullName)}
       staffNumber={staffNumber}
-      onStaffNumberChange={setStaffNumber}
+      onStaffNumberChange={editField(setStaffNumber)}
       teacherName={teacherName}
-      onTeacherNameChange={setTeacherName}
+      onTeacherNameChange={editField(setTeacherName)}
       errorMessage={errorMessage}
       busy={auth.busy}
       onSubmit={submitRegister}

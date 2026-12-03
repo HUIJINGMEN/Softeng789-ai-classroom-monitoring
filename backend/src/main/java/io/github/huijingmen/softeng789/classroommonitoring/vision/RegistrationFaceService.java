@@ -21,7 +21,9 @@ import static org.springframework.http.HttpStatus.*;
 
 @Service
 public class RegistrationFaceService {
-    public static final String NOTICE = "registration-adult-pilot-v1";
+    public static final String NOTICE = "registration-adult-pilot-cares-v1";
+    /** Also discloses the encrypted local backup template kept when `cv.fallback-provider=local`. */
+    public static final String BACKUP_NOTICE = "registration-adult-pilot-cares-backup-v1";
     private static final List<String> POSES = List.of("front", "slight_left", "left", "slight_right", "right", "chin_up", "chin_down");
     private final RegistrationFaceRepository rows;
     private final FaceProfileRepository profiles;
@@ -32,13 +34,18 @@ public class RegistrationFaceService {
     private final ImageUploadService images;
     private final ObjectMapper json;
     private final EntityManager em;
+    private final VisionProviderPolicy provider;
 
     public RegistrationFaceService(RegistrationFaceRepository rows, FaceProfileRepository profiles,
             VisionService vision, VisionGateway gateway, VisionCrypto crypto, FaceCaptureMetadataCodec metadata,
-            ImageUploadService images, ObjectMapper json, EntityManager em) {
+            ImageUploadService images, ObjectMapper json, EntityManager em, VisionProviderPolicy provider) {
         this.rows = rows; this.profiles = profiles; this.vision = vision; this.gateway = gateway;
         this.crypto = crypto; this.metadata = metadata; this.images = images; this.json = json; this.em = em;
+        this.provider = provider;
     }
+
+    /** The registration notice a student accepts now. */
+    public String notice() { return provider.hasLocalBackup() ? BACKUP_NOTICE : NOTICE; }
 
     public record Prepared(String mode, String payload, Instant submittedAt) {}
     public record Summary(String attendanceMode, String faceReviewState) {}
@@ -55,7 +62,7 @@ public class RegistrationFaceService {
             return new Prepared(mode, null, Instant.now());
         }
         gateway.requireEnabled();
-        if (!request.consentGiven() || !Boolean.TRUE.equals(request.adultConfirmed()) || !NOTICE.equals(request.noticeVersion()))
+        if (!request.consentGiven() || !Boolean.TRUE.equals(request.adultConfirmed()) || !notice().equals(request.noticeVersion()))
             throw new ResponseStatusException(BAD_REQUEST, "Read the registration notice and confirm adult volunteer consent, or choose manual attendance.");
         if (captures == null || captures.size() != 7 || captures.stream().mapToLong(MultipartFile::getSize).sum() > 7 * 1024 * 1024)
             throw new ResponseStatusException(BAD_REQUEST, "Seven webcam captures totaling at most 7 MB are required.");
@@ -82,7 +89,7 @@ public class RegistrationFaceService {
         row.studentId = studentId; row.attendanceMode = prepared.mode(); row.state = "PENDING";
         row.submittedAt = prepared.submittedAt(); row.expiresAt = prepared.submittedAt().plus(7, ChronoUnit.DAYS);
         if (prepared.payload() != null) {
-            row.noticeVersion = NOTICE;
+            row.noticeVersion = notice();
             row.encryptedPayload = crypto.encrypt("registration:" + studentId, prepared.payload());
         }
         rows.save(row);

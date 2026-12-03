@@ -9,7 +9,7 @@ function bundle(file, external = []) {
 }
 function load(code, deps = {}) {
   const module = { exports: {} };
-  vm.runInNewContext(code, { module, exports: module.exports, TextEncoder,
+  vm.runInNewContext(code, { module, exports: module.exports, TextEncoder, crypto: require('node:crypto').webcrypto,
     require: name => deps[name] ?? require(name) });
   return module.exports;
 }
@@ -64,7 +64,7 @@ function formHarness(send, availability = { capabilities: { accountEmail: true, 
   const state = []; let cursor = 0;
   const react = {
     ...require('react'),
-    useState(initial) { const i = cursor++; if (!(i in state)) state[i] = initial;
+    useState(initial) { const i = cursor++; if (!(i in state)) state[i] = typeof initial === 'function' ? initial() : initial;
       return [state[i], value => { state[i] = value; }]; },
     useRef(initial) { const i = cursor++; return state[i] ??= { current: initial }; }
   };
@@ -136,7 +136,7 @@ function capabilityHarness() {
   let cursor = 0;
   const react = {
     useState(initial) {
-      const i = cursor++; if (!(i in state)) state[i] = initial;
+      const i = cursor++; if (!(i in state)) state[i] = typeof initial === 'function' ? initial() : initial;
       return [state[i], next => { state[i] = typeof next === 'function' ? next(state[i]) : next; }];
     },
     useEffect(effect, deps) {
@@ -223,12 +223,12 @@ function registrationPage(initialMode = 'register', registrationOptions) {
   const state = []; let cursor = 0; const submitted = [];
   const effects = []; let mounted = false;
   const react = { ...require('react'), useEffect(fn) { if (registrationOptions && !mounted) effects.push(fn); },
-    useState(initial) { const i = cursor++; if (!(i in state)) state[i] = initial;
+    useState(initial) { const i = cursor++; if (!(i in state)) state[i] = typeof initial === 'function' ? initial() : initial;
       return [state[i], next => { state[i] = typeof next === 'function' ? next(state[i]) : next; }]; } };
   const component = load(bundle('../../pages/AuthPage.tsx', [
     'react', 'react/jsx-runtime', '../components/auth/LoginForm', '../components/auth/RegisterForm',
     '../components/auth/StudentFaceRegistrationStep', '../lib/apiClient', '../lib/classAdminApi',
-    '../lib/faceEnrollment', '../features/account-access/AccountLinkRequestForm',
+    '../lib/faceEnrollment', '../features/account-access/AccountLinkRequestForm', '../hooks/useStudentNumberReservation',
   ]), {
     react, '../components/auth/LoginForm': 'LoginForm', '../components/auth/RegisterForm': 'RegisterForm',
     '../components/auth/StudentFaceRegistrationStep': 'FaceStep',
@@ -236,6 +236,9 @@ function registrationPage(initialMode = 'register', registrationOptions) {
     '../lib/classAdminApi': { listPublicClasses: async () => [] },
     '../lib/faceEnrollment': { hasRequiredEnrollmentCaptures: captures => captures.length === 7 },
     '../features/account-access/AccountLinkRequestForm': 'LinkRequest',
+    // The server reserves the school student ID; the page only shows it and sends its token back.
+    '../hooks/useStudentNumberReservation': { useStudentNumberReservation: () => ({ status: 'ready', retry() {}, discard() {},
+      reservation: { studentNumber: '261130001', reservationToken: 'r'.repeat(43), expiresAt: '2026-12-01T00:00:00Z' } }) },
   }).default;
   const auth = { clearError() {}, error: '', busy: false,
     async registerStudent(payload, captures) { submitted.push({ payload, captures }); return true; } };
@@ -248,10 +251,11 @@ function registrationPage(initialMode = 'register', registrationOptions) {
 
 function fillFaceRegistration(h) {
   const details = h.render().props;
-  details.onFullNameChange('New Student'); details.onStudentNumberChange('NEW-001');
+  details.onFullNameChange('New Student');
   details.onEmailChange('new@example.test'); details.onPasswordChange('strong-password');
-  details.onConfirmPasswordChange('strong-password'); details.onClassSelectionChange(['class-1']);
-  details.onAttendanceModeChange('FACE');
+  details.onConfirmPasswordChange('strong-password');
+  details.onParentContactsChange([{id:'parent-1',phone:'+64 21 123 4567',email:'parent@example.test'}]);
+  details.onFaceConsentChange(true); details.onContactPolicyChange(true);
 }
 
 test('face registration stays blocked while the feature is unavailable', async () => {
@@ -260,11 +264,13 @@ test('face registration stays blocked while the feature is unavailable', async (
   await h.render().props.onSubmit({ preventDefault() {} });
   assert.equal(h.submitted.length, 0);
   assert.equal(h.render().type, 'RegisterForm');
-  assert.match(h.render().props.errorMessage, /Face registration is unavailable/);
+  assert.match(h.render().props.errorMessage, /AI face registration is currently unavailable/);
 });
 
 test('face registration requires the capture step, current consent and all seven captures', async () => {
   const h = registrationPage('register', { faceEnabled: true, noticeVersion: 'test-notice' });
+  const displayedStudentNumber = h.render().props.studentNumber;
+  assert.match(displayedStudentNumber, /^\d{9}$/);
   fillFaceRegistration(h);
   await Promise.resolve();
   await h.render().props.onSubmit({ preventDefault() {} });
@@ -287,9 +293,18 @@ test('face registration requires the capture step, current consent and all seven
   await h.render().props.onSubmit({ preventDefault() {} });
   assert.equal(h.submitted.length, 1);
   assert.equal(h.submitted[0].payload.attendanceMode, 'FACE');
+  // Student IDs are assigned, never typed: YYMMDD sign-up date + 3-digit sequence (placeholder until server-side).
+  assert.match(h.submitted[0].payload.studentNumber, /^\d{9}$/);
+  assert.equal(h.submitted[0].payload.studentNumber, displayedStudentNumber, 'submit the same school-assigned ID displayed in the form');
+  assert.equal(h.submitted[0].payload.studentNumber, '261130001');
+  assert.equal(h.submitted[0].payload.studentNumberReservation, 'r'.repeat(43), 'prove the ID was reserved for this form');
   assert.equal(h.submitted[0].payload.consentGiven, true);
   assert.equal(h.submitted[0].payload.adultConfirmed, true);
   assert.equal(h.submitted[0].payload.noticeVersion, 'test-notice');
+  assert.equal(h.submitted[0].payload.contactPolicyAccepted, true);
+  assert.equal(h.submitted[0].payload.contactPolicyVersion, 'registration-parent-contact-v1');
+  assert.equal(h.submitted[0].payload.parentContacts[0].email, 'parent@example.test');
+  for (const key of ['level','course','classOfferingIds']) assert.equal(key in h.submitted[0].payload, false);
   assert.equal(h.submitted[0].captures.length, 7);
 });
 
@@ -311,18 +326,21 @@ test('password recovery still requests a verified email link', () => {
   assert.equal(h.render().props.purpose, 'PASSWORD_RESET');
 });
 
-test('direct manual registration retains details and class choice without requiring face photos', async () => {
-  const h = registrationPage();
-  const details = h.render().props;
-  details.onFullNameChange('New Student'); details.onStudentNumberChange('NEW-001');
-  details.onEmailChange('new@example.test'); details.onPasswordChange('strong-password');
-  details.onConfirmPasswordChange('strong-password'); details.onClassSelectionChange(['class-1']);
-  await h.render().props.onSubmit({ preventDefault() {} });
+test('registration requires parent contacts and current policy acceptance before opening the camera', async () => {
+  const h = registrationPage('register', {faceEnabled:true, noticeVersion:'test-notice'});
+  fillFaceRegistration(h);
+  await Promise.resolve();
+  h.render().props.onParentContactsChange([{id:'parent-1',phone:'',email:''}]);
+  await h.render().props.onSubmit({preventDefault(){}});
   assert.equal(h.render().type, 'RegisterForm');
-  assert.equal(h.submitted.length, 1);
-  assert.equal(h.submitted[0].payload.universityEmail, 'new@example.test');
-  assert.deepEqual([...h.submitted[0].payload.classOfferingIds], ['class-1']);
-  assert.equal(h.submitted[0].payload.consentGiven, false);
-  assert.equal(h.submitted[0].payload.emailProof, undefined);
-  assert.equal(h.submitted[0].captures.length, 0);
+  assert.match(h.render().props.errorMessage, /valid phone number/);
+  h.render().props.onParentContactsChange([{id:'parent-1',phone:'+64 21 123 4567',email:'parent@example.test'}]);
+  h.render().props.onContactPolicyChange(false);
+  await h.render().props.onSubmit({preventDefault(){}});
+  assert.match(h.render().props.errorMessage, /contact information policy/);
+  h.render().props.onContactPolicyChange(true);
+  h.render().props.onFaceConsentChange(false);
+  await h.render().props.onSubmit({preventDefault(){}});
+  assert.match(h.render().props.errorMessage, /face recognition policy/);
+  assert.equal(h.submitted.length, 0);
 });

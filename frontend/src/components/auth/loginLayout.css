@@ -1,0 +1,78 @@
+/* Login density only. Registration, page background and shared controls keep their existing layout. */
+.auth-card--login.auth-controls .login-navigation {
+  display: flex;
+  justify-content: flex-start;
+  margin-bottom: 20px;
+}
+.auth-card--login.auth-controls .login-back {
+  min-height: 40px;
+  padding: 8px 12px;
+  border-color: #555555;
+  border-radius: 8px;
+  background: #171717;
+  font-size: 13px;
+  font-weight: 500;
+}
+.auth-card--login.auth-controls .login-back [data-text] {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.auth-card--login.auth-controls .login-back svg {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
+}
+.auth-card--login.auth-controls .auth-card__header { margin-bottom: 28px; }
+.auth-card--login.auth-controls .login-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 18px;
+  color: #f7f4ee;
+  font: 600 15px/1 var(--font-body);
+  letter-spacing: -0.01em;
+}
+.auth-card--login.auth-controls .login-brand__mark { width: 22px; height: 22px; flex: 0 0 22px; }
+.auth-card--login.auth-controls .auth-card__title { font-size: 34px; }
+.auth-card--login.auth-controls .auth-card__sub { max-width: none; margin-top: 10px; line-height: 1.55; text-wrap: pretty; }
+/* Each field keeps a 20px feedback row, so no extra gap still leaves ~26px between an input and the next label. */
+.auth-card--login.auth-controls .auth-form { display: grid; gap: 0; }
+
+/* The recovery action follows the password control in DOM/Tab order, but sits by its label visually. */
+.auth-card--login.auth-controls .uui-input--with-action {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 12px;
+}
+.auth-card--login.auth-controls .uui-input--with-action > .uui-input__label {
+  grid-column: 1;
+  grid-row: 1;
+  align-self: center;
+}
+.auth-card--login.auth-controls .uui-input--with-action > .uui-input__group {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+.auth-card--login.auth-controls .uui-input__label-action {
+  grid-column: 2;
+  grid-row: 1;
+  display: flex;
+  justify-content: flex-end;
+}
+.auth-card--login.auth-controls .login-recovery { min-height: 36px; padding: 4px 0 4px 8px; }
+.auth-card--login.auth-controls .uui-input--with-action > .uui-input__feedback {
+  grid-column: 1 / -1;
+  grid-row: 3;
+}
+.auth-card--login.auth-controls .uui-input__feedback,
+.auth-card--login.auth-controls .uui-input--password .uui-input__feedback { min-height: 20px; }
+.auth-card--login.auth-controls .login-submit { display: grid; gap: 8px; margin-top: 12px; }
+.auth-card--login.auth-controls .login-submit .auth-feedback { min-height: 20px; }
+.auth-card--login.auth-controls .login-submit .auth-form__submit { margin-top: 0; }
+.auth-card--login.auth-controls .auth-card__switch--divided { margin-top: 12px; padding-top: 20px; }
+@media (max-width: 520px) {
+  .auth-card--login.auth-controls .login-back,
+  .auth-card--login.auth-controls .login-recovery { min-height: 44px; }
+  .auth-card--login.auth-controls .auth-card__title { font-size: 30px; }
+}

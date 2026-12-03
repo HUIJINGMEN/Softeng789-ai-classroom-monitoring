@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { createCameraSession, type FrameResult } from './cameraSession';
+import type { FrameResult } from '../../lib/camera';
+import { IconMonitor } from '../../components/icons';
+import { cameraProviderFor, createVisionCameraSession, type CameraProvider } from './cameraProvider';
+import { getProfile } from '../photo-attendance';
 import { classify, labels, matrixPose, ObservationTimeline, poseDifference, type Observation, type ObservationEvent, type Pose } from './observationModel';
 import './webcamEvents.css';
 import { sharingApi, type SharingWorkspace } from './sharingApi';
@@ -10,7 +13,10 @@ import LocalEyeHeadPanel from './LocalEyeHeadPanel';
 
 export default function WebcamEventsPanel({ studentId }: { studentId?: string }) {
   const video = useRef<HTMLVideoElement>(null);
-  const session = useRef<ReturnType<typeof createCameraSession> | null>(null);
+  const session = useRef<ReturnType<typeof createVisionCameraSession> | null>(null);
+  const [provider, setProvider] = useState<CameraProvider | null>(null);
+  const [localBackup, setLocalBackup] = useState(false);
+  const usesCares = provider !== 'local';
   const timeline = useRef(new ObservationTimeline());
   const reference = useRef<Pose | null>(null);
   const latest = useRef<{ pose: Pose; at: number } | null>(null);
@@ -45,6 +51,11 @@ export default function WebcamEventsPanel({ studentId }: { studentId?: string })
     const abort = new AbortController();
     setWorkspaceError(''); setVideoWorkspaceError('');
     setWorkspace(null); setVideoWorkspace(null);
+    setProvider(null); setLocalBackup(false);
+    getProfile(studentId).then(value => {
+      if (abort.signal.aborted) return;
+      setProvider(cameraProviderFor(value)); setLocalBackup(value.localBackup === true);
+    }).catch(error => { if (!abort.signal.aborted) setError(error instanceof Error ? error.message : 'Could not load visual provider.'); });
     sharingApi.workspace(studentId, abort.signal).then(value => {
       if (!abort.signal.aborted) { setWorkspace(value); setWorkspaceError(''); }
     }).catch(error => {
@@ -124,10 +135,10 @@ export default function WebcamEventsPanel({ studentId }: { studentId?: string })
   }, [camera, share, studentId, selected, workspace, adult, consent]);
 
   async function start() {
-    if (!consent || !adult || session.current || !video.current) return;
+    if (!provider || !consent || !adult || session.current || !video.current) return;
     clearGeometry(); setEvents([]); setError(''); setActive(true); setStartedAt(performance.now());
-    setSharingState('Event sharing off · local analysis only');
-    const current = createCameraSession(video.current, {
+    setSharingState(usesCares ? 'Teacher event sharing off · laboratory processing enabled' : 'Event sharing off · local analysis only');
+    const current = createVisionCameraSession(video.current, {
       onState: setState,
       onMedia: setCamera,
       onFailure: message => { stop('Camera off · test interrupted'); setError(message); },
@@ -141,13 +152,13 @@ export default function WebcamEventsPanel({ studentId }: { studentId?: string })
         latest.current = pose ? { pose, at: performance.now() } : null;
         const change = pose && reference.current ? poseDifference(pose, reference.current) : null;
         setDelta(change);
-        const kind = result.count === 1 && pose && !reference.current ? 'ONE_FACE' : classify(result.count, change);
+        const kind = result.count === 1 && (usesCares || pose && !reference.current) ? 'ONE_FACE' : classify(result.count, change);
         setObservation(kind);
         const event = timeline.current.update(kind, result.timestamp);
         channel.current?.frame(event);
         if (event) setEvents(previous => [event, ...previous].slice(0, 50));
       }
-    });
+    }, provider, studentId);
     session.current = current; void current.start();
   }
   async function withdraw() {
@@ -171,83 +182,91 @@ export default function WebcamEventsPanel({ studentId }: { studentId?: string })
   const sessions = [...new Map([...(workspace?.sessions ?? []), ...(videoWorkspace?.sessions ?? [])].map(s => [s.id, s])).values()];
   return <section className="webcam-events webcam-events--workspace" aria-label="Classroom camera">
     <header className="webcam-events__page-heading">
-      <div className="webcam-events__heading"><h1>Camera &amp; activity</h1><span className="webcam-events__badge">Voluntary adult pilot</span></div>
+      <h1>Camera &amp; activity</h1>
       <p>Check your camera, follow observations, and choose what to share.</p>
     </header>
     <nav className="webcam-events__sections" aria-label="Camera sections">
-      <a href="#camera-detection"><span aria-hidden="true">01</span> Camera &amp; detection</a>
-      <a href="#camera-observations"><span aria-hidden="true">02</span> Recent observations</a>
-      {studentId && <a href="#camera-sharing"><span aria-hidden="true">03</span> Share with your teacher</a>}
-      <a href="#camera-experiments"><span aria-hidden="true">{studentId ? '04' : '03'}</span> Experimental tools</a>
+      <a href="#camera-detection">Camera</a>
+      <a href="#camera-observations">Observations</a>
+      {studentId && <a href="#camera-sharing">Sharing</a>}
+      <a href="#camera-experiments">Experiments</a>
     </nav>
-    <div className="webcam-events__workspace-grid">
     <section id="camera-detection" className="webcam-events__card" aria-labelledby="camera-detection-title">
-    <div className="webcam-events__card-heading"><span className="webcam-events__section-number" aria-hidden="true">01</span><div><h2 id="camera-detection-title">Camera &amp; detection</h2><p>Preview and controls · private until you share</p></div></div>
-    <div className="webcam-events__preview">
-      <video ref={video} muted playsInline hidden={!active} aria-label="Local webcam preview" />
-      {!active && <div className="webcam-events__placeholder">Camera off · preview appears here after you start</div>}
-      {active && sample?.boxes.map((box, index) => <span key={index} className="webcam-events__box" style={{ left: `${box.x * 100}%`, top: `${box.y * 100}%`, width: `${box.width * 100}%`, height: `${box.height * 100}%` }}><b>Face {index + 1}</b></span>)}
+    <div className="webcam-events__card-heading">
+      <h2 id="camera-detection-title">Camera &amp; detection</h2>
+      <p>{provider === 'cares' ? (localBackup ? 'CARES laboratory processing · local backup for face detection' : 'CARES laboratory processing · no local model fallback') : provider === 'local' ? 'On-device analysis' : error ? 'Camera configuration unavailable' : 'Loading camera configuration…'}</p>
     </div>
-    <fieldset className="webcam-events__consent">
-    <legend>Before you start</legend>
-    <p>Audio is off. No video is recorded by this app. Keep other people out of view unless they agree.</p>
-    <label><input type="checkbox" checked={adult} onChange={e => { setAdult(e.target.checked); if (!e.target.checked) { stop(); setEvents([]); } }} /> I am 18 or older and volunteering to test this feature.</label>
-    <label><input type="checkbox" checked={consent} onChange={e => { setConsent(e.target.checked); if (!e.target.checked) { stop(); setEvents([]); } }} /> I agree to local camera analysis. I can stop or withdraw at any time.</label>
-    </fieldset>
-    {studentId && <>
-      <label htmlFor="webcam-session">Class session for sharing</label>
-      <select id="webcam-session" value={selected} disabled={active || withdrawing} onChange={e => setSelected(e.target.value)}>
-        <option value="">Choose a class (optional for local analysis)</option>
-        {sessions.map(s => <option key={s.id} value={s.id} disabled={!s.open}>{s.course} · {new Date(s.startTime).toLocaleString()} {s.open ? '' : '(closed)'}</option>)}
-      </select>
-      <small>Choose before starting to share. Opens 15 minutes before class until its end. Stop camera to change class.</small>
-    </>}
-    <div className="webcam-events__controls">
-      <button className="btn btn--primary" type="button" onClick={() => void start()} disabled={active || withdrawing || !adult || !consent}>Start camera</button>
-      <button className="btn" type="button" onClick={() => stop()} disabled={!active}>Stop camera</button>
+    <div className="webcam-events__camera-grid">
+      <div className="webcam-events__viewfinder">
+        <div className="webcam-events__preview">
+          <video ref={video} muted playsInline hidden={!active} aria-label="Local webcam preview" />
+          {!active && <div className="webcam-events__placeholder"><span aria-hidden="true"><IconMonitor /></span><span>Preview appears after you start the camera</span></div>}
+          {active && sample?.boxes.map((box, index) => <span key={index} className="webcam-events__box" style={{ left: `${box.x * 100}%`, top: `${box.y * 100}%`, width: `${box.width * 100}%`, height: `${box.height * 100}%` }}><b>Face {index + 1}</b></span>)}
+        </div>
+        <p className="webcam-events__camera-status" role="status"><span className="webcam-events__status-dot" data-active={Boolean(camera)} aria-hidden="true" />{state}</p>
+      </div>
+      <div className="webcam-events__setup">
+        <fieldset className="webcam-events__consent">
+          <legend>Before you start</legend>
+          <p>Audio is off. No video is recorded by this app. Keep other people out of view unless they agree.</p>
+          <label><input type="checkbox" checked={adult} onChange={e => { setAdult(e.target.checked); if (!e.target.checked) { stop(); setEvents([]); } }} /> I am 18 or older and volunteering to test this feature.</label>
+          <label><input type="checkbox" checked={consent} onChange={e => { setConsent(e.target.checked); if (!e.target.checked) { stop(); setEvents([]); } }} /> {usesCares ? `I agree to send sampled camera images to the CARES laboratory AI service for face detection and pose estimation.${localBackup ? ' If CARES is unavailable, the ClassLens server detects faces instead.' : ''} I can stop at any time.` : 'I agree to local camera analysis. I can stop or withdraw at any time.'}</label>
+        </fieldset>
+        {studentId && <div className="webcam-events__session">
+          <label htmlFor="webcam-session">Class session for sharing</label>
+          <select id="webcam-session" value={selected} disabled={active || withdrawing} onChange={e => setSelected(e.target.value)} aria-describedby="webcam-session-help">
+            <option value="">Choose a class (optional)</option>
+            {sessions.map(s => <option key={s.id} value={s.id} disabled={!s.open}>{s.course} · {new Date(s.startTime).toLocaleString()} {s.open ? '' : '(closed)'}</option>)}
+          </select>
+          <small id="webcam-session-help">Choose before starting to share. Opens 15 minutes before class until its end. Stop camera to change class.</small>
+        </div>}
+        <div className="webcam-events__controls">
+          <button className={active ? 'btn' : 'btn btn--primary'} type="button" onClick={() => void start()} disabled={active || withdrawing || !provider || !adult || !consent}>Start camera</button>
+          <button className={active ? 'btn btn--primary' : 'btn'} type="button" onClick={() => stop()} disabled={!active}>Stop camera</button>
+        </div>
+        {error && <p className="webcam-events__error" role="alert">{error}</p>}
+      </div>
     </div>
-    <p className="webcam-events__camera-status" role="status"><span className="webcam-events__status-dot" data-active={active} aria-hidden="true" />{state}</p>
-    <div className="webcam-events__reference">
+    {!usesCares && <div className="webcam-events__reference">
       <div><h3>Head direction reference</h3><p>{calibrated ? 'Reference set for this camera session.' : 'Look straight at the camera, then set your forward position.'}</p></div>
       <button className="btn" type="button" onClick={calibrate} disabled={!active || sample?.count !== 1 || !latest.current}>Set forward reference</button>
-    </div>
+    </div>}
+    {usesCares && <p>Pose keypoints: {sample?.pose ? 'received from CARES' : sample?.pose === null ? 'not available from CARES right now' : 'waiting for laboratory results'}. This connection does not classify fighting or falls. Legacy head-direction and eye models are inactive.</p>}
     <details className="webcam-events__details"><summary>Camera privacy and stopping</summary>
       <p>This camera does not record attendance, verify identity or measure attention or sleep.</p>
-      <p className="webcam-events__lifecycle">Camera stays on when switching windows. Stop it or leave this screen to release it. Both sharing switches and local consent reset when stopped.</p>
+      <p className="webcam-events__lifecycle">Camera stays on when switching windows. Stop it or leave this screen to release it. Both sharing switches and camera-processing consent reset when stopped.</p>
     </details>
-    {error && <p className="webcam-events__error" role="alert">{error}</p>}
     </section>
+    <div className="webcam-events__workspace-grid">
     <section id="camera-observations" className="webcam-events__card webcam-events__observations" aria-label="Recent camera observations">
-      <div className="webcam-events__card-heading"><span className="webcam-events__section-number" aria-hidden="true">02</span><div><h2>Recent observations</h2><p>Face visibility and head movement · local history</p></div></div>
+      <div className="webcam-events__card-heading"><h2>Recent observations</h2><p>{usesCares ? 'Laboratory face visibility · page-local history' : 'Face visibility and head movement · local history'}</p></div>
       <div className="webcam-events__readout" aria-label="Current face visibility">
-        <span className="webcam-events__eyebrow">CURRENT DETECTION</span>
+        <span>Current detection</span>
         <strong>{observation ? labels[observation] : active ? 'Waiting for a usable camera frame' : 'Face detection is off'}</strong>
         <span>Does not record attendance or measure attention or sleep</span>
       </div>
-      <div className="webcam-events__heading webcam-events__history-heading"><h3>Session history <span className="webcam-events__badge">{events.length}/50</span></h3><button className="btn" type="button" disabled={!events.length} onClick={() => setEvents([])}>Clear observations</button></div>
-      <p>A face not detected for 10 seconds creates a local observation. It does not prove someone left class.</p>
-      {!events.length ? <div className="webcam-events__empty"><strong>{active ? 'Waiting for an observation' : 'Your observations will appear here'}</strong><p>{active ? 'No sustained observations yet.' : 'Start the camera to see face visibility and movement observations here.'}</p></div> : <ol className="webcam-events__history">{events.map((event, index) => <li key={`${event.at}-${index}`}><strong>{labels[event.kind]}</strong><span>{Math.round((event.at - startedAt) / 1000)}s after start · observed for {(event.durationMs / 1000).toFixed(1)}s</span></li>)}</ol>}
+      <div className="webcam-events__heading webcam-events__history-heading"><h3>Session history <small>{events.length}/50</small></h3><button className="btn" type="button" disabled={!events.length} onClick={() => setEvents([])}>Clear observations</button></div>
+      {!events.length ? <p className="webcam-events__empty">{active ? 'No sustained observations yet.' : 'Start the camera to see observations here.'}</p> : <ol className="webcam-events__history">{events.map((event, index) => <li key={`${event.at}-${index}`}><strong>{labels[event.kind]}</strong><span>{Math.round((event.at - startedAt) / 1000)}s after start · observed for {(event.durationMs / 1000).toFixed(1)}s</span></li>)}</ol>}
       <small>Kept in this page's memory. Starting again or leaving clears this list. Sharing is optional below.</small>
       <details className="webcam-events__details"><summary>Detection details and reference settings</summary>
-        <p>{calibrated ? 'Reference set. Slowly turn or tilt your head to test direction changes.' : 'Look straight at the camera, then choose Set forward reference to test head direction.'} Preview is not mirrored. Reference resets when the test stops.</p>
+        {!usesCares && <p>{calibrated ? 'Reference set. Slowly turn or tilt your head to test direction changes.' : 'Look straight at the camera, then choose Set forward reference to test head direction.'} Preview is not mirrored. Reference resets when the test stops.</p>}
         {sample && <div className="webcam-events__readout">
-          <span>Inference: {Math.round(sample.inferenceMs)} ms · up to 5 samples/second</span>
+          <span>{usesCares ? 'Laboratory round trip' : 'Inference'}: {Math.round(sample.inferenceMs)} ms</span>
           {delta && <span>Change from reference: yaw {delta.yaw.toFixed(0)}° · pitch {delta.pitch.toFixed(0)}° · roll {delta.roll.toFixed(0)}°</span>}
         </div>}
-        <p>Local event thresholds: no face for 10 seconds; multiple faces or changed head direction for 2 seconds. Poor lighting and occlusion can cause missed detections. Camera errors and stalled frames are not absence events.</p>
+        <p>Observation thresholds: no face for 10 seconds; multiple faces for 2 seconds. {usesCares ? 'Delayed laboratory replies reset observation timing.' : 'Changed head direction uses a 2-second threshold.'} Poor lighting and occlusion can cause missed detections. Camera errors and stalled frames are not absence events.</p>
         <p>Only the latest 50 local observations are kept in this page's memory. Clearing this list does not delete shared records; use Withdraw and delete for that.</p>
         <p>Your browser may pause analysis in the background; missing samples are never counted as absence.</p>
       </details>
     </section>
-    </div>
-    {studentId && <section id="camera-sharing" className="webcam-events__card" aria-labelledby="camera-sharing-title">
-      <div className="webcam-events__card-heading"><span className="webcam-events__section-number" aria-hidden="true">03</span><div><h2 id="camera-sharing-title">Share with your teacher</h2><p>Optional · choose each type independently</p></div></div>
+    {studentId && <section id="camera-sharing" className="webcam-events__card webcam-events__card--sharing" aria-labelledby="camera-sharing-title">
+      <div className="webcam-events__card-heading"><h2 id="camera-sharing-title">Share with your teacher</h2><p>Optional · choose each type independently</p></div>
       <div className="webcam-events__sharing-context"><p>{selected ? `Selected class: ${sessions.find(s => s.id === selected)?.course ?? 'Class session'}` : 'To share, choose a class in Camera & detection before starting.'} Neither switch is enabled automatically.</p><button className="btn" type="button" disabled={active || withdrawing} onClick={() => setRefresh(v => v + 1)}>Refresh sharing sessions</button></div>
       <div className="webcam-events__sharing-grid">
       <fieldset className="webcam-events__sharing">
       <legend>Observation event sharing</legend>
-      <p>Share event types, durations and connection metadata with class teachers/admins. No images. Records expire 24 hours after sharing starts.</p>
-      {workspaceError ? <p role="alert">Could not load event sharing availability. {workspaceError}</p> : !workspace ? <p>Loading event sharing availability…</p> : !workspace.enabled ? <p>Event sharing is disabled on this server. Local analysis and separately enabled video sharing are still available.</p> : null}
+      <p>Share event types, durations and connection metadata with class teachers/admins. This sharing channel sends no images; {usesCares ? 'camera analysis separately sends sampled images to CARES. ' : ''}Records expire 24 hours after sharing starts.</p>
+      {workspaceError ? <p role="alert">Could not load event sharing availability. {workspaceError}</p> : !workspace ? <p>Loading event sharing availability…</p> : !workspace.enabled ? <p>Event sharing is disabled on this server. Camera analysis and separately enabled video sharing have their own controls.</p> : null}
       <label><input type="checkbox" checked={share} disabled={withdrawing || !camera || !workspace?.enabled || !workspace.sessions.some(s => s.id === selected && s.open)} onChange={e => {
         setShare(e.target.checked);
         if (!e.target.checked) {
@@ -265,10 +284,11 @@ export default function WebcamEventsPanel({ studentId }: { studentId?: string })
     <StudentLiveVideo studentId={studentId} camera={camera} selected={selected} workspace={videoWorkspace} loadError={videoWorkspaceError} />
     </div></section>}
     <section id="camera-experiments" className="webcam-events__card webcam-events__experiments" aria-labelledby="camera-experiments-title">
-    <div className="webcam-events__card-heading"><span className="webcam-events__section-number" aria-hidden="true">{studentId ? '04' : '03'}</span><div><h2 id="camera-experiments-title">Experimental tools</h2><p>Additional eye and head signals · on this device only</p></div><span className="webcam-events__badge">Optional</span></div>
+    <div className="webcam-events__card-heading"><h2 id="camera-experiments-title">Experimental tools</h2></div>
     <details className="webcam-events__details"><summary>Experimental eye and head observations · local only · {experimentEnabled ? 'On' : 'Off'}</summary>
-      <LocalEyeHeadPanel sample={sample} camera={camera} onEnabledChange={setExperimentEnabled} />
+      {usesCares ? <p>The local eye/head experiment is retained but inactive while CARES is selected.</p> : <LocalEyeHeadPanel sample={sample} camera={camera} onEnabledChange={setExperimentEnabled} />}
     </details>
     </section>
+    </div>
   </section>;
 }

@@ -20,10 +20,11 @@ public class CaptureCheckController {
     private final CaptureCheckLimiter limiter;
     private final SessionAuthService auth;
     private final StaffAccessService access;
+    private final RegistrationFaceService registration;
     public CaptureCheckController(VisionGateway gateway, VisionService vision, ImageUploadService images,
-            CaptureCheckLimiter limiter, SessionAuthService auth, StaffAccessService access) {
+            CaptureCheckLimiter limiter, SessionAuthService auth, StaffAccessService access, RegistrationFaceService registration) {
         this.gateway = gateway; this.vision = vision; this.images = images;
-        this.limiter = limiter; this.auth = auth; this.access = access;
+        this.limiter = limiter; this.auth = auth; this.access = access; this.registration = registration;
     }
     @ModelAttribute void noCache(HttpServletResponse response) { response.setHeader("Cache-Control", "no-store"); }
 
@@ -31,7 +32,7 @@ public class CaptureCheckController {
     public VisionGateway.CaptureCheck registration(@RequestPart MultipartFile image,
             @RequestParam boolean consentGiven, @RequestParam boolean adultConfirmed,
             @RequestParam String noticeVersion, HttpServletRequest request) {
-        if (!consentGiven || !adultConfirmed || !RegistrationFaceService.NOTICE.equals(noticeVersion))
+        if (!consentGiven || !adultConfirmed || !registration.notice().equals(noticeVersion))
             throw new ResponseStatusException(BAD_REQUEST, "Confirm adult volunteer consent before checking photos, or choose manual attendance.");
         return check(image, request);
     }

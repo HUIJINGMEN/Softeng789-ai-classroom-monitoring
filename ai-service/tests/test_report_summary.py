@@ -5,10 +5,10 @@ from datetime import date
 import httpx
 from pydantic import ValidationError
 
-from app.config.settings import LlmRuntime, PrivateLlmSettings
-from app.models.report_summary import FeedbackSummaryRequest, ReportSection
-from app.providers.openai_summary import OpenAICompatibleSummaryGenerator
-from app.services.report_summary import InvalidSummaryResponse, SummaryProviderUnavailable
+from app.text_ai.settings import LlmRuntime, PrivateLlmSettings
+from app.text_ai.schemas.report_summary import FeedbackSummaryRequest, ReportSection
+from app.text_ai.providers.openai_compatible_report_summary import OpenAICompatibleSummaryGenerator
+from app.text_ai.report_summary_contracts import InvalidSummaryResponse, SummaryProviderUnavailable
 
 
 class OpenAICompatibleSummaryGeneratorTest(unittest.TestCase):

@@ -36,7 +36,7 @@ test('gaps and out-of-order timestamps cannot fabricate a sustained event', () =
   assert.equal(t.update('ONE_FACE',14000),null);assert.equal(t.update('HEAD_TURN',15000),null);
   assert.equal(t.update('HEAD_TURN',16000),null);assert.equal(t.update('HEAD_TURN',17000).kind,'HEAD_TURN');
 });
-const code=compile('cameraSession.ts');
+const code=buildSync({entryPoints:[path.join(__dirname, '../src/lib/camera/localCameraSession.ts')],bundle:true,write:false,platform:'node',format:'cjs'}).outputFiles[0].text;
 const flush=async()=>{for(let i=0;i<15;i++)await Promise.resolve();};
 function harness() {
   const workers=[],requests=[],states=[],frames=[],errors=[],media=[],timers=new Map();let id=0,now=0;
@@ -47,7 +47,7 @@ function harness() {
   const globals={URL,document,window:{isSecureContext:true,Worker,createImageBitmap:()=>{}},Worker,
     navigator:{mediaDevices:{getUserMedia:()=>new Promise(resolve=>requests.push(resolve))}},performance:{now:()=>now},
     createImageBitmap:()=>Promise.resolve(bitmap),setTimeout:(fn,ms)=>{timers.set(++id,{fn,ms});return id;},clearTimeout:key=>timers.delete(key),Error};
-  const api=load(code,globals);const session=api.createCameraSession(video,{onState:s=>states.push(s),onFrame:f=>frames.push(f),onFailure:e=>errors.push(e),onMedia:s=>media.push(s)});
+  const api=load(code,globals);const session=api.createLocalCameraSession(video,{onState:s=>states.push(s),onFrame:f=>frames.push(f),onFailure:e=>errors.push(e),onMedia:s=>media.push(s)});
   const track={stopped:false,handlers:{},stop(){this.stopped=true;},addEventListener(k,fn){this.handlers[k]=fn;}};
   const stream={getTracks:()=>[track],getVideoTracks:()=>[track]};
   return {session,video,track,stream,workers,requests,states,frames,errors,media,timers,document,get bitmap(){return bitmap;},setBitmap:b=>bitmap=b,

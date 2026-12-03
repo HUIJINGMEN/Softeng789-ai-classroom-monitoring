@@ -43,7 +43,7 @@ class PostgresMigrationTest {
             flyway.migrate();
             assertThat(flyway.migrate().migrationsExecuted).isZero();
             flyway.validate();
-            assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("10");
+            assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("11");
             try (var q = connection.createStatement(); var r = q.executeQuery(
                     "SELECT to_regclass('public.cv_student_checkins') IS NOT NULL AND to_regclass('public.cv_registration_faces') IS NOT NULL AND to_regclass('public.attendance_review_events') IS NOT NULL AND to_regclass('public.webcam_sharing_runs') IS NOT NULL AND to_regclass('public.webcam_observations') IS NOT NULL AND to_regclass('public.kiosk_sessions') IS NOT NULL AND to_regclass('public.kiosk_attempts') IS NOT NULL AND to_regclass('public.kiosk_evidence') IS NOT NULL AND to_regclass('public.kiosk_review_items') IS NOT NULL")) {
                 assertThat(r.next()).isTrue(); assertThat(r.getBoolean(1)).isTrue();
@@ -77,7 +77,7 @@ class PostgresMigrationTest {
             if(!name.matches("[a-z_]+"))throw new IllegalStateException("Unexpected table identifier");
             // Compare row values too, including historical dates, password hashes and frozen documents.
             // Ignore only the newly added nullable received_date field, which has no historical source.
-            String digest="md5((to_jsonb(t)-'received_date')::text)";
+            String digest="md5((to_jsonb(t)-'received_date'-'registration_contact_policy_version'-'registration_contact_policy_accepted_at')::text)";
             try(var sql=connection.createStatement();var row=sql.executeQuery("SELECT count(*) || ':' || md5(coalesce(string_agg("
                     +digest+",'' ORDER BY "+digest+"),'')) FROM public.\""+name+"\" t")) {
                 row.next();result.put(name,row.getString(1));

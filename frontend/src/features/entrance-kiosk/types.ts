@@ -111,6 +111,7 @@ export interface KioskAttemptLogRow {
 export type WindowState = 'WAITING' | 'OPEN' | 'CLOSED';
 
 export interface KioskDevice {
+  visionProvider: 'cares' | 'local';
   kioskSessionId: string;
   classLabel: string;
   course: string;

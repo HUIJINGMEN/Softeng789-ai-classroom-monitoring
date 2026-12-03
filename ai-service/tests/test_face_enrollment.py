@@ -1,6 +1,6 @@
 import unittest
 
-from app.services.face_enrollment import (
+from app.legacy_api.face_enrollment_mock import (
     MAX_IMAGE_BYTES,
     MockFaceEnrollmentAnalyzer,
     validate_image_bytes,
