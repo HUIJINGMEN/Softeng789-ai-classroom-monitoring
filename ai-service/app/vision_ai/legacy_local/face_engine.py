@@ -70,16 +70,29 @@ def normalized_box(face, image):
             'height': max(0., min(1., (y + h) / height) - top)}
 
 
+def model_file(folder, name):
+    """A model named in the manifest, which must be a plain file name inside the model folder."""
+    safe_name = os.path.basename(name) if isinstance(name, str) else ''
+    if not safe_name or safe_name != name or safe_name in ('.', '..'):
+        raise RuntimeError('Invalid model file name in manifest.')
+    base = folder.resolve()
+    path = (base / safe_name).resolve()
+    if path.parent != base:
+        raise RuntimeError('Invalid model file name in manifest.')
+    return path
+
+
 class LegacyLocalFaceEngine:
     def __init__(self):
         folder = Path(os.environ.get('CV_MODEL_DIR', '../models'))
         manifest = json.loads((folder / 'manifest.json').read_text())
-        for item in manifest['models']:
-            if hashlib.sha256((folder / item['file']).read_bytes()).hexdigest() != item['sha256']:
+        files = [model_file(folder, item['file']) for item in manifest['models']]
+        for path, item in zip(files, manifest['models']):
+            if hashlib.sha256(path.read_bytes()).hexdigest() != item['sha256']:
                 raise RuntimeError('Model checksum mismatch.')
         self.version = manifest['version']
-        self.detector = cv2.FaceDetectorYN.create(str(folder / manifest['models'][0]['file']), '', (320, 320), .9)
-        self.recognizer = cv2.FaceRecognizerSF.create(str(folder / manifest['models'][1]['file']), '')
+        self.detector = cv2.FaceDetectorYN.create(str(files[0]), '', (320, 320), .9)
+        self.recognizer = cv2.FaceRecognizerSF.create(str(files[1]), '')
         self.lock = threading.Lock()
         cv2.setNumThreads(2)
         self.threshold = float(os.environ.get('CV_MATCH_THRESHOLD', '.5'))

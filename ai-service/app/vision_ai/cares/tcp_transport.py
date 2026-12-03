@@ -41,8 +41,8 @@ class CaresTransport:
         if module not in ('FACE', 'HPE'):
             raise ValueError('This adapter only supports FACE and HPE.')
         deadline = min(deadline or float('inf'), time.monotonic() + self.settings.request_timeout)
-        request = dict(robot_id='classlens', request_id=str(uuid4()), command=[module],
-                       parameters=parameters, content=content)
+        request = {'robot_id': 'classlens', 'request_id': str(uuid4()), 'command': [module],
+                   'parameters': parameters, 'content': content}
         payload = json.dumps(request, ensure_ascii=False, allow_nan=False).encode('utf-8')
         if not 0 < len(payload) <= MAX_MESSAGE_BYTES:
             raise ValueError('CARES request exceeds the message limit.')

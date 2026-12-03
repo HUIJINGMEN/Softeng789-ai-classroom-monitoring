@@ -33,6 +33,29 @@ type NavigationState = Pick<
   | 'awaitingReviewCount'
 >;
 
+/** "1 session" / "2 sessions". */
+const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
+/** A badge shows only when something is waiting. */
+const badge = (count: number) => (count > 0 ? String(count) : undefined);
+
+/** Open kiosk check-ins as a badge, capped at 99+. */
+function kioskBadge(count: number) {
+  const open = Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
+  return { open, label: open > 99 ? '99+' : badge(open) };
+}
+
+/** Admins see today's sessions across the school; teachers see the students in their selected session. */
+function attendanceEntry(c: NavigationState, isAdmin: boolean, todayIso: string): NavEntry {
+  const entry: NavEntry = { page: 'attendance', label: 'Attendance', icon: <IconClipboardCheck /> };
+  if (!isAdmin) {
+    return { ...entry, count: String(c.counts.total), countLabel: `${c.counts.total} students in the selected session` };
+  }
+  const sessionsTodayCount = c.sessions.filter(
+    (session) => session.date === todayIso && session.status !== 'Cancelled'
+  ).length;
+  return { ...entry, count: badge(sessionsTodayCount), countLabel: `${plural(sessionsTodayCount, 'session')} today` };
+}
+
 /** Role-scoped navigation badges. Accept a date for deterministic tests; no fetching or writes.
  *  `kioskReviewOpenCount` is fetched by the caller (admin only) and only rendered here. */
 export function buildConsoleNavigation(
@@ -41,11 +64,8 @@ export function buildConsoleNavigation(
   todayIso = formatIsoDateInAuckland(new Date()),
   kioskReviewOpenCount = 0
 ): NavEntry[] {
-  const pendingEventCount = isAdmin
-    ? c.events.filter((event) => event.status === 'Pending Review').length
-    : c.events.filter((event) => event.sessionId === c.sessionId && event.status === 'Pending Review').length;
-  const sessionsTodayCount = c.sessions.filter(
-    (session) => session.date === todayIso && session.status !== 'Cancelled'
+  const pendingEventCount = c.events.filter(
+    (event) => event.status === 'Pending Review' && (isAdmin || event.sessionId === c.sessionId)
   ).length;
 
   const navDashboard: NavEntry = { page: 'dashboard', label: 'Dashboard', icon: <IconHome /> };
@@ -62,8 +82,8 @@ export function buildConsoleNavigation(
     page: 'achievements',
     label: 'Achievements',
     icon: <IconAward />,
-    count: c.pendingAccomplishmentReviewCount > 0 ? String(c.pendingAccomplishmentReviewCount) : undefined,
-    countLabel: `${c.pendingAccomplishmentReviewCount} student change request${c.pendingAccomplishmentReviewCount === 1 ? '' : 's'} need review`,
+    count: badge(c.pendingAccomplishmentReviewCount),
+    countLabel: `${plural(c.pendingAccomplishmentReviewCount, 'student change request')} need review`,
     urgent: c.pendingAccomplishmentReviewCount > 0
   };
   const navCampuses: NavEntry = { page: 'campuses', label: 'Campuses', icon: <IconBuilding /> };
@@ -74,26 +94,12 @@ export function buildConsoleNavigation(
     count: c.monitor === 'running' ? 'ON' : undefined,
     countLabel: 'Live monitoring is running'
   };
-  const navAttendance: NavEntry = isAdmin
-    ? {
-        page: 'attendance',
-        label: 'Attendance',
-        icon: <IconClipboardCheck />,
-        count: sessionsTodayCount > 0 ? String(sessionsTodayCount) : undefined,
-        countLabel: `${sessionsTodayCount} session${sessionsTodayCount === 1 ? '' : 's'} today`
-      }
-    : {
-        page: 'attendance',
-        label: 'Attendance',
-        icon: <IconClipboardCheck />,
-        count: String(c.counts.total),
-        countLabel: `${c.counts.total} students in the selected session`
-      };
+  const navAttendance = attendanceEntry(c, isAdmin, todayIso);
   const navEvents: NavEntry = {
     page: 'events',
     label: 'AI Events',
     icon: <IconActivity />,
-    count: pendingEventCount > 0 ? String(pendingEventCount) : undefined,
+    count: badge(pendingEventCount),
     countLabel: isAdmin
       ? `${pendingEventCount} candidate events pending review across all sessions`
       : `${pendingEventCount} candidate events pending teacher review`
@@ -103,8 +109,8 @@ export function buildConsoleNavigation(
     page: 'health-alerts',
     label: 'Health Alerts',
     icon: <IconHeartPulse />,
-    count: c.awaitingReviewCount > 0 ? String(c.awaitingReviewCount) : undefined,
-    countLabel: `${c.awaitingReviewCount} health alert${c.awaitingReviewCount === 1 ? '' : 's'} awaiting review`,
+    count: badge(c.awaitingReviewCount),
+    countLabel: `${plural(c.awaitingReviewCount, 'health alert')} awaiting review`,
     urgent: c.awaitingReviewCount > 0
   };
   const navRegistrations: NavEntry = {
@@ -116,15 +122,14 @@ export function buildConsoleNavigation(
   const navPayments: NavEntry = { page: 'payments', label: 'Payments', icon: <IconWallet /> };
   const navSettings: NavEntry = { page: 'settings', label: 'Settings', icon: <IconSettings /> };
   const navKiosk: NavEntry = { page: 'kiosk', label: 'Entrance Kiosk', icon: <IconKiosk /> };
-  const openKioskReviews = Number.isFinite(kioskReviewOpenCount) && kioskReviewOpenCount > 0
-    ? Math.floor(kioskReviewOpenCount) : 0;
+  const kioskReviews = kioskBadge(kioskReviewOpenCount);
   const navKioskReviews: NavEntry = {
     page: 'kiosk-reviews',
     label: 'Kiosk Reviews',
     icon: <IconScanReview />,
-    count: openKioskReviews > 0 ? (openKioskReviews > 99 ? '99+' : String(openKioskReviews)) : undefined,
-    countLabel: `${openKioskReviews} kiosk check-in${openKioskReviews === 1 ? '' : 's'} awaiting review`,
-    urgent: openKioskReviews > 0
+    count: kioskReviews.label,
+    countLabel: `${plural(kioskReviews.open, 'kiosk check-in')} awaiting review`,
+    urgent: kioskReviews.open > 0
   };
 
   // Admin's order mirrors the reference layout (classes/people first, then day-to-day

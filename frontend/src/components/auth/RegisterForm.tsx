@@ -18,7 +18,26 @@ import { passwordIssue } from '../../features/account-access/accountLinkModel';
 import { isEmailAddress } from '../../lib/emailAddress';
 import './authControls.css';
 
-interface Props {
+/** Fields both registration forms use. */
+interface SharedFields {
+  readonly verifiedEmail?: boolean;
+  readonly email: string;
+  readonly onEmailChange: (value: string) => void;
+  readonly password: string;
+  readonly onPasswordChange: (value: string) => void;
+  readonly confirmPassword: string;
+  readonly onConfirmPasswordChange: (value: string) => void;
+  readonly showPassword: boolean;
+  readonly onToggleShowPassword: () => void;
+
+  readonly errorMessage: string;
+  readonly busy: boolean;
+  readonly onSubmit: (event: FormEvent) => void | Promise<void>;
+  readonly onSwitchToLogin: () => void;
+  readonly onBack?: () => void;
+}
+
+interface StudentFields extends SharedFields {
   readonly faceEnabled: boolean;
   readonly faceOptionsLoading?: boolean;
   readonly faceOptionsError?: string;
@@ -33,18 +52,7 @@ interface Props {
   readonly parentContacts: readonly ParentContactDraft[];
   readonly onParentContactsChange: (contacts: ParentContactDraft[]) => void;
   readonly onCheckAccountDetails: () => boolean;
-  readonly verifiedEmail?: boolean;
-  readonly role: UserRole;
   readonly onSwitchRole: (role: UserRole) => void;
-
-  readonly email: string;
-  readonly onEmailChange: (value: string) => void;
-  readonly password: string;
-  readonly onPasswordChange: (value: string) => void;
-  readonly confirmPassword: string;
-  readonly onConfirmPasswordChange: (value: string) => void;
-  readonly showPassword: boolean;
-  readonly onToggleShowPassword: () => void;
 
   readonly fullName: string;
   readonly studentNumber: string;
@@ -52,18 +60,16 @@ interface Props {
   readonly studentNumberStatus?: StudentNumberStatus;
   readonly onRetryStudentNumber?: () => void;
   readonly onFullNameChange: (value: string) => void;
+}
 
+interface StaffFields extends SharedFields {
   readonly staffNumber: string;
   readonly onStaffNumberChange: (value: string) => void;
   readonly teacherName: string;
   readonly onTeacherNameChange: (value: string) => void;
-
-  readonly errorMessage: string;
-  readonly busy: boolean;
-  readonly onSubmit: (event: FormEvent) => void | Promise<void>;
-  readonly onSwitchToLogin: () => void;
-  readonly onBack?: () => void;
 }
+
+type Props = StudentFields & StaffFields & { readonly role: UserRole };
 
 type Section = 'account' | 'contacts';
 
@@ -78,6 +84,11 @@ const STUDENT_COPY: Record<Section, { title: string; sub: string }> = {
   }
 };
 
+/** An empty field reports `missing`; a filled one reports what `wrong` finds. */
+function fieldError(value: string, missing: string | undefined, wrong: () => string | undefined) {
+  return value ? wrong() : missing;
+}
+
 export default function RegisterForm(props: Props) {
   return props.role === 'student' ? <StudentRegisterForm {...props} /> : <StaffActivationForm {...props} />;
 }
@@ -91,7 +102,7 @@ function StudentRegisterForm({
   showPassword, onToggleShowPassword, fullName, onFullNameChange, studentNumber,
   studentNumberStatus = 'ready', onRetryStudentNumber,
   errorMessage, busy, onSubmit, onSwitchToLogin, onBack
-}: Props) {
+}: StudentFields) {
   const [section, setSection] = useState<Section>('account');
   const [activeContactId, setActiveContactId] = useState<string>();
   const [contactsAttempted, setContactsAttempted] = useState(false);
@@ -120,12 +131,12 @@ function StudentRegisterForm({
   const form = useAuthFormInteraction(busy, handleSubmit);
   // Missing values are reported only after Continue; a value that is present but wrong is reported on blur.
   const nameError = form.submitted && !fullName.trim() ? 'Enter your full name.' : undefined;
-  const emailError = !email.trim() ? (form.submitted ? 'Enter your email address.' : undefined)
-    : form.showIssue('email') && !isEmailAddress(email.trim()) ? 'Enter a valid email address.' : undefined;
-  const passwordError = !password ? (form.submitted ? 'Enter a password.' : undefined)
-    : form.showIssue('password') && passwordIssue(password, password) ? newPasswordHint(password) : undefined;
-  const confirmationError = !confirmPassword ? (form.submitted && password ? 'Confirm your password.' : undefined)
-    : form.showIssue('confirmation') && password !== confirmPassword ? 'Passwords do not match.' : undefined;
+  const emailError = fieldError(email.trim(), form.submitted ? 'Enter your email address.' : undefined,
+    () => form.showIssue('email') && !isEmailAddress(email.trim()) ? 'Enter a valid email address.' : undefined);
+  const passwordError = fieldError(password, form.submitted ? 'Enter a password.' : undefined,
+    () => form.showIssue('password') && passwordIssue(password, password) ? newPasswordHint(password) : undefined);
+  const confirmationError = fieldError(confirmPassword, form.submitted && password ? 'Confirm your password.' : undefined,
+    () => form.showIssue('confirmation') && password !== confirmPassword ? 'Passwords do not match.' : undefined);
 
   const copy = STUDENT_COPY[section];
   const accountHasErrors = !!(nameError || emailError || passwordError || confirmationError);
@@ -212,7 +223,7 @@ function StaffActivationForm({
   verifiedEmail = false, email, onEmailChange, password, onPasswordChange, confirmPassword, onConfirmPasswordChange,
   showPassword, onToggleShowPassword, staffNumber, onStaffNumberChange, teacherName, onTeacherNameChange,
   errorMessage, busy, onSubmit, onSwitchToLogin, onBack
-}: Props) {
+}: StaffFields) {
   const form = useAuthFormInteraction(busy, onSubmit);
   const nameError = form.showIssue('name') && !teacherName.trim() ? 'Enter your full name.' : undefined;
   const staffError = form.showIssue('staff') && !staffNumber.trim() ? 'Enter your staff ID.' : undefined;

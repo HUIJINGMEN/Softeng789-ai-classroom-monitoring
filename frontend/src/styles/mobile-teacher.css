@@ -2063,7 +2063,12 @@
     cursor: pointer;
     padding: 10px 14px;
     text-align: left;
-    transition: background-color 0.18s ease, transform 0.16s ease;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .app--mobile-console .student-mobile-profile__primary-action {
+      transition: background-color 0.18s ease, transform 0.16s ease;
+    }
   }
 
   .app--mobile-console .student-mobile-profile__primary-action:active {
@@ -2149,7 +2154,12 @@
     cursor: pointer;
     padding: 11px 13px;
     text-align: left;
-    transition: background-color 0.16s ease, transform 0.14s ease;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .app--mobile-console .student-mobile-profile__review-alert {
+      transition: background-color 0.16s ease, transform 0.14s ease;
+    }
   }
 
   .app--mobile-console .student-mobile-profile__review-count {

@@ -168,7 +168,7 @@ test('the agenda presents lessons in time order and the week controls have acces
   });
   const agenda = html.split('class="student-mobile-week"')[1];
   assert.ok(agenda.indexOf('ART 101') < agenda.indexOf('ART 102'));
-  assert.match(html, /role="group" aria-label="Choose timetable week"/);
+  assert.match(html, /<fieldset class="student-week-nav-buttons" aria-label="Choose timetable week">/);
   assert.match(html, /aria-label="Previous week"/);
   assert.match(html, /aria-label="Next week"/);
   assert.match(html, /aria-label="Weekly timetable grid" tabindex="0"/);

@@ -6,9 +6,15 @@ import { reviewGroups } from './reviewGroups';
 import ObservationRoster from './ObservationRoster';
 import type { AttendanceRow } from '../../types';
 
-export default function TeacherObservationsPanel({ sessionId, attendance, attendanceUnavailable, onShowSharedVideos }: {
+function connectionSummary(data: SharingDashboard | null, error: string, stale: boolean, connected: number): string {
+  if (!data) return error ? 'Class students unavailable' : 'Loading…';
+  if (!data.enabled) return 'Observation sharing disabled on this server';
+  return stale ? 'Updates stale · connection status unknown' : `${connected}/${data.students.length} cameras connected`;
+}
+
+export default function TeacherObservationsPanel({ sessionId, attendance, attendanceUnavailable, onShowSharedVideos }: Readonly<{
   sessionId: string; attendance: readonly AttendanceRow[]; attendanceUnavailable: boolean; onShowSharedVideos?: () => void;
-}) {
+}>) {
   const [data, setData] = useState<SharingDashboard | null>(null);
   const [error, setError] = useState('');
   const [received, setReceived] = useState(0);
@@ -66,7 +72,7 @@ export default function TeacherObservationsPanel({ sessionId, attendance, attend
         {data?.enabled && <p>Select a student for video and observations. Attendance is recorded separately.</p>}
       </div>
       <div className="webcam-events__controls">
-        <span className="webcam-events__connection-status" role="status" data-connected={Boolean(data?.enabled && !stale && connected)}>{!data ? (error ? 'Class students unavailable' : 'Loading…') : !data.enabled ? 'Observation sharing disabled on this server' : stale ? 'Updates stale · connection status unknown' : `${connected}/${data.students.length} cameras connected`}</span>
+        <span className="webcam-events__connection-status" role="status" data-connected={Boolean(data?.enabled && !stale && connected)}>{connectionSummary(data, error, stale, connected)}</span>
         <button className="btn" type="button" onClick={() => setRefresh(v => v + 1)}>Refresh observations</button>
       </div>
     </div>

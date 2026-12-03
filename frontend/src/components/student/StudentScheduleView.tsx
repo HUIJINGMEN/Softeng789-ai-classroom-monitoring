@@ -114,7 +114,7 @@ function DesktopWeekTable({ dates, sessions, today, now, onRequestLeave }: {
   const orderedSessions = sortScheduleByTime(sessions);
   const timeRows = Array.from(new Set(orderedSessions.map(sessionStartLabel)));
   return (
-    <div className="student-week-table-wrap" role="region" aria-label="Weekly timetable grid" tabIndex={0}>
+    <section className="student-week-table-wrap" aria-label="Weekly timetable grid" tabIndex={0}>
       <table className="student-week-table">
         <caption className="sr-only">Weekly class timetable</caption>
         <colgroup>
@@ -156,7 +156,7 @@ function DesktopWeekTable({ dates, sessions, today, now, onRequestLeave }: {
           ))}
         </tbody>
       </table>
-    </div>
+    </section>
   );
 }
 
@@ -317,10 +317,10 @@ export default function StudentScheduleView({ schedule, loading, loadError, onRe
                 <button type="button" className="student-week-today" onClick={() => setWeekStart(scheduleWeekStart(today))}>This week</button>
               </div>
             </div>
-            <div className="student-week-nav-buttons" role="group" aria-label="Choose timetable week">
+            <fieldset className="student-week-nav-buttons" aria-label="Choose timetable week">
               <button type="button" onClick={() => setWeekStart(addScheduleDays(weekStart, -7))} aria-label="Previous week"><IconChevronLeft /></button>
               <button type="button" onClick={() => setWeekStart(addScheduleDays(weekStart, 7))} aria-label="Next week"><IconChevronRight /></button>
-            </div>
+            </fieldset>
           </div>
           <div className="student-week-filters">
             {courses.length > 1 && (

@@ -4,7 +4,13 @@ import { getProfile, setConsent } from './api';
 import type { FaceProfile } from './types';
 import './photoAttendance.css';
 
-export default function ConsentPanel({ studentId }: { studentId: string }) {
+/** Withdrawal deletes what ClassLens holds; laboratory photos need laboratory staff. */
+function withdrawLabel(profile: FaceProfile): string {
+  if (profile.provider !== 'cares') return 'Withdraw consent and delete face templates';
+  return profile.localBackup ? 'Withdraw consent and delete ClassLens face data' : 'Withdraw consent and remove ClassLens face reference';
+}
+
+export default function ConsentPanel({ studentId }: Readonly<{ studentId: string }>) {
   const [profile, setProfile] = useState<FaceProfile | null>(null);
   const [adult, setAdult] = useState(false); const [agreed, setAgreed] = useState(false);
   const [busy, setBusy] = useState(false); const [error, setError] = useState('');
@@ -27,7 +33,7 @@ export default function ConsentPanel({ studentId }: { studentId: string }) {
     {profile?.consentActive ? <>
       <p>{profile.enrolled ? 'Face enrollment is complete.' : 'Consent recorded. Ask your teacher to complete supervised face enrollment.'}
         {' '}Consent and templates expire on {new Date(profile.expiresAt!).toLocaleDateString()}.</p>
-      <button className="btn" disabled={busy} onClick={() => void change(false)}>{busy ? 'Updating…' : profile.provider !== 'cares' ? 'Withdraw consent and delete face templates' : profile.localBackup ? 'Withdraw consent and delete ClassLens face data' : 'Withdraw consent and remove ClassLens face reference'}</button>
+      <button className="btn" disabled={busy} onClick={() => void change(false)}>{busy ? 'Updating…' : withdrawLabel(profile)}</button>
       <p>Withdrawal invalidates pending photo matches. Previously confirmed attendance remains in your academic record.</p>
       {profile.provider === 'cares' && <p>This does not delete enrollment photos on the laboratory server. Contact the laboratory administrator to request their deletion.</p>}
     </> : profile?.enabled ? <>

@@ -50,7 +50,7 @@ export function createLocalCameraSession(video: HTMLVideoElement, callbacks: Cam
       catch (error) { bitmap.close(); throw error; }
     } catch { fail('Could not read a camera frame. Restart in a supported browser.'); }
   }
-  async function start() {
+  function start() {
     try {
       if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia || !window.Worker || !window.createImageBitmap) {
         throw new Error('This camera test needs HTTPS or localhost and a browser supporting Web Workers and camera access.');

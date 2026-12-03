@@ -46,7 +46,12 @@ class CaresFaceProvider:
         except ValueError:
             return {'accepted': False, 'reasons': ['INVALID_IMAGE']}
         detections = self._detections(self._call('detect', image))
-        reasons = ['NO_FACE'] if not detections else ['MULTIPLE_FACES'] if len(detections) != 1 else []
+        if not detections:
+            reasons = ['NO_FACE']
+        elif len(detections) != 1:
+            reasons = ['MULTIPLE_FACES']
+        else:
+            reasons = []
         return {'accepted': not reasons, 'reasons': reasons}
 
     def enroll(self, contents, poses):

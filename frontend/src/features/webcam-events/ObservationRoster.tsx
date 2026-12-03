@@ -34,10 +34,10 @@ export default function ObservationRoster({ students, stale, query, onQuery, ses
     { key: 'checks', label: 'With optional checks', count: checks }
   ];
   return <div className="observation-roster">
-    <div className="observation-roster__totals" role="group" aria-label="Class overview filters">
+    <fieldset className="observation-roster__totals" aria-label="Class overview filters">
       {tiles.map(t => <button key={t.key} type="button" disabled={t.disabled} aria-pressed={filter === t.key}
         onClick={() => { setFilter(t.key); setPage(0); setExpanded(null); }}><strong>{t.count}</strong><span>{t.label}</span></button>)}
-    </div>
+    </fieldset>
     <div className="observation-roster__toolbar">
       <label>Search students<input className="webcam-events__search" type="search" value={query}
         onChange={e => { onQuery(e.target.value); setPage(0); setExpanded(null); }} placeholder="Student name" /></label>

@@ -7,13 +7,20 @@ import type { FaceEnrollmentCapture } from '../../types';
 import { useRegistrationGuide } from '../../hooks/useRegistrationGuide';
 import { useCaptureSound } from '../../hooks/useCaptureSound';
 
+/** The camera line under the prompt: accepted, starting, unavailable, or the live pose guidance. */
+function cameraCaption(success: string, starting: boolean, hasStream: boolean, guidance: string): string {
+  if (success) return 'Photo accepted';
+  if (starting) return 'Starting camera…';
+  return hasStream ? guidance : 'Camera preview unavailable';
+}
+
 /** Guidance is provider-specific; every capture still needs server acceptance. */
-export default function RegistrationCamera({ captures, onChange, busy, retakeIndex, onRetakeChange, noticeVersion, visionProvider }: {
+export default function RegistrationCamera({ captures, onChange, busy, retakeIndex, onRetakeChange, noticeVersion, visionProvider }: Readonly<{
   captures: FaceEnrollmentCapture[]; onChange: (captures: FaceEnrollmentCapture[]) => void; busy: boolean;
   retakeIndex: number | null; onRetakeChange: (index: number | null) => void;
   noticeVersion: string;
   visionProvider?: 'cares' | 'local';
-}) {
+}>) {
   const camera = useCameraCapture();
   const validation = useCaptureValidation('/api/auth/registration-capture-check', noticeVersion);
   const feedback = useRef<HTMLParagraphElement>(null);
@@ -78,7 +85,7 @@ export default function RegistrationCamera({ captures, onChange, busy, retakeInd
     </div>
     {(step || success) && <div className="registration-guide__caption" aria-live="polite">
         <strong>{success || (validation.checking ? 'Checking photo…' : step?.prompt)}</strong>
-        <span>{success ? 'Photo accepted' : camera.isStarting ? 'Starting camera…' : !camera.stream ? 'Camera preview unavailable' : guide.message}</span>
+        <span>{cameraCaption(success, camera.isStarting, !!camera.stream, guide.message)}</span>
     </div>}
     <canvas ref={camera.canvasRef} hidden />
     {step && <>
@@ -86,9 +93,9 @@ export default function RegistrationCamera({ captures, onChange, busy, retakeInd
       <progress className="registration-guide__progress" max={1} value={locked || !automatic ? 0 : guide.progress} aria-label="Hold still for automatic capture" />
       <div className="registration-guide__actions">
       {localGuidance && <button type="button" className="btn btn--primary" disabled={locked || !camera.stream || camera.isStarting || !guide.available}
-        aria-pressed={automatic} onClick={() => { if (soundEnabled) sound.unlock(); validation.clear(); setAutomatic(value => !value); }}>{automatic ? 'Pause auto capture' : 'Start auto capture'}</button>}
-      <button type="button" className="btn" disabled={locked || !camera.stream || camera.isStarting} onClick={() => { if (soundEnabled) sound.unlock(); void capture(); }}>{validation.checking ? 'Checking photo…' : 'Capture photo'}</button>
-      <button type="button" className="btn" aria-pressed={soundEnabled} onClick={() => { if (!soundEnabled) sound.unlock(); setSoundEnabled(value => !value); }}>Sound {soundEnabled ? 'on' : 'off'}</button>
+        aria-pressed={automatic} onClick={() => { if (soundEnabled) { sound.unlock(); } validation.clear(); setAutomatic(value => !value); }}>{automatic ? 'Pause auto capture' : 'Start auto capture'}</button>}
+      <button type="button" className="btn" disabled={locked || !camera.stream || camera.isStarting} onClick={() => { if (soundEnabled) { sound.unlock(); } void capture(); }}>{validation.checking ? 'Checking photo…' : 'Capture photo'}</button>
+      <button type="button" className="btn" aria-pressed={soundEnabled} onClick={() => { if (!soundEnabled) { sound.unlock(); } setSoundEnabled(value => !value); }}>Sound {soundEnabled ? 'on' : 'off'}</button>
       {!camera.stream && <button type="button" className="btn" disabled={locked || camera.isStarting} onClick={() => void camera.startCamera()}>Retry camera</button>}
       {retakeIndex !== null && <button type="button" className="btn" disabled={busy} onClick={() => {
         setAutomatic(false);

@@ -23,14 +23,14 @@ class PostgresLocalLegacyUpgradeTest {
             Map<String, String> before = fingerprints(connection);
             assertThat(before).containsKeys("students", "attendance_records", "cv_face_profiles");
             int installed = Integer.parseInt(flyway.info().current().getVersion().getVersion());
-            assertThat(installed).isBetween(9, 11);
-            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(12 - installed);
+            assertThat(installed).isBetween(9, 12);
+            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(13 - installed);
             assertThat(flyway.migrate().migrationsExecuted).isZero();
             flyway.validate();
-            assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("12");
+            assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("13");
             var after = fingerprints(connection);
             before.forEach((table, digest) -> assertThat(after.get(table)).as(table).isEqualTo(digest));
-            assertThat(after).containsKeys("kiosk_sessions", "kiosk_attempts", "kiosk_evidence", "kiosk_review_items", "student_parent_contacts");
+            assertThat(after).containsKeys("kiosk_sessions", "kiosk_attempts", "kiosk_evidence", "kiosk_review_items", "student_parent_contacts", "student_number_reservations");
             try (var sql = connection.createStatement(); var row = sql.executeQuery(
                     "SELECT script, checksum FROM flyway_schema_history WHERE version = '7'")) {
                 assertThat(row.next()).isTrue();

@@ -1,7 +1,9 @@
+import hashlib
 import io
 import json
 import os
 from pathlib import Path
+import tempfile
 import threading
 import unittest
 from unittest.mock import patch
@@ -11,7 +13,7 @@ import numpy as np
 from PIL import Image
 from fastapi.testclient import TestClient
 from app.main import app
-from app.vision_ai.legacy_local.face_engine import LegacyLocalFaceEngine, classify, decode_image, normalized, POSES
+from app.vision_ai.legacy_local.face_engine import LegacyLocalFaceEngine, classify, decode_image, model_file, normalized, POSES
 
 
 def photo(width=320, height=240):
@@ -172,6 +174,21 @@ class VisionTests(unittest.TestCase):
             with patch('app.vision_ai.routes.available_face_provider', return_value=self.fake_engine()):
                 roster = [{'studentId': str(uuid4()), 'modelVersion': 'test', 'templates': [[0] * 128]}]
                 self.assertEqual(client.post('/v2/face/recognize', headers=headers, data={'subjects': json.dumps(roster)}, files={'image': ('test.png', photo(), 'image/png')}).status_code, 422)
+
+    def test_manifest_cannot_point_outside_the_model_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / 'models'
+            folder.mkdir()
+            (Path(tmp) / 'outside.onnx').write_bytes(b'x')
+            (folder / 'inside.onnx').write_bytes(b'x')
+            self.assertEqual(model_file(folder, 'inside.onnx'), (folder / 'inside.onnx').resolve())
+            for name in ['../outside.onnx', str(Path(tmp) / 'outside.onnx'), 'sub/inside.onnx', '..', '.', '', None]:
+                with self.subTest(name=name), self.assertRaises(RuntimeError):
+                    model_file(folder, name)
+            (folder / 'manifest.json').write_text(json.dumps({'version': 'v', 'models': [
+                {'file': '../outside.onnx', 'sha256': hashlib.sha256(b'x').hexdigest()}]}))
+            with patch.dict(os.environ, {'CV_MODEL_DIR': str(folder)}), self.assertRaises(RuntimeError):
+                LegacyLocalFaceEngine()
 
     def test_real_pinned_models_load_and_no_face_smoke(self):
         folder = Path(__file__).resolve().parents[2] / 'models'

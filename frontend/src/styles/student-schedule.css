@@ -135,6 +135,10 @@
 .student-week-nav-buttons {
   display: flex;
   gap: 4px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
 
 .student-week-nav-buttons button {

@@ -11,7 +11,15 @@ import { StudentLiveVideo } from '../live-video';
 import { videoApi, type Workspace as VideoWorkspace } from '../live-video';
 import LocalEyeHeadPanel from './LocalEyeHeadPanel';
 
-export default function WebcamEventsPanel({ studentId }: { studentId?: string }) {
+function cameraSummary(provider: CameraProvider | null, localBackup: boolean, error: string): string {
+  if (provider === 'cares') {
+    return localBackup ? 'CARES laboratory processing · local backup for face detection' : 'CARES laboratory processing · no local model fallback';
+  }
+  if (provider === 'local') return 'On-device analysis';
+  return error ? 'Camera configuration unavailable' : 'Loading camera configuration…';
+}
+
+export default function WebcamEventsPanel({ studentId }: Readonly<{ studentId?: string }>) {
   const video = useRef<HTMLVideoElement>(null);
   const session = useRef<ReturnType<typeof createVisionCameraSession> | null>(null);
   const [provider, setProvider] = useState<CameraProvider | null>(null);
@@ -194,7 +202,7 @@ export default function WebcamEventsPanel({ studentId }: { studentId?: string })
     <section id="camera-detection" className="webcam-events__card" aria-labelledby="camera-detection-title">
     <div className="webcam-events__card-heading">
       <h2 id="camera-detection-title">Camera &amp; detection</h2>
-      <p>{provider === 'cares' ? (localBackup ? 'CARES laboratory processing · local backup for face detection' : 'CARES laboratory processing · no local model fallback') : provider === 'local' ? 'On-device analysis' : error ? 'Camera configuration unavailable' : 'Loading camera configuration…'}</p>
+      <p>{cameraSummary(provider, localBackup, error)}</p>
     </div>
     <div className="webcam-events__camera-grid">
       <div className="webcam-events__viewfinder">
@@ -278,7 +286,7 @@ export default function WebcamEventsPanel({ studentId }: { studentId?: string })
       <div className="webcam-events__controls">
         <button className="btn" type="button" disabled={withdrawing} onClick={() => void withdraw()}>{withdrawing ? 'Deleting…' : 'Withdraw and delete shared observations'}</button>
       </div>
-      <p role="status">{sharingState}</p>
+      <p><output>{sharingState}</output></p>
       <details><summary>Event privacy and deletion</summary><p>Stopping retains records until expiry. Withdraw and delete removes all your retained shared observations without stopping live video. Observations do not verify identity, attendance, attention or sleep. Manual/photo attendance remains available.</p></details>
     </fieldset>
     <StudentLiveVideo studentId={studentId} camera={camera} selected={selected} workspace={videoWorkspace} loadError={videoWorkspaceError} />

@@ -64,6 +64,10 @@ export function useStudentNumberReservation(enabled: boolean) {
 
   const retry = useCallback(() => setAttempt(value => value + 1), []);
   const discard = useCallback(() => { storeReservation(null); setReservation(null); }, []);
-  const status: StudentNumberStatus = reservation ? 'ready' : failed ? 'error' : 'loading';
-  return { reservation, status, retry, discard };
+  return { reservation, status: reservationStatus(reservation, failed), retry, discard };
+}
+
+function reservationStatus(reservation: StudentNumberReservation | null, failed: boolean): StudentNumberStatus {
+  if (reservation) return 'ready';
+  return failed ? 'error' : 'loading';
 }

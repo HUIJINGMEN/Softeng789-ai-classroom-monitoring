@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import type { PhotoFace, PhotoReview } from './types';
 
+/** What is currently chosen for one face; nothing is saved until the teacher confirms. */
+function selectionNote(choice: string | undefined, roster: PhotoReview['result']['roster']): string {
+  if (choice === 'EXCLUDE') return 'Excluded — no attendance will be recorded for this face.';
+  if (!choice) return 'No student selected yet.';
+  return `Selected: ${roster.find(row => row.studentId === choice)?.name} — not saved yet.`;
+}
+
 function FaceCrop({ source, face, number }: { source: string; face: PhotoFace; number: number }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
@@ -43,7 +50,7 @@ export default function PhotoFaceReview({ review, preview, choices, late, busy, 
     if (focus) detail.current?.focus();
   }
   return <div className="vision-group-review">
-    <p role="status"><strong>{completed} of {faces.length} faces reviewed</strong> · {completed - excluded} selected · {excluded} excluded · {faces.length - completed} remaining</p>
+    <p><output><strong>{completed} of {faces.length} faces reviewed</strong> · {completed - excluded} selected · {excluded} excluded · {faces.length - completed} remaining</output></p>
     <p>Tap a face number to see its crop and matching students. Similarity is a comparison score, not a probability. Check each identity before selecting it.</p>
     {preview && <div className="vision-photo vision-photo-interactive">
       <img src={preview} alt="Classroom photo; select a numbered face to review" />
@@ -83,8 +90,7 @@ export default function PhotoFaceReview({ review, preview, choices, late, busy, 
             {review.result.roster.map(student => <option key={student.studentId} value={student.studentId} disabled={used.has(student.studentId)}>{student.name} ({student.studentNumber}){used.has(student.studentId) ? ' — already selected' : ''}</option>)}
           </select>
         </label>
-        <p className="vision-selection" role="status">{choices[face.faceId] === 'EXCLUDE' ? 'Excluded — no attendance will be recorded for this face.'
-          : choices[face.faceId] ? `Selected: ${review.result.roster.find(row => row.studentId === choices[face.faceId])?.name} — not saved yet.` : 'No student selected yet.'}</p>
+        <p className="vision-selection"><output>{selectionNote(choices[face.faceId], review.result.roster)}</output></p>
         <label><input type="checkbox" checked={late[face.faceId] ?? false} disabled={busy || !choices[face.faceId] || choices[face.faceId] === 'EXCLUDE'}
           onChange={e => onLate(face.faceId, e.target.checked)} /> Mark this student late</label>
         <div className="vision-actions">
