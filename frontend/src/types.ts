@@ -47,27 +47,38 @@ export interface LoginPayload {
   password: string;
 }
 
+/** Student self-registration. The server issues the Student ID when an administrator approves it. */
 export interface RegisterStudentPayload {
-  attendanceMode?: "MANUAL" | "FACE";
-  adultConfirmed?: boolean;
+  attendanceMode: 'MANUAL' | 'FACE';
+  adultConfirmed: boolean;
   noticeVersion?: string;
   /** Only needed to claim an existing passwordless student account. */
   emailProof?: string;
-  studentNumber: string;
-  /** Token from the student ID reservation; the server only accepts the number reserved for this form. */
-  studentNumberReservation?: string;
   universityEmail: string;
   fullName: string;
   password: string;
   consentGiven: boolean;
-  parentContacts: ParentContact[];
   contactPolicyAccepted: boolean;
   contactPolicyVersion: string;
+  profile: StudentProfileInput;
 }
 
-export interface ParentContact {
-  phone: string;
+/** A parent or guardian as the student enters it. Every field is required. */
+export interface GuardianInput {
+  name: string;
+  relationship: string;
   email: string;
+  phone: string;
+}
+
+/** Profile sent at signup and on self-profile updates. `guardians[0]` is the main guardian. */
+export interface StudentProfileInput {
+  dateOfBirth: string | null;
+  schoolName: string | null;
+  address: string | null;
+  phone: string | null;
+  contactEmail: string | null;
+  guardians: GuardianInput[];
 }
 
 export interface RegisterTeacherPayload {

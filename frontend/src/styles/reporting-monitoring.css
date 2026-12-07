@@ -1581,6 +1581,10 @@ button.kv--history:focus-visible {
 .staff-student-face-step .face-consent-gate span { color: var(--muted); }
 .staff-student-face-step .camera-frame { min-height: 300px; max-height: min(380px, calc(100dvh - 350px)); }
 .staff-student-error { margin: 0 24px 14px; }
+/* The Student ID the server issued, shown once after an administrator adds a student. */
+.staff-student-issued { display: grid; gap: 4px; margin: 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); }
+.staff-student-issued dt { color: var(--muted); font-size: 12px; font-weight: 600; }
+.staff-student-issued dd { margin: 0; color: var(--text); font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: 0.02em; }
 
 .roster-bulk-bar {
   display: flex;
@@ -1751,7 +1755,15 @@ button.kv--history:focus-visible {
   background: color-mix(in srgb, var(--ok-bg) 34%, var(--row-hover));
 }
 
+/* Let the mobile grid cell and its flex children shrink below their content width. */
+.registrations-table .person {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
 .registration-student {
+  flex: 1;
   min-width: 0;
 }
 
@@ -1763,10 +1775,10 @@ button.kv--history:focus-visible {
 }
 
 .registration-readiness {
-  width: max-content;
+  min-width: 0;
   max-width: 100%;
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 6px;
   margin-top: 7px;
   color: var(--muted);
@@ -1774,6 +1786,18 @@ button.kv--history:focus-visible {
   font-weight: 650;
   line-height: 1.25;
   white-space: normal;
+}
+
+.registration-readiness__text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.registration-student .registration-guardian-status {
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .registration-readiness--ready {
@@ -1823,6 +1847,36 @@ button.kv--history:focus-visible {
 .registration-submitted,
 .registration-actions {
   white-space: nowrap;
+}
+
+/* Keep row actions visible while wider desktop columns scroll underneath.
+   The mobile admin cards own their action layout at 760px and below. */
+@media screen and (min-width: 761px) {
+  .registrations-table .table__action-cell {
+    position: sticky;
+    right: 0;
+    z-index: 2;
+    width: 300px;
+    min-width: 300px;
+    background: var(--panel);
+    box-shadow: inset 1px 0 0 var(--line-strong);
+  }
+
+  .registrations-table th.table__action-cell {
+    z-index: 3;
+    background: var(--panel-2);
+  }
+
+  .registrations-table tr:hover > td.table__action-cell,
+  .registrations-table td.table__action-cell:focus-within {
+    background: var(--panel-2);
+  }
+
+  .registrations-table .registration-actions {
+    max-width: 100%;
+    flex-wrap: wrap;
+    white-space: normal;
+  }
 }
 
 .registrations-empty,

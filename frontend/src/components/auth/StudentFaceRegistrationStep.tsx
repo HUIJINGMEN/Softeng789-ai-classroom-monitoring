@@ -77,7 +77,7 @@ export default function StudentFaceRegistrationStep({
       aria-busy={form.busy}
       noValidate
     >
-      <RegistrationShell currentStep={3} onPrevious={onBackToDetails} busy={form.busy}>
+      <RegistrationShell currentStep={4} onPrevious={onBackToDetails} busy={form.busy}>
       <header className="auth-card__header face-step__header">
         <h2 className="auth-card__title face-step__title">Take your face photos</h2>
         <p className="auth-card__sub">

@@ -28,7 +28,6 @@ export interface StudentApiResponse {
   updatedAt: string;
   status: 'ACTIVE' | 'WITHDRAWN';
   level: StudentLevel;
-  parentContacts?: import('../types').ParentContact[];
 }
 
 export interface FaceEnrollmentCaptureApiResponse {
@@ -55,7 +54,8 @@ export interface PendingStudentApiResponse {
   attendanceMode: "MANUAL" | "FACE";
   faceReviewState: string;
   id: string;
-  studentNumber: string;
+  /** Null until approval: the server issues the Student ID when an administrator approves the account. */
+  studentNumber: string | null;
   universityEmail: string;
   fullName: string;
   requestedClasses: string[];
@@ -64,12 +64,13 @@ export interface PendingStudentApiResponse {
   createdAt: string;
 }
 
+/** An administrator's student is approved at creation and gets the Student ID the server issued. */
 export interface StaffCreateStudentResponse {
   studentId: string;
   fullName: string;
-  approvalStatus: 'PENDING' | 'APPROVED';
+  studentNumber: string;
+  approvalStatus: 'APPROVED';
   faceEnrollmentStatus: FaceEnrollmentStatus;
-  reviewRequired: boolean;
 }
 
 export interface StudentDirectoryItemApiResponse {
@@ -86,7 +87,6 @@ export interface StudentDirectoryFilters {
 }
 
 export async function createStudentByStaff(payload: {
-  studentNumber: string;
   universityEmail: string;
   firstName: string;
   lastName: string;

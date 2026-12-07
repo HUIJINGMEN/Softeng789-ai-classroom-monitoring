@@ -8,11 +8,9 @@ import RegisterForm from '../components/auth/RegisterForm';
 import { isEmailAddress } from '../lib/emailAddress';
 import type { Auth } from '../hooks/useAuth';
 import type { UserRole } from '../types';
-import { cleanParentContacts, CONTACT_POLICY_VERSION, parentContactIssue, type ParentContactDraft } from '../components/auth/studentRegistrationModel';
-import { useStudentNumberReservation } from '../hooks/useStudentNumberReservation';
-import AccountLinkRequestForm from '../features/account-access/AccountLinkRequestForm';
-import type { AccountLinkDetails } from '../features/account-access/api';
-import { passwordIssue } from '../features/account-access/accountLinkModel';
+import { studentRegistrationPayload } from '../components/auth/studentRegistrationModel';
+import { AccountLinkRequestForm, ContactVerification, passwordIssue, type AccountLinkDetails } from '../features/account-access';
+import { emptyProfileDraft, isMinor, profileIssue, schoolDate, type ProfileDraft } from '../features/student-signup';
 
 type Mode = 'login' | 'register' | 'recover';
 
@@ -30,7 +28,7 @@ export default function AuthPage({ auth, initialMode = 'login', onBack, verifica
   const [faceStep, setFaceStep] = useState(false);
   const [consent, setConsent] = useState(false);
   const [contactPolicyAccepted, setContactPolicyAccepted] = useState(false);
-  const [parentContacts, setParentContacts] = useState<ParentContactDraft[]>(() => [{ id: crypto.randomUUID(), phone: '', email: '' }]);
+  const [profile, setProfile] = useState<ProfileDraft>(emptyProfileDraft);
   const [captures, setCaptures] = useState<FaceEnrollmentCapture[]>([]);
   const [options, setOptions] = useState<{ faceEnabled: boolean; noticeVersion: string; provider?: 'cares' | 'local'; localBackup?: boolean }>({ faceEnabled: false, noticeVersion: '' });
   const [optionsLoading, setOptionsLoading] = useState(true);
@@ -53,20 +51,15 @@ export default function AuthPage({ auth, initialMode = 'login', onBack, verifica
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
 
-  // The school assigns student IDs: the server reserves one for this form so it can be shown before submission.
-  const studentId = useStudentNumberReservation(mode === 'register' && role === 'student');
-  const studentNumber = studentId.reservation?.studentNumber ?? '';
   const [fullName, setFullName] = useState('');
 
   const [staffNumber, setStaffNumber] = useState('');
   const [teacherName, setTeacherName] = useState('');
 
   const errorMessage = localError || auth.error;
-  // A reservation the server rejected (expired or already used) is replaced with a fresh student ID.
-  const discardStudentId = studentId.discard;
-  useEffect(() => {
-    if (auth.errorCode === 'STUDENT_NUMBER_RESERVATION_INVALID') discardStudentId();
-  }, [auth.errorCode, discardStudentId]);
+  // The server issues the Student ID on approval. The age rule uses the Auckland date, as the server does.
+  const today = schoolDate();
+  const minor = isMinor(profile.dateOfBirth, today);
 
   // Editing clears stale presentation errors; submission still uses the existing validators and APIs.
   const editField = (setValue: (value: string) => void) => (value: string) => {
@@ -125,16 +118,14 @@ export default function AuthPage({ auth, initialMode = 'login', onBack, verifica
     return true;
   };
 
+  // Students under 18 register with manual attendance: no face consent, no camera step and no photos.
   const submitStudentRegistration = async () => {
-    if (!prepareFaceRegistration()) return;
-    if (!studentId.reservation) { setLocalError('Your student ID is still being assigned. Try again in a moment.'); return; }
-    const registered = await auth.registerStudent({ studentNumber: studentId.reservation.studentNumber,
-      studentNumberReservation: studentId.reservation.reservationToken, universityEmail: email.trim(),
-      fullName: fullName.trim(), password, consentGiven: consent, attendanceMode: 'FACE',
-      adultConfirmed: consent, noticeVersion: options.noticeVersion, emailProof: verification?.token,
-      parentContacts: cleanParentContacts(parentContacts), contactPolicyAccepted,
-      contactPolicyVersion: CONTACT_POLICY_VERSION }, captures);
-    if (registered) { studentId.discard(); onRegistered?.(); }
+    if (!minor && !prepareFaceRegistration()) return;
+    const registered = await auth.registerStudent(studentRegistrationPayload({
+      email, fullName, password, profile, faceConsent: consent, noticeVersion: options.noticeVersion,
+      contactPolicyAccepted, emailProof: verification?.token, today,
+    }), minor ? [] : captures);
+    if (registered) onRegistered?.();
   };
 
   const submitRegister = async (event: FormEvent) => {
@@ -153,8 +144,8 @@ export default function AuthPage({ auth, initialMode = 'login', onBack, verifica
         setLocalError('Enter a valid email address.');
         return;
       }
-      const contactIssue = parentContactIssue(parentContacts);
-      if (contactIssue) { setLocalError(contactIssue); return; }
+      const detailsIssue = profileIssue(profile, { loginEmail: email.trim(), today });
+      if (detailsIssue) { setLocalError(detailsIssue); return; }
       if (!contactPolicyAccepted) { setLocalError('Read and accept the contact information policy before continuing.'); return; }
       await submitStudentRegistration();
       return;
@@ -179,10 +170,15 @@ export default function AuthPage({ auth, initialMode = 'login', onBack, verifica
     const message = !email.trim() || !fullName.trim()
       ? 'Enter your full name and email.'
       : !isEmailAddress(email.trim()) ? 'Enter a valid email address.'
-      : issue || (studentId.reservation ? '' : 'Your student ID is still being assigned. Try again in a moment.');
+      : issue;
     setLocalError(message || '');
     return !message;
   };
+
+  // Login-email and guardian verification links confirm a contact; they never open a registration form.
+  if (verification && (verification.purpose === 'STUDENT_EMAIL' || verification.purpose === 'GUARDIAN_VERIFICATION')) {
+    return <ContactVerification token={verification.token} details={verification} />;
+  }
 
   if (mode === 'login') {
     return <LoginForm
@@ -226,11 +222,11 @@ export default function AuthPage({ auth, initialMode = 'login', onBack, verifica
       onRetryFaceOptions={() => setOptionsAttempt(attempt => attempt + 1)}
       faceConsent={consent} onFaceConsentChange={setConsent}
       contactPolicyAccepted={contactPolicyAccepted} onContactPolicyChange={setContactPolicyAccepted}
-      parentContacts={parentContacts} onParentContactsChange={contacts => { setParentContacts(contacts); setLocalError(''); }}
+      profile={profile} onProfileChange={next => { setProfile(next); setLocalError(''); auth.clearError(); }}
+      minor={minor}
       onCheckAccountDetails={checkStudentAccountDetails}
       verifiedEmail={!!verification}
       role={role}
-      studentNumber={studentNumber} studentNumberStatus={studentId.status} onRetryStudentNumber={studentId.retry}
       onSwitchRole={switchRole}
       email={email}
       onEmailChange={editField(setEmail)}
