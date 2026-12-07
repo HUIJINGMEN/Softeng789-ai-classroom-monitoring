@@ -49,6 +49,7 @@ public class StudentService {
     private final TeacherScopeSupport teacherScopeSupport;
     private final RegistrationFaceService registrationFaces;
     private final StudentNumberService studentNumbers;
+    private final io.github.huijingmen.softeng789.classroommonitoring.auth.accountlinks.StudentSignupProfiles signupProfiles;
 
     public StudentService(
             StudentRepository studentRepository,
@@ -59,10 +60,12 @@ public class StudentService {
             SessionAuthService sessionAuthService,
             TeacherScopeSupport teacherScopeSupport,
             RegistrationFaceService registrationFaces,
-            StudentNumberService studentNumbers
+            StudentNumberService studentNumbers,
+            io.github.huijingmen.softeng789.classroommonitoring.auth.accountlinks.StudentSignupProfiles signupProfiles
     ) {
         this.registrationFaces = registrationFaces;
         this.studentNumbers = studentNumbers;
+        this.signupProfiles = signupProfiles;
         this.studentRepository = studentRepository;
         this.faceEnrollmentRepository = faceEnrollmentRepository;
         this.courseLookupService = courseLookupService;
@@ -126,11 +129,14 @@ public class StudentService {
 
     @Transactional
     public StudentResponse approveStudent(UUID id, UUID admin, boolean identityConfirmed) {
+        studentNumbers.lock();
         Student student = registrationFaces.lockStudent(id);
         if (!"PENDING".equals(student.getApprovalStatus())) {
             throw new ResponseStatusException(BAD_REQUEST, "Student is not pending approval.");
         }
+        signupProfiles.requireApproval(student);
         registrationFaces.approve(id, admin, identityConfirmed);
+        if (student.getStudentNumber() == null) student.setStudentNumber(studentNumbers.issue());
         student.setApprovalStatus("APPROVED");
         student = studentRepository.save(student);
 
@@ -166,6 +172,7 @@ public class StudentService {
 
     @Transactional
     public StudentResponse createStudent(CreateStudentRequest request) {
+        studentNumbers.lock();
         requireUniqueStudentNumber(request.studentNumber(), null);
         requireUniqueUniversityEmail(request.universityEmail(), null);
         List<String> courses = normaliseCourses(request.course(), request.courses());
@@ -180,6 +187,7 @@ public class StudentService {
 
     @Transactional
     public StudentResponse updateStudent(UUID id, UpdateStudentRequest request) {
+        studentNumbers.lock();
         Student student = findEntity(id);
         requireUniqueStudentNumber(request.studentNumber(), id);
         requireUniqueUniversityEmail(request.universityEmail(), id);
@@ -319,10 +327,7 @@ public class StudentService {
                 student.getCreatedAt(),
                 student.getUpdatedAt(),
                 student.getStatus(),
-                student.getLevel(),
-                includeCaptures ? student.getParentContacts().stream().map(contact ->
-                        new io.github.huijingmen.softeng789.classroommonitoring.dto.ParentContactRequest(
-                                contact.getPhone(), contact.getEmail())).toList() : List.of()
+                student.getLevel()
         );
     }
 
@@ -422,9 +427,6 @@ public class StudentService {
                 throw new ResponseStatusException(CONFLICT, "Student number already exists.");
             }
         });
-        if (studentNumbers.isReserved(studentNumber)) {
-            throw new ResponseStatusException(CONFLICT, "That student ID is reserved for a registration in progress. Use a different ID.");
-        }
     }
 
     private void requireUniqueUniversityEmail(String universityEmail, UUID currentId) {

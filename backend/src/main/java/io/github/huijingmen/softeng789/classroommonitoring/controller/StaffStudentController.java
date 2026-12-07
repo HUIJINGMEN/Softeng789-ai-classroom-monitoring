@@ -40,7 +40,7 @@ public class StaffStudentController {
             @RequestPart(value = "images", required = false) List<MultipartFile> images,
             @RequestHeader(value = "Authorization", required = false) String authorization
     ) {
-        UUID callerId = sessionAuthService.requireTeacher(authorization);
+        UUID callerId = sessionAuthService.requireAdmin(authorization);
         return registrationService.create(request, metadata, images, callerId);
     }
 }

@@ -48,10 +48,10 @@ public class BrowserSecurityConfiguration {
                                 "/api/students/*/face-enrollment/captures/*/photo",
                                 "/api/progress-reports/*/photo").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/logout", "/api/auth/register/student",
-                                "/api/auth/student-number-reservations",
                                 "/api/auth/registration-capture-check",
+                                "/api/auth/student-number-reservations", // Retired route: no handler, returns 404.
                                 "/api/auth/register/teacher", "/api/auth/account-links", "/api/auth/account-links/inspect",
-                                "/api/auth/account-links/reset-password").permitAll()
+                                "/api/auth/account-links/reset-password", "/api/auth/account-links/confirm-contact").permitAll()
                         // Existing machine-key interceptor remains mandatory for all these routes.
                         .requestMatchers("/api/ai/**").permitAll()
                         .requestMatchers("/actuator/**").hasRole("ADMIN")

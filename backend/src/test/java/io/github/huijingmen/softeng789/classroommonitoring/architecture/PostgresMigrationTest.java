@@ -43,12 +43,13 @@ class PostgresMigrationTest {
             flyway.migrate();
             assertThat(flyway.migrate().migrationsExecuted).isZero();
             flyway.validate();
-            assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("12");
+            assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("13");
             try (var q = connection.createStatement(); var r = q.executeQuery(
-                    "SELECT to_regclass('public.cv_student_checkins') IS NOT NULL AND to_regclass('public.cv_registration_faces') IS NOT NULL AND to_regclass('public.attendance_review_events') IS NOT NULL AND to_regclass('public.webcam_sharing_runs') IS NOT NULL AND to_regclass('public.webcam_observations') IS NOT NULL AND to_regclass('public.kiosk_sessions') IS NOT NULL AND to_regclass('public.kiosk_attempts') IS NOT NULL AND to_regclass('public.kiosk_evidence') IS NOT NULL AND to_regclass('public.kiosk_review_items') IS NOT NULL AND to_regclass('public.student_number_reservations') IS NOT NULL")) {
+                    "SELECT to_regclass('public.cv_student_checkins') IS NOT NULL AND to_regclass('public.cv_registration_faces') IS NOT NULL AND to_regclass('public.attendance_review_events') IS NOT NULL AND to_regclass('public.webcam_sharing_runs') IS NOT NULL AND to_regclass('public.webcam_observations') IS NOT NULL AND to_regclass('public.kiosk_sessions') IS NOT NULL AND to_regclass('public.kiosk_attempts') IS NOT NULL AND to_regclass('public.kiosk_evidence') IS NOT NULL AND to_regclass('public.kiosk_review_items') IS NOT NULL AND to_regclass('public.student_number_reservations') IS NULL AND to_regclass('public.student_guardians') IS NOT NULL AND to_regclass('public.student_number_issuer') IS NOT NULL")) {
                 assertThat(r.next()).isTrue(); assertThat(r.getBoolean(1)).isTrue();
             }
             var after=counts(connection);
+            before.remove("student_number_reservations");
             before.forEach((table,count)->assertThat(after.get(table)).as(table).isEqualTo(count));
             if(before.isEmpty()) {
                 assertThat(after.get("students")).startsWith("0:");assertThat(after.get("teachers")).startsWith("0:");assertThat(after.get("courses")).startsWith("0:");
@@ -76,8 +77,12 @@ class PostgresMigrationTest {
         for(String name:names) {
             if(!name.matches("[a-z_]+"))throw new IllegalStateException("Unexpected table identifier");
             // Compare row values too, including historical dates, password hashes and frozen documents.
-            // Ignore only the newly added nullable received_date field, which has no historical source.
-            String digest="md5((to_jsonb(t)-'received_date'-'registration_contact_policy_version'-'registration_contact_policy_accepted_at')::text)";
+            // Exclude additive fields only on their owning tables, preserving all historical contact data.
+            String value="to_jsonb(t)-'received_date'";
+            if (name.equals("students")) value+="-'registration_contact_policy_version'-'registration_contact_policy_accepted_at'"
+                    + "-'date_of_birth'-'school_name'-'address'-'phone'-'contact_email'-'signup_checks_required'-'email_verified_at'-'profile_revision'";
+            if (name.equals("account_links")) value+="-'subject_id'-'subject_revision'";
+            String digest="md5(("+value+")::text)";
             try(var sql=connection.createStatement();var row=sql.executeQuery("SELECT count(*) || ':' || md5(coalesce(string_agg("
                     +digest+",'' ORDER BY "+digest+"),'')) FROM public.\""+name+"\" t")) {
                 row.next();result.put(name,row.getString(1));

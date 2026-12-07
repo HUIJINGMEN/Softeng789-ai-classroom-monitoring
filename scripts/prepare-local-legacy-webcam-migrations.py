@@ -25,8 +25,8 @@ def migration_plan(canonical=CANONICAL, legacy=LEGACY):
     if flyway_checksum(legacy) != -368779965:
         raise ValueError('Historical V7 checksum changed; refusing the local overlay.')
     files = {path.name: path for path in canonical.glob('V*.sql')}
-    expected = {f'V{version}' for version in range(1, 13)}
-    if {name.split('__', 1)[0] for name in files} != expected or len(files) != 12:
+    expected = {f'V{version}' for version in range(1, 14)}
+    if {name.split('__', 1)[0] for name in files} != expected or len(files) != 13:
         raise ValueError('Canonical migration versions changed; review the local overlay mapping before restarting.')
     plan = {name: path for name, path in files.items() if int(name[1:].split('__', 1)[0]) <= 6}
     plan['V7__live_camera_attendance.sql'] = legacy
@@ -36,12 +36,13 @@ def migration_plan(canonical=CANONICAL, legacy=LEGACY):
     plan['V11__kiosk_review_fixes.sql'] = files['V10__kiosk_review_fixes.sql']
     plan['V12__student_registration_contacts.sql'] = files['V11__student_registration_contacts.sql']
     plan['V13__student_number_reservations.sql'] = files['V12__student_number_reservations.sql']
+    plan['V14__student_signup_guardians.sql'] = files['V13__student_signup_guardians.sql']
     return plan
 
 
 def prepare():
     plan = migration_plan()
-    output = Path(tempfile.mkdtemp(prefix='classlens-local-flyway-', dir='/private/tmp'))
+    output = Path(tempfile.mkdtemp(prefix='classlens-local-flyway-'))
     for name, source in plan.items():
         shutil.copyfile(source, output / name)
     return output

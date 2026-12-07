@@ -9,7 +9,6 @@ import java.util.List;
 import java.util.UUID;
 
 public record StaffCreateStudentRequest(
-        @NotBlank String studentNumber,
         @NotBlank @Email String universityEmail,
         @NotBlank String firstName,
         @NotBlank String lastName,

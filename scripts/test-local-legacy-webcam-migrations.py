@@ -3,6 +3,7 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location('overlay', Path(__file__).with_name('prepare-local-legacy-webcam-migrations.py'))
 overlay = importlib.util.module_from_spec(spec)
@@ -12,7 +13,7 @@ spec.loader.exec_module(overlay)
 class LocalLegacyMigrationTests(unittest.TestCase):
     def test_old_checksum_and_version_mapping(self):
         plan = overlay.migration_plan()
-        self.assertEqual(len(plan), 13)
+        self.assertEqual(len(plan), 14)
         self.assertEqual(overlay.flyway_checksum(plan['V7__live_camera_attendance.sql']), -368779965)
         self.assertEqual(plan['V8__voluntary_webcam_observations.sql'].name, 'V7__voluntary_webcam_observations.sql')
         self.assertEqual(plan['V9__webcam_pause_and_optional_review.sql'].name, 'V8__webcam_pause_and_optional_review.sql')
@@ -21,12 +22,24 @@ class LocalLegacyMigrationTests(unittest.TestCase):
         self.assertEqual(plan['V12__student_registration_contacts.sql'].name, 'V11__student_registration_contacts.sql')
         self.assertEqual(plan['V13__student_number_reservations.sql'].name, 'V12__student_number_reservations.sql')
 
+        self.assertEqual(plan['V14__student_signup_guardians.sql'].name, 'V13__student_signup_guardians.sql')
+
+    def test_prepare_uses_platform_temp_directory_and_copies_exact_sources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(overlay.tempfile, 'tempdir', directory):
+                output = overlay.prepare()
+            self.assertEqual(output.parent.resolve(), Path(directory).resolve())
+            plan = overlay.migration_plan()
+            self.assertEqual({path.name for path in output.iterdir()}, set(plan))
+            for name, source in plan.items():
+                self.assertEqual((output / name).read_bytes(), source.read_bytes())
+
     def test_future_version_requires_explicit_review(self):
         with tempfile.TemporaryDirectory() as directory:
             canonical = Path(directory)
             for source in overlay.CANONICAL.glob('V*.sql'):
                 (canonical / source.name).touch()
-            (canonical / 'V13__future.sql').touch()
+            (canonical / 'V14__future.sql').touch()
             with self.assertRaisesRegex(ValueError, 'versions changed'):
                 overlay.migration_plan(canonical=canonical)
 
