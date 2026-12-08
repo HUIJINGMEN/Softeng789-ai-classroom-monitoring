@@ -291,17 +291,26 @@ test('main guardian resets: a new email clears all checks, a changed recorded na
   assert.equal(model.mainGuardianReset(undefined, next()), 'none');
 });
 
-test('the contact policy is needed only when a position gains a guardian or a guardian email changes', () => {
+test('the contact policy is needed for a new main email or a new other guardian email, not for removing or moving', () => {
   const saved = ['a', 'b', 'c'].map(name => ({ name, relationship: 'Aunt', email: `${name}@example.test` }));
   const input = (email, overrides = {}) => ({ name: 'New name', relationship: 'Uncle', email, phone: '021 123 4567', ...overrides });
   const emails = list => list.map(email => input(email));
-  assert.equal(model.contactPolicyNeeded(saved, emails([' A@Example.test ', 'b@example.test', 'c@example.test'])), false,
+  const needed = (before, after) => model.contactPolicyNeeded(before, emails(after));
+  assert.equal(needed(saved, [' A@Example.test ', 'b@example.test', 'c@example.test']), false,
     'names, relationships, case and spaces do not need it');
-  assert.equal(model.contactPolicyNeeded(saved, emails(['a@example.test', 'b@example.test'])), false, 'removing the last guardian');
-  assert.equal(model.contactPolicyNeeded(saved, emails(['a@example.test', 'c@example.test'])), true, 'removing guardian 2 shifts 3');
-  assert.equal(model.contactPolicyNeeded(saved, emails(['a@example.test', 'b2@example.test', 'c@example.test'])), true);
-  assert.equal(model.contactPolicyNeeded(saved.slice(0, 1), emails(['a@example.test', 'new@example.test'])), true, 'adding');
-  assert.equal(model.contactPolicyNeeded([], emails(['first@example.test'])), true, 'a first guardian for an account with none');
+  assert.equal(needed(saved, ['a@example.test', 'b@example.test']), false, 'removing the last guardian');
+  assert.equal(needed(saved, ['a@example.test', 'c@example.test']), false, 'removing guardian 2 moves 3 up');
+  assert.equal(needed(saved, ['a@example.test', 'c@example.test', 'b@example.test']), false, 'swapping guardians 2 and 3');
+  assert.equal(needed(saved, ['a@example.test']), false, 'removing every other guardian');
+  assert.equal(needed(saved, ['a@example.test', 'b2@example.test', 'c@example.test']), true, 'a changed other email');
+  assert.equal(needed(saved, ['b@example.test', 'a@example.test']), true, 'a different main guardian email');
+  assert.equal(needed(saved.slice(0, 1), ['a@example.test', 'new@example.test']), true, 'adding');
+  assert.equal(needed([], ['first@example.test']), true, 'a first guardian for an account with none');
+  assert.equal(needed([], []), false, 'nothing to accept');
+  const shared = ['a', 'x', 'x'].map(name => ({ name, relationship: 'Aunt', email: `${name}@example.test` }));
+  assert.equal(needed(shared, ['a@example.test', 'x@example.test']), false, 'removing one of two guardians who share an email');
+  assert.equal(needed(shared.slice(0, 2), ['a@example.test', 'x@example.test', 'x@example.test']), true,
+    'a second guardian with a shared email is still an added guardian');
 });
 
 test('the editor names only the checks a save would clear, and the verification hint is for minors', () => {
@@ -375,6 +384,22 @@ test('a phone-only edit saves without the contact policy fields', async () => {
   assert.equal(calls.length, 1);
   assert.equal('contactPolicyAccepted' in calls[0], false);
   assert.equal('contactPolicyVersion' in calls[0], false);
+});
+
+test('removing guardian 2 of 3 saves without the contact policy, and guardian 3 moves up', async () => {
+  const calls = [];
+  const render = editorHarness({ request: async (route, init) => { calls.push(JSON.parse(init.body)); return selfProfile(); } });
+  const third = { ...migrated, position: 3, name: 'Chris Cousin', relationship: 'Cousin', email: 'cousin@example.test',
+    needsCompletion: false };
+  const saved = selfProfile({ studentNumber: '261208001', guardians: [verifiedMain, { ...migrated, name: 'Alex Aunt' }, third] });
+  const [main, , last] = api.profileDraft(saved).guardians;
+  const view = render(saved, false, withGuardians(saved, [main, last]));
+  assert.equal(policyBox(view), undefined);
+  submit(view);
+  await Promise.resolve();
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].profile.guardians.map(guardian => guardian.email), ['parent@example.test', 'cousin@example.test']);
+  assert.equal('contactPolicyAccepted' in calls[0], false);
 });
 
 function guardianReviewHarness(profile, confirmed) {

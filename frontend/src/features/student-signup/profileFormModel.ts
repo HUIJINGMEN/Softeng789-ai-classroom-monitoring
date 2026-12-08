@@ -172,18 +172,33 @@ export function profilePayload(profile: ProfileDraft): StudentProfileInput {
   };
 }
 
-/** A saved guardian as the server compares it: by position, email ignoring case and spaces. */
+/** A saved guardian in position order (the main guardian first); emails compare ignoring case and spaces. */
 export interface SavedGuardian {
   readonly name: string | null;
   readonly relationship: string | null;
   readonly email: string;
 }
 
-const sameEmail = (left: string, right: string) => left.trim().toLowerCase() === right.trim().toLowerCase();
+const emailKey = (email: string) => email.trim().toLowerCase();
+const sameEmail = (left: string, right: string) => emailKey(left) === emailKey(right);
 
-/** The server asks for the contact policy again when a position gains a guardian or a guardian's email changes. */
+/**
+ * Mirrors the server: the contact policy is needed again for a new main guardian or a new main email, and for any
+ * other guardian whose email is not one of the saved other emails. Removing or moving guardians 2-3 needs nothing.
+ * Each saved email matches once, so guardians who share an email are counted separately.
+ */
 export function contactPolicyNeeded(saved: readonly SavedGuardian[], guardians: readonly GuardianInput[]): boolean {
-  return guardians.some((guardian, index) => !saved[index] || !sameEmail(saved[index].email, guardian.email));
+  const [main, ...others] = saved;
+  const [nextMain, ...nextOthers] = guardians;
+  if (!nextMain) return false;
+  if (!main || !sameEmail(main.email, nextMain.email)) return true;
+  const unmatched = others.map(guardian => emailKey(guardian.email));
+  return nextOthers.some(guardian => {
+    const index = unmatched.indexOf(emailKey(guardian.email));
+    if (index < 0) return true;
+    unmatched.splice(index, 1);
+    return false;
+  });
 }
 
 /** What saving clears for the main guardian. */
