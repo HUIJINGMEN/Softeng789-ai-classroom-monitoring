@@ -22,11 +22,15 @@ function savedGuardianById(saved: SelfProfile): Map<string, GuardianView> {
 export function mainGuardianNotice(main: GuardianView | null, draft: ProfileDraft, minor: boolean): string {
   if (!main) return '';
   const reset = mainGuardianReset(main, draft.guardians[0]);
+  const resend = minor ? ' Send the main guardian verification again after saving.' : '';
   if (reset === 'all' && (main.emailVerifiedAt || main.signupConsentedAt || main.relationshipConfirmedAt))
     return 'Saving a new email for the main guardian clears their email check, signup permission and the school’s relationship confirmation.'
-      + (minor ? ' Send the main guardian verification again after saving.' : '');
+      + resend;
   if (reset === 'relationship' && main.relationshipConfirmedAt)
     return 'Saving a new name or relationship for the main guardian clears the school’s relationship confirmation.';
+  // Any change that clears something also replaces the guardian's revision, so an unused verification link stops working.
+  if (reset !== 'none' && minor && !main.emailVerifiedAt)
+    return 'A verification email already sent to the main guardian stops working after this change.' + resend;
   return '';
 }
 

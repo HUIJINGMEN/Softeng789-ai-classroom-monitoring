@@ -324,7 +324,12 @@ test('the editor names only the checks a save would clear, and the verification 
     'Saving a new name or relationship for the main guardian clears the school’s relationship confirmation.');
   assert.equal(notice({ ...verifiedMain, relationshipConfirmedAt: null }, draftWith({ name: 'Pat Smith' }), true), '');
   const unverified = { ...verifiedMain, emailVerifiedAt: null, signupConsentedAt: null, relationshipConfirmedAt: null };
-  assert.equal(notice(unverified, draftWith({ email: 'new@example.test' }), true), '', 'nothing recorded, nothing to clear');
+  const staleLink = 'A verification email already sent to the main guardian stops working after this change.'
+    + ' Send the main guardian verification again after saving.';
+  assert.equal(notice(unverified, draftWith({ email: 'new@example.test' }), true), staleLink, 'a new email replaces the revision');
+  assert.equal(notice(unverified, draftWith({ relationship: 'Aunt' }), true), staleLink, 'so does a changed relationship');
+  assert.equal(notice(unverified, draftWith({ email: 'new@example.test' }), false), '', 'adults are not offered verification');
+  assert.equal(notice(unverified, draftWith({ phone: '021 999 0000' }), true), '', 'a phone change keeps the revision');
   assert.equal(notice(verifiedMain, draftWith({ phone: '021 999 0000' }), true), '');
   assert.equal(notice(null, draftWith({}), true), '');
 });
