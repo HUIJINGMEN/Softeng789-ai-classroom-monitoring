@@ -7,6 +7,9 @@
 .self-profile-grid__wide { grid-column: 1 / -1; }
 .self-profile-check { display: flex; align-items: flex-start; gap: .6rem; margin: 1rem 0; }
 .self-profile-check input { width: auto; flex: 0 0 auto; }
+.self-profile-policy__text { margin: 0 0 1rem; }
+.self-profile-policy__text summary { cursor: pointer; font-weight: 600; }
+.self-profile-policy__text h3 { font-size: 1rem; margin: .9rem 0 .3rem; }
 .self-profile-editor { max-width: 800px; padding: 1rem; }
 .self-profile-editor p, .guardian-review p, .guardian-review dd { overflow-wrap: anywhere; }
 .self-profile-note { color: var(--muted, #5b6670); font-size: .9rem; }

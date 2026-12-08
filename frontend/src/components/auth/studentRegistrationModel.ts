@@ -1,8 +1,7 @@
-import { isMinor, profilePayload, type ProfileDraft } from '../../features/student-signup';
+import { CONTACT_POLICY_VERSION, isMinor, profilePayload, type ProfileDraft } from '../../features/student-signup';
 import type { RegisterStudentPayload } from '../../types';
 
-/** The contact notice covers the guardians' names, relationships and the main guardian's verification. */
-export const CONTACT_POLICY_VERSION = 'registration-guardian-contact-v1';
+export { CONTACT_POLICY_VERSION };
 
 export interface StudentRegistrationInput {
   readonly email: string;

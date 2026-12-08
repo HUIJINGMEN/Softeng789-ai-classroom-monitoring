@@ -5,6 +5,12 @@ import type { GuardianInput, StudentProfileInput } from '../../types';
 /** One main guardian plus up to two more. */
 export const MAX_GUARDIANS = 3;
 
+/**
+ * The contact notice covers the guardians' names, relationships and the main guardian's verification.
+ * Students accept it at signup and again when they add a guardian or change a guardian's email.
+ */
+export const CONTACT_POLICY_VERSION = 'registration-guardian-contact-v1';
+
 export interface GuardianDraft extends GuardianInput {
   /** Local key for the editor only; never sent to the server. */
   readonly id: string;
@@ -147,6 +153,13 @@ export function profileIssue(profile: ProfileDraft, { requireBirth = true, login
 
 const optional = (value: string) => value.trim() || null;
 
+/** Guardians as the server receives them: trimmed, in position order, without editor keys. */
+export function guardianPayload(guardians: readonly GuardianInput[]): GuardianInput[] {
+  return guardians.map(({ name, relationship, email, phone }) => ({
+    name: name.trim(), relationship: relationship.trim(), email: email.trim(), phone: phone.trim(),
+  }));
+}
+
 /** The only shape sent to the server: trimmed text, blanks as null, guardians in position order without local keys. */
 export function profilePayload(profile: ProfileDraft): StudentProfileInput {
   return {
@@ -155,8 +168,34 @@ export function profilePayload(profile: ProfileDraft): StudentProfileInput {
     address: optional(profile.address),
     phone: optional(profile.phone),
     contactEmail: optional(profile.contactEmail),
-    guardians: profile.guardians.map(({ name, relationship, email, phone }) => ({
-      name: name.trim(), relationship: relationship.trim(), email: email.trim(), phone: phone.trim(),
-    })),
+    guardians: guardianPayload(profile.guardians),
   };
+}
+
+/** A saved guardian as the server compares it: by position, email ignoring case and spaces. */
+export interface SavedGuardian {
+  readonly name: string | null;
+  readonly relationship: string | null;
+  readonly email: string;
+}
+
+const sameEmail = (left: string, right: string) => left.trim().toLowerCase() === right.trim().toLowerCase();
+
+/** The server asks for the contact policy again when a position gains a guardian or a guardian's email changes. */
+export function contactPolicyNeeded(saved: readonly SavedGuardian[], guardians: readonly GuardianInput[]): boolean {
+  return guardians.some((guardian, index) => !saved[index] || !sameEmail(saved[index].email, guardian.email));
+}
+
+/** What saving clears for the main guardian. */
+export type MainGuardianReset = 'none' | 'relationship' | 'all';
+
+/**
+ * A new email clears the email check, signup permission and relationship confirmation. A changed recorded name or
+ * relationship clears only the school's relationship confirmation. A phone change or a filled blank clears nothing.
+ */
+export function mainGuardianReset(saved: SavedGuardian | undefined, next: GuardianInput | undefined): MainGuardianReset {
+  if (!saved || !next) return 'none';
+  if (!sameEmail(saved.email, next.email)) return 'all';
+  const changed = (recorded: string | null, value: string) => !!recorded?.trim() && recorded.trim() !== value.trim();
+  return changed(saved.name, next.name) || changed(saved.relationship, next.relationship) ? 'relationship' : 'none';
 }

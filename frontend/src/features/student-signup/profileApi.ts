@@ -1,5 +1,5 @@
 import { request } from '../../lib/apiClient';
-import { profilePayload, type ProfileDraft } from './profileFormModel';
+import { CONTACT_POLICY_VERSION, profilePayload, type ProfileDraft } from './profileFormModel';
 
 /** Verification fields and revision are set for the main guardian (position 1) only. */
 export interface GuardianView {
@@ -64,8 +64,10 @@ export function getSelfProfile() {
   return request<SelfProfile>('/api/auth/signup/profile');
 }
 
-export function saveSelfProfile(version: number, profile: ProfileDraft) {
-  return request<SelfProfile>('/api/auth/signup/profile', json('PUT', { version, profile: profilePayload(profile) }));
+/** `acceptedContactPolicy` is sent only when the edit adds a guardian or changes a guardian's email. */
+export function saveSelfProfile(version: number, profile: ProfileDraft, acceptedContactPolicy = false) {
+  const policy = acceptedContactPolicy ? { contactPolicyAccepted: true, contactPolicyVersion: CONTACT_POLICY_VERSION } : {};
+  return request<SelfProfile>('/api/auth/signup/profile', json('PUT', { version, profile: profilePayload(profile), ...policy }));
 }
 
 export function requestContactVerification(purpose: VerificationPurpose) {

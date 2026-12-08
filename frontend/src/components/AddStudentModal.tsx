@@ -6,6 +6,7 @@ import { listMyClassOptions } from '../lib/healthIncidentApi';
 import { apiMessage } from '../lib/apiClient';
 import { createStudentByStaff, type StaffCreateStudentResponse } from '../lib/studentApi';
 import { STUDENT_LEVEL_OPTIONS } from '../lib/studentLevels';
+import { GuardianListFields, emptyGuardian, guardianPayload, guardiansIssue, type GuardianDraft } from '../features/student-signup';
 import type { HealthClassOption, StudentLevel } from '../types';
 
 interface Props {
@@ -29,6 +30,7 @@ export default function AddStudentModal({ onClose, onCreated }: Props) {
   const [level, setLevel] = useState<StudentLevel>('LEVEL_1');
   const [selectedClassIds, setSelectedClassIds] = useState<string[]>([]);
   const [classPickerOpen, setClassPickerOpen] = useState(false);
+  const [guardians, setGuardians] = useState<GuardianDraft[]>(() => [emptyGuardian()]);
 
   const loadClasses = useCallback(async () => {
     setLoadingClasses(true);
@@ -55,6 +57,11 @@ export default function AddStudentModal({ onClose, onCreated }: Props) {
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (busy || !detailsReady || loadingClasses || classesError) return;
+    const guardianProblem = guardiansIssue(guardians, [universityEmail]);
+    if (guardianProblem) {
+      setError(guardianProblem.message);
+      return;
+    }
     setBusy(true);
     setError('');
     try {
@@ -66,6 +73,7 @@ export default function AddStudentModal({ onClose, onCreated }: Props) {
         classOfferingIds: selectedClassIds,
         consentGiven: false,
         level,
+        guardians: guardianPayload(guardians),
         captures: []
       });
       setCreated(result);
@@ -103,7 +111,7 @@ export default function AddStudentModal({ onClose, onCreated }: Props) {
       closeButton
       titleId="add-student-title"
       title="Add student"
-      subtitle="Create the student account and class enrollment. Optional face enrollment is available in the attendance session after the student gives consent."
+      subtitle="Create the student account, class enrollment and main parent or guardian. Optional face enrollment is available in the attendance session after the student gives consent."
       footer={<>
         <button type="button" className="btn" disabled={busy} onClick={onClose}>Cancel</button>
         <button type="submit" className="btn btn--primary" disabled={busy || !detailsReady || loadingClasses || Boolean(classesError)}>
@@ -154,6 +162,9 @@ export default function AddStudentModal({ onClose, onCreated }: Props) {
             {!loadingClasses && !classesError && classes.length === 0 && (
               <div className="cell-sub">No classes are available.</div>
             )}
+          </div>
+          <div className="field--wide staff-student-guardians">
+            <GuardianListFields guardians={guardians} onChange={setGuardians} />
           </div>
         </div>
       {error && <div className="form-error staff-student-error" role="alert">{error}</div>}

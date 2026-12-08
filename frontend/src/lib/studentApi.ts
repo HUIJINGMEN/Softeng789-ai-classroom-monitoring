@@ -2,6 +2,7 @@ import type {
   FaceEnrollmentCapture,
   FaceEnrollmentPose,
   FaceEnrollmentStatus,
+  GuardianInput,
   Student,
   StudentLevel,
   StudentRecordStatus
@@ -94,6 +95,8 @@ export async function createStudentByStaff(payload: {
   classOfferingIds: string[];
   consentGiven: boolean;
   level: StudentLevel;
+  /** Main guardian first, up to three; recorded without verification. */
+  guardians: GuardianInput[];
   captures: readonly FaceEnrollmentCapture[];
 }): Promise<StaffCreateStudentResponse> {
   const formData = new FormData();

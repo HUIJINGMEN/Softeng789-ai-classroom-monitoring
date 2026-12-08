@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import Modal from '../Modal';
+import ContactPolicyContent from './ContactPolicyContent';
 import { Checkbox } from './untitled-ui/Checkbox';
 import { Button } from './untitled-ui/Button';
 
@@ -43,16 +44,7 @@ export default function RegistrationPolicy({ kind, checked, onChange, disabled, 
           <p>ClassLens encrypts pending review photos, keeps them for up to seven days, and removes them after approval, rejection or expiry. Approved face profiles expire after 30 days.</p>
           {visionProvider !== 'local' && <p>Removing a ClassLens profile does not delete laboratory photos. The current CARES interface has no remote deletion operation; laboratory staff must handle requests to remove those copies.</p>}
           <p>You can stop before submitting. Contact the school about withdrawal, corrections or help with attendance if you cannot use face registration. Camera observation and live video sharing have separate consent controls.</p>
-        </> : <>
-          <h3>Your main parent or guardian</h3>
-          <p>Add the full name, relationship, email and phone number of your main parent or guardian. You can add up to two more. You confirm you are authorised to provide these details and that each person knows their details are being shared with the school.</p>
-          <h3>Guardian checks for students under 18</h3>
-          <p>If you are under 18, your main guardian receives an email to verify their address and give permission for this signup, and the school confirms the relationship before approving your account. This permission does not cover face recognition or camera features.</p>
-          <h3>Why accurate details matter</h3>
-          <p>The school may use these contacts for student administration, attendance, account enquiries and urgent communication. False, borrowed or unreachable details can prevent important messages from reaching the right person and delay account review or assistance.</p>
-          <h3>Keep information up to date</h3>
-          <p>Check the details before submitting and contact the school if they change. You are responsible for providing accurate information. Apart from the main guardian’s email check above, entering a phone number or email does not verify ownership or deliverability.</p>
-        </>}
+        </> : <ContactPolicyContent />}
       </div>
     </Modal>, document.body)}
   </>;

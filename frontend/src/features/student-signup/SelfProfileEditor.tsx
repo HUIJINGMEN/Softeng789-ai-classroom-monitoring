@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import ContactPolicyContent from '../../components/auth/ContactPolicyContent';
 import { apiMessage } from '../../lib/apiClient';
 import { useWorkflowCapabilities } from '../../lib/workflowCapabilities';
 import GuardianListFields from './GuardianListFields';
@@ -7,12 +8,26 @@ import {
   getSelfProfile, mainGuardian, profileDraft, requestContactVerification, saveSelfProfile, sortedGuardians,
   type GuardianView, type SelfProfile, type VerificationPurpose,
 } from './profileApi';
-import { isMinor, profileIssue, studentIdLabel, type GuardianDraft, type GuardianField, type ProfileDraft } from './profileFormModel';
+import {
+  contactPolicyNeeded, isMinor, mainGuardianReset, profileIssue, studentIdLabel, type GuardianDraft, type ProfileDraft,
+} from './profileFormModel';
 import { guardianCheckLabels } from './signupReviewModel';
 
 /** Guardians loaded from the server keep their editor key, so edits can be compared with what was saved. */
 function savedGuardianById(saved: SelfProfile): Map<string, GuardianView> {
   return new Map(sortedGuardians(saved).map(guardian => [`saved-${guardian.position}`, guardian]));
+}
+
+/** Names the main guardian's recorded checks that saving this draft would clear; empty when nothing is lost. */
+export function mainGuardianNotice(main: GuardianView | null, draft: ProfileDraft, minor: boolean): string {
+  if (!main) return '';
+  const reset = mainGuardianReset(main, draft.guardians[0]);
+  if (reset === 'all' && (main.emailVerifiedAt || main.signupConsentedAt || main.relationshipConfirmedAt))
+    return 'Saving a new email for the main guardian clears their email check, signup permission and the school’s relationship confirmation.'
+      + (minor ? ' Send the main guardian verification again after saving.' : '');
+  if (reset === 'relationship' && main.relationshipConfirmedAt)
+    return 'Saving a new name or relationship for the main guardian clears the school’s relationship confirmation.';
+  return '';
 }
 
 export default function SelfProfileEditor({ pending = false }: { readonly pending?: boolean }) {
@@ -22,17 +37,20 @@ export default function SelfProfileEditor({ pending = false }: { readonly pendin
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
+  const [policyAccepted, setPolicyAccepted] = useState(false);
   const active = useRef(true);
   const submitting = useRef(false);
   const availability = useWorkflowCapabilities();
   useEffect(() => {
     active.current = true;
     let cancelled = false;
-    getSelfProfile().then(value => { if (!cancelled) { setSaved(value); setDraft(profileDraft(value)); setError(''); } })
-      .catch(failure => { if (!cancelled) setError(apiMessage(failure)); });
+    getSelfProfile().then(value => {
+      if (!cancelled) { setSaved(value); setDraft(profileDraft(value)); setPolicyAccepted(false); setError(''); }
+    }).catch(failure => { if (!cancelled) setError(apiMessage(failure)); });
     return () => { cancelled = true; active.current = false; };
   }, [reload]);
   const dirty = !!saved && !!draft && JSON.stringify(profileDraft(saved)) !== JSON.stringify(draft);
+  const policyNeeded = !!saved && !!draft && contactPolicyNeeded(sortedGuardians(saved), draft.guardians);
   const run = async (action: () => Promise<void>) => {
     if (submitting.current) return;
     submitting.current = true; setBusy(true); setError(''); setMessage('');
@@ -44,9 +62,10 @@ export default function SelfProfileEditor({ pending = false }: { readonly pendin
     if (!saved || !draft) return;
     const issue = profileIssue(draft, { requireBirth: pending, loginEmail: saved.loginEmail });
     if (issue) { setError(issue); return; }
+    if (policyNeeded && !policyAccepted) { setError('Accept the contact information policy to save new guardian details.'); return; }
     void run(async () => {
-      const value = await saveSelfProfile(saved.version, draft);
-      if (active.current) { setSaved(value); setDraft(profileDraft(value)); setMessage('Profile saved.'); }
+      const value = await saveSelfProfile(saved.version, draft, policyNeeded);
+      if (active.current) { setSaved(value); setDraft(profileDraft(value)); setPolicyAccepted(false); setMessage('Profile saved.'); }
     });
   };
   const send = (purpose: VerificationPurpose) => void run(async () => {
@@ -54,13 +73,12 @@ export default function SelfProfileEditor({ pending = false }: { readonly pendin
     if (active.current) setMessage('Verification requested. Check the recipient’s inbox and spam folder.');
   });
   const savedById = saved ? savedGuardianById(saved) : new Map<string, GuardianView>();
-  const canEdit = (guardian: GuardianDraft, field: GuardianField) =>
-    pending || ((field === 'name' || field === 'relationship') && !savedById.get(guardian.id)?.[field]);
   const needsCompletion = (guardian: GuardianDraft) =>
     !!savedById.get(guardian.id)?.needsCompletion && (!guardian.name.trim() || !guardian.relationship.trim());
   const main = saved ? mainGuardian(saved) : null;
   const mainChecks = main ? guardianCheckLabels(main) : null;
   const minor = isMinor(saved?.dateOfBirth);
+  const notice = draft ? mainGuardianNotice(main, draft, minor) : '';
   const emailAvailable = !!availability.capabilities?.accountEmail;
   return <section className="self-profile-editor">
     <h2>{pending ? 'Complete your signup checks' : 'My profile'}</h2>
@@ -75,9 +93,19 @@ export default function SelfProfileEditor({ pending = false }: { readonly pendin
       <form onSubmit={save} aria-busy={busy}>
         <fieldset className="self-profile-form" disabled={busy}>
           <ProfileFields value={draft} onChange={setDraft} birthLocked={!!saved.dateOfBirth} requireBirth={pending} />
-          <GuardianListFields guardians={draft.guardians} canAddOrRemove={pending} canEdit={canEdit}
-            needsCompletion={needsCompletion} onChange={guardians => setDraft({ ...draft, guardians })} />
-          {!pending && <p className="self-profile-note">Contact an administrator to change other guardian details.</p>}
+          <GuardianListFields guardians={draft.guardians} needsCompletion={needsCompletion}
+            onChange={guardians => setDraft({ ...draft, guardians })} />
+          {notice && <p className="signup-guardian__prompt">{notice}</p>}
+          {policyNeeded && <div className="self-profile-policy">
+            <label className="self-profile-check">
+              <input type="checkbox" checked={policyAccepted} onChange={event => setPolicyAccepted(event.target.checked)} />
+              <span>I confirm these guardian details are accurate and accept the contact information policy.</span>
+            </label>
+            <details className="self-profile-policy__text">
+              <summary>Read the contact information policy</summary>
+              <ContactPolicyContent />
+            </details>
+          </div>}
         </fieldset>
         <button className="btn btn--primary" type="submit" disabled={busy || !dirty}>Save profile</button>
       </form>
