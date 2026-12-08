@@ -81,7 +81,7 @@ public class AuthService {
         RegistrationContactPolicy.require(request);
         signupProfiles.validateRegistration(request.profile(), request.attendanceMode(), request.consentGiven());
         signupProfiles.validateContacts(request.profile(), request.universityEmail());
-        if (StudentSignupProfiles.minor(request.profile().dateOfBirth()) && captureImages != null && !captureImages.isEmpty())
+        if (signupProfiles.minor(request.profile().dateOfBirth()) && captureImages != null && !captureImages.isEmpty())
             throw new ResponseStatusException(BAD_REQUEST, "Students under 18 must use manual attendance without photos.");
         String email = request.universityEmail().trim().toLowerCase(java.util.Locale.ROOT);
         // New students no longer need mailbox proof. Keep cross-role identity conflicts explicit

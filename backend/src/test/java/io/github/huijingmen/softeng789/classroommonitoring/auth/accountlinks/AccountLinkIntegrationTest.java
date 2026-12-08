@@ -284,4 +284,22 @@ class AccountLinkIntegrationTest {
         assertThat(proofs.inspect(token)).isNotNull();
         assertThatCode(() -> resets.reset(token, "好".repeat(24))).doesNotThrowAnyException();
     }
+    @Test void concurrentGuardianRequestsCannotBypassStudentBudgetWithDifferentEmails() throws Exception {
+        var id=UUID.randomUUID();var start=new CountDownLatch(1);
+        try(var executor=Executors.newFixedThreadPool(6)) {
+            var results=new java.util.ArrayList<java.util.concurrent.Future<Integer>>();
+            for(int i=0;i<6;i++) results.add(executor.submit(() -> {
+                start.await();
+                try {
+                    requests.requestSubject(UUID.randomUUID()+"@guardian-cap.test",AccountLinkPurpose.GUARDIAN_VERIFICATION,id,UUID.randomUUID().toString());
+                    return 202;
+                } catch(ResponseStatusException error) { return error.getStatusCode().value(); }
+            }));
+            start.countDown();var statuses=new java.util.ArrayList<Integer>();
+            for(var result:results) statuses.add(result.get(30,TimeUnit.SECONDS));
+            assertThat(statuses).containsOnly(202,429);
+            assertThat(statuses.stream().filter(code -> code==202)).hasSize(3);
+            assertThat(links.findAll()).hasSize(3);
+        }
+    }
 }

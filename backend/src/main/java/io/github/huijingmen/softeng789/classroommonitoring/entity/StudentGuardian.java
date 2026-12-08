@@ -25,11 +25,26 @@ public class StudentGuardian {
     public short getPosition() { return position; }
     public boolean needsCompletion() { return name==null || name.isBlank() || relationship==null || relationship.isBlank(); }
     public void replace(String name, String relationship, String email, String phone) {
+        boolean emailChanged=this.email==null || !this.email.equalsIgnoreCase(email);
+        boolean identityChanged=recordedChange(this.name,name) || recordedChange(this.relationship,relationship);
+        if (position==1 && (emailChanged || identityChanged)) {
+            revision=UUID.randomUUID();
+            clearRelationship();
+            if (emailChanged) {
+                emailVerifiedAt=null; signupConsentedAt=null; noticeVersion=null;
+            }
+        }
         this.name=name; this.relationship=relationship; this.email=email; this.phone=phone;
-        revision=position==1 ? UUID.randomUUID() : null;
-        emailVerifiedAt=null; signupConsentedAt=null; noticeVersion=null;
+    }
+    private boolean recordedChange(String old, String next) {
+        return old!=null && !old.isBlank() && !old.equals(next);
+    }
+    private void clearRelationship() {
         relationshipConfirmedAt=null; relationshipConfirmedBy=null; verificationMethod=null;
     }
+    public String getNoticeVersion() { return noticeVersion; }
+    public UUID getRelationshipConfirmedBy() { return relationshipConfirmedBy; }
+    public String getVerificationMethod() { return verificationMethod; }
     public void verify(String notice) {
         emailVerifiedAt=Instant.now(); signupConsentedAt=emailVerifiedAt; noticeVersion=notice;
     }

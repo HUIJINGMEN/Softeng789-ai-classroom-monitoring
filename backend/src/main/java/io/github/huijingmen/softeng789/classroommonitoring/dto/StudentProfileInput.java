@@ -4,7 +4,7 @@ import jakarta.validation.constraints.*;
 import java.time.LocalDate;
 import java.util.List;
 /** Contact email is separate from the login identity. */
-public record StudentProfileInput(@NotNull LocalDate dateOfBirth, @Size(max=160) String schoolName,
+public record StudentProfileInput(LocalDate dateOfBirth, @Size(max=160) String schoolName,
         @Size(max=500) String address, @Size(max=40) String phone,
         @Email @Size(max=255) String contactEmail, @NotNull @Size(min=1, max=3) List<@NotNull @Valid GuardianInput> guardians) {
     public record GuardianInput(@NotBlank @Size(max=160) String name,

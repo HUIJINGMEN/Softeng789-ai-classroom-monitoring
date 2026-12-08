@@ -80,7 +80,7 @@ class StudentSignupProfilesTest {
         var s=student(); String old=UUID.randomUUID()+"@guardian.test";
         profiles.register(s,input(true,old),true,true); em.flush();
         String token=deliver(s,AccountLinkPurpose.GUARDIAN_VERIFICATION,old);
-        profiles.update(s.getId(),new UpdateSelfProfileRequest(s.getVersion(),input(true,UUID.randomUUID()+"@guardian.test")));
+        profiles.update(s.getId(),acceptedUpdate(s.getVersion(),input(true,UUID.randomUUID()+"@guardian.test")));
         assertThatThrownBy(() -> proofs.inspect(token)).hasMessageContaining("invalid");
         assertThat(guardians.findByStudentIdAndPosition(s.getId(), (short) 1).orElseThrow().getEmailVerifiedAt()).isNull();
     }
@@ -93,8 +93,8 @@ class StudentSignupProfilesTest {
         var s=student(); profiles.register(s,input(false,null),true,true); em.flush();
         long version=s.getVersion();
         var first=new StudentProfileInput(s.getDateOfBirth(),"Updated school","","","",input(false,null).guardians());
-        profiles.update(s.getId(),new UpdateSelfProfileRequest(version,first));
-        assertThatThrownBy(() -> profiles.update(s.getId(),new UpdateSelfProfileRequest(version,input(false,null))))
+        profiles.update(s.getId(),acceptedUpdate(version,first));
+        assertThatThrownBy(() -> profiles.update(s.getId(),acceptedUpdate(version,input(false,null))))
                 .hasMessageContaining("changed");
         assertThat(profiles.read(s.getId()).schoolName()).isEqualTo("Updated school");
     }
@@ -132,13 +132,13 @@ class StudentSignupProfilesTest {
     }
     @Test void oldDateOfBirthCannotBeChangedToBypassGuardianRequirement() {
         var s=student(); profiles.register(s,input(true,UUID.randomUUID()+"@guardian.test"),false,true); em.flush();
-        assertThatThrownBy(() -> profiles.update(s.getId(),new UpdateSelfProfileRequest(s.getVersion(),input(false,null))))
+        assertThatThrownBy(() -> profiles.update(s.getId(),acceptedUpdate(s.getVersion(),input(false,null))))
                 .hasMessageContaining("date of birth");
     }
     @Test void staleGuardianReviewCannotApproveReplacementContact() {
         var s=student(); profiles.register(s,input(true,UUID.randomUUID()+"@guardian.test"),false,true); em.flush();
         var old=guardians.findByStudentIdAndPosition(s.getId(), (short) 1).orElseThrow().getRevision();
-        profiles.update(s.getId(),new UpdateSelfProfileRequest(s.getVersion(),input(true,UUID.randomUUID()+"@guardian.test")));
+        profiles.update(s.getId(),acceptedUpdate(s.getVersion(),input(true,UUID.randomUUID()+"@guardian.test")));
         assertThatThrownBy(() -> profiles.confirmGuardian(s.getId(),UUID.randomUUID(),old,"ENROLMENT_RECORD"))
                 .hasMessageContaining("changed");
     }
@@ -164,7 +164,7 @@ class StudentSignupProfilesTest {
         var s=student(); pendingFaceMetadata(s);
         var oldVersion=s.getVersion();
         assertThatThrownBy(() -> profiles.update(s.getId(),
-                new UpdateSelfProfileRequest(oldVersion,input(true,"guardian@example.test"))))
+                acceptedUpdate(oldVersion,input(true,"guardian@example.test"))))
                 .isInstanceOfSatisfying(org.springframework.web.server.ResponseStatusException.class, error -> {
                     assertThat(error.getStatusCode().value()).isEqualTo(400);
                     assertThat(error.getReason()).contains("Switch to manual attendance");
@@ -195,7 +195,7 @@ class StudentSignupProfilesTest {
     @Test void switchingToManualAllowsAddingMinorDobWithoutGrantingFaceConsent() {
         var s=student(); pendingFaceMetadata(s);
         registrationFaces.useManual(s.getId()); em.flush();
-        var result=profiles.update(s.getId(),new UpdateSelfProfileRequest(s.getVersion(),input(true,"guardian@example.test")));
+        var result=profiles.update(s.getId(),acceptedUpdate(s.getVersion(),input(true,"guardian@example.test")));
         assertThat(result.dateOfBirth()).isEqualTo(input(true,null).dateOfBirth());
         assertThat(result.guardians().getFirst().emailVerifiedAt()).isNull();
         assertThat(students.findById(s.getId()).orElseThrow().isConsentGiven()).isFalse();
@@ -204,7 +204,7 @@ class StudentSignupProfilesTest {
 
     @Test void adultDobCanStillBeAddedToPendingFaceRegistration() {
         var s=student(); pendingFaceMetadata(s);
-        var result=profiles.update(s.getId(),new UpdateSelfProfileRequest(s.getVersion(),input(false,null)));
+        var result=profiles.update(s.getId(),acceptedUpdate(s.getVersion(),input(false,null)));
         assertThat(result.dateOfBirth()).isEqualTo(input(false,null).dateOfBirth());
         assertThat(registrationFaces.summary(s.getId()).attendanceMode()).isEqualTo("FACE");
     }
@@ -212,7 +212,7 @@ class StudentSignupProfilesTest {
     @Test void legacyFaceConsentAlsoBlocksAddingMinorDobWithoutARegistrationFaceRow() {
         var s=student(); s.setConsentGiven(true); students.saveAndFlush(s);
         assertThatThrownBy(() -> profiles.update(s.getId(),
-                new UpdateSelfProfileRequest(s.getVersion(),input(true,"guardian@example.test"))))
+                acceptedUpdate(s.getVersion(),input(true,"guardian@example.test"))))
                 .hasMessageContaining("Switch to manual attendance");
         assertThat(s.getDateOfBirth()).isNull();
     }
@@ -237,34 +237,120 @@ class StudentSignupProfilesTest {
         assertThatCode(() -> profiles.validateContacts(withGuardians(base,java.util.Collections.nCopies(3,valid)),"student@example.test"))
                 .doesNotThrowAnyException();
     }
-    @Test void secondaryEditsPreserveMainProofWhileEachMainFieldChangeRotatesRevision() {
-        var s=student();var base=input(true,"main@example.test");var main=base.guardians().getFirst();
-        var second=new StudentProfileInput.GuardianInput("Other","Aunt","other@example.test","021111111");
-        profiles.register(s,withGuardians(base,List.of(main,second)),false,true);em.flush();
-        var row=guardians.findByStudentIdAndPosition(s.getId(),(short)1).orElseThrow();row.verify(StudentSignupProfiles.GUARDIAN_NOTICE);em.flush();
-        var revision=row.getRevision();
-        var changed=new StudentProfileInput.GuardianInput("Other New","Aunt","other@example.test","021111111");
-        var response=profiles.update(s.getId(),new UpdateSelfProfileRequest(s.getVersion(),withGuardians(base,List.of(main,changed))));
-        assertThat(response.guardians().getFirst().revision()).isEqualTo(revision);
-        assertThat(response.guardians().getFirst().emailVerifiedAt()).isNotNull();
-        assertThat(response.guardians().get(1).revision()).isNull();
-        for(var next:List.of(new StudentProfileInput.GuardianInput("New Name","Parent","main@example.test","021000000"),
-                new StudentProfileInput.GuardianInput("New Name","Guardian","main@example.test","021000000"),
-                new StudentProfileInput.GuardianInput("New Name","Guardian","new@example.test","021000000"),
-                new StudentProfileInput.GuardianInput("New Name","Guardian","new@example.test","021999999"))) {
-            response=profiles.update(s.getId(),new UpdateSelfProfileRequest(response.version(),withGuardians(base,List.of(next,changed))));
-            assertThat(response.guardians().getFirst().revision()).isNotEqualTo(revision);
-            assertThat(response.guardians().getFirst().emailVerifiedAt()).isNull();revision=response.guardians().getFirst().revision();
+    UpdateSelfProfileRequest acceptedUpdate(Long version, StudentProfileInput input) {
+        return new UpdateSelfProfileRequest(version,input,true,"registration-guardian-contact-v1");
+    }
+    StudentProfileInput approvedInput(LocalDate birth, List<StudentProfileInput.GuardianInput> contacts) {
+        return new StudentProfileInput(birth,"Updated school",null,null,null,contacts);
+    }
+    Student approved() {
+        var s=student(); s.setApprovalStatus("APPROVED"); return students.saveAndFlush(s);
+    }
+    @Test void approvedWithoutDobOrGuardiansCanAddMainAndSaveWithNullDob() {
+        var s=approved();var contacts=input(false,null).guardians();
+        var result=profiles.update(s.getId(),acceptedUpdate(s.getVersion(),approvedInput(null,contacts)));
+        assertThat(result.dateOfBirth()).isNull();
+        assertThat(result.schoolName()).isEqualTo("Updated school");
+        assertThat(result.guardians()).hasSize(1);
+        assertThat(s.getRegistrationContactPolicyVersion()).isEqualTo("registration-guardian-contact-v1");
+        assertThat(s.getRegistrationContactPolicyAcceptedAt()).isNotNull();
+        result=profiles.update(s.getId(),new UpdateSelfProfileRequest(result.version(),approvedInput(null,contacts)));
+        assertThat(result.dateOfBirth()).isNull();
+    }
+    @Test void approvedCanSetDobOnceButCannotChangeOrClearIt() {
+        var s=approved();var contacts=input(false,null).guardians();var birth=LocalDate.of(2000,1,1);
+        var result=profiles.update(s.getId(),acceptedUpdate(s.getVersion(),approvedInput(birth,contacts)));
+        assertThat(result.dateOfBirth()).isEqualTo(birth);
+        for(var next:java.util.Arrays.asList(null,birth.plusDays(1)))
+            assertThatThrownBy(() -> profiles.update(s.getId(),acceptedUpdate(s.getVersion(),approvedInput(next,contacts))))
+                    .hasMessageContaining("correct your date of birth");
+    }
+    @Test void approvedCanRepairMigratedGuardianSharingLoginEmail() {
+        var s=approved();var row=new StudentGuardian(s.getId(),1);
+        row.replace(null,null,s.getUniversityEmail(),"021000000");guardians.saveAndFlush(row);
+        var result=profiles.update(s.getId(),acceptedUpdate(s.getVersion(),approvedInput(null,input(false,null).guardians())));
+        assertThat(result.guardians().getFirst().email()).isEqualTo("parent@example.test");
+        assertThat(result.guardians().getFirst().needsCompletion()).isFalse();
+    }
+    @Test void mainEmailClearsAllButRecordedIdentityChangeClearsOnlyRelationship() {
+        for(var status:List.of("APPROVED","PENDING")) {
+            var s=student();profiles.register(s,input(true,null),true,true);s.setApprovalStatus(status);em.flush();
+            var row=guardians.findByStudentIdAndPosition(s.getId(),(short)1).orElseThrow();
+            row.verify(StudentSignupProfiles.GUARDIAN_NOTICE);row.confirmRelationship(UUID.randomUUID(),"IN_PERSON");em.flush();em.refresh(row);
+            var revision=row.getRevision();var verified=row.getEmailVerifiedAt();var permission=row.getSignupConsentedAt();
+            for(var next:List.of(
+                    new StudentProfileInput.GuardianInput("New name","Parent","parent@example.test","021000000"),
+                    new StudentProfileInput.GuardianInput("New name","Aunt","parent@example.test","021000000"))) {
+                var result=profiles.update(s.getId(),new UpdateSelfProfileRequest(s.getVersion(),withGuardians(input(true,null),List.of(next))));
+                assertThat(row.getRevision()).isNotEqualTo(revision);revision=row.getRevision();
+                assertThat(row.getEmailVerifiedAt()).isEqualTo(verified);
+                assertThat(row.getSignupConsentedAt()).isEqualTo(permission);
+                assertThat(row.getNoticeVersion()).isEqualTo(StudentSignupProfiles.GUARDIAN_NOTICE);
+                assertThat(row.getRelationshipConfirmedAt()).isNull();
+                assertThat(row.getRelationshipConfirmedBy()).isNull();
+                assertThat(row.getVerificationMethod()).isNull();
+                row.confirmRelationship(UUID.randomUUID(),"IN_PERSON");em.flush();em.refresh(row);
+            }
+            profiles.update(s.getId(),acceptedUpdate(s.getVersion(),input(true,"new@example.test")));
+            assertThat(row.getRevision()).isNotEqualTo(revision);
+            assertThat(row.getEmailVerifiedAt()).isNull();assertThat(row.getSignupConsentedAt()).isNull();
+            assertThat(row.getNoticeVersion()).isNull();assertThat(row.getRelationshipConfirmedAt()).isNull();
+            assertThat(row.getRelationshipConfirmedBy()).isNull();assertThat(row.getVerificationMethod()).isNull();
         }
     }
-    @Test void approvedStudentCanOnlyCompleteMissingGuardianNamesAndRelationships() {
-        var s=student();s.setApprovalStatus("APPROVED");s.setDateOfBirth(input(false,null).dateOfBirth());students.saveAndFlush(s);
-        var g=new StudentGuardian(s.getId(),1);g.replace(null,null,"parent@example.test","021000000");guardians.saveAndFlush(g);
-        assertThat(profiles.read(s.getId()).guardians().getFirst().needsCompletion()).isTrue();
-        var saved=profiles.update(s.getId(),new UpdateSelfProfileRequest(s.getVersion(),input(false,null)));
-        assertThat(saved.guardians().getFirst().needsCompletion()).isFalse();
-        assertThatThrownBy(() -> profiles.update(s.getId(),new UpdateSelfProfileRequest(saved.version(),input(false,"different@example.test"))))
-                .hasMessageContaining("Contact an administrator to change your guardian details.");
+    @Test void blankCompletionAndPhoneEditPreserveAllMainStatesAndRevision() {
+        var s=approved();var row=new StudentGuardian(s.getId(),1);
+        row.replace(null,null,"parent@example.test","021000000");row.verify(StudentSignupProfiles.GUARDIAN_NOTICE);
+        var admin=UUID.randomUUID();row.confirmRelationship(admin,"IN_PERSON");guardians.saveAndFlush(row);em.refresh(row);
+        var revision=row.getRevision();var verified=row.getEmailVerifiedAt();var permission=row.getSignupConsentedAt();
+        var confirmed=row.getRelationshipConfirmedAt();
+        profiles.update(s.getId(),new UpdateSelfProfileRequest(s.getVersion(),approvedInput(null,input(false,null).guardians())));
+        var next=new StudentProfileInput.GuardianInput("Sample Guardian","Parent","PARENT@example.test","022000000");
+        profiles.update(s.getId(),new UpdateSelfProfileRequest(s.getVersion(),approvedInput(null,List.of(next))));
+        assertThat(row.getRevision()).isEqualTo(revision);assertThat(row.getEmailVerifiedAt()).isEqualTo(verified);
+        assertThat(row.getSignupConsentedAt()).isEqualTo(permission);assertThat(row.getRelationshipConfirmedAt()).isEqualTo(confirmed);
+        assertThat(row.getRelationshipConfirmedBy()).isEqualTo(admin);assertThat(row.getVerificationMethod()).isEqualTo("IN_PERSON");
+    }
+    @Test void secondaryAddEditRemovalAndShiftNeverTouchMainState() {
+        var s=approved();var main=input(false,null).guardians().getFirst();
+        profiles.update(s.getId(),acceptedUpdate(s.getVersion(),approvedInput(null,List.of(main))));
+        var row=guardians.findByStudentIdAndPosition(s.getId(),(short)1).orElseThrow();
+        row.verify(StudentSignupProfiles.GUARDIAN_NOTICE);row.confirmRelationship(UUID.randomUUID(),"IN_PERSON");em.flush();em.refresh(row);
+        var revision=row.getRevision();var verified=row.getEmailVerifiedAt();var confirmed=row.getRelationshipConfirmedAt();
+        var second=new StudentProfileInput.GuardianInput("Other","Aunt","second@example.test","021111111");
+        var third=new StudentProfileInput.GuardianInput("Third","Uncle","third@example.test","021111112");
+        profiles.update(s.getId(),acceptedUpdate(s.getVersion(),approvedInput(null,List.of(main,second,third))));
+        var edited=new StudentProfileInput.GuardianInput("Edited","Family","changed@example.test","021111113");
+        profiles.update(s.getId(),acceptedUpdate(s.getVersion(),approvedInput(null,List.of(main,edited,third))));
+        profiles.update(s.getId(),new UpdateSelfProfileRequest(s.getVersion(),approvedInput(null,List.of(main,third))));
+        assertThat(profiles.read(s.getId()).guardians().get(1).email()).isEqualTo(third.email());
+        profiles.update(s.getId(),new UpdateSelfProfileRequest(s.getVersion(),approvedInput(null,List.of(main))));
+        assertThat(row.getRevision()).isEqualTo(revision);assertThat(row.getEmailVerifiedAt()).isEqualTo(verified);
+        assertThat(row.getRelationshipConfirmedAt()).isEqualTo(confirmed);
+        assertThat(row.getSignupConsentedAt()).isNotNull();
+    }
+    @Test void cannotRemoveMainGuardianOrSaveIncompleteOne() {
+        var s=approved();profiles.update(s.getId(),acceptedUpdate(s.getVersion(),approvedInput(null,input(false,null).guardians())));
+        assertThatThrownBy(() -> profiles.update(s.getId(),new UpdateSelfProfileRequest(s.getVersion(),approvedInput(null,List.of()))))
+                .hasMessageContaining("one and three");
+        assertThatThrownBy(() -> profiles.update(s.getId(),new UpdateSelfProfileRequest(s.getVersion(),
+                approvedInput(null,List.of(new StudentProfileInput.GuardianInput("","","",""))))))
+                .hasMessageContaining("Each guardian");
+        assertThat(profiles.read(s.getId()).guardians()).hasSize(1);
+    }
+    @Test void addingOrChangingEmailRequiresCurrentPolicyForBothStatuses() {
+        for(var status:List.of("APPROVED","PENDING")) {
+            var s=student();s.setApprovalStatus(status);em.flush();var value=input(true,null);
+            for(var request:List.of(new UpdateSelfProfileRequest(s.getVersion(),value),
+                    new UpdateSelfProfileRequest(s.getVersion(),value,true,"old-version")))
+                assertThatThrownBy(() -> profiles.update(s.getId(),request)).hasMessageContaining("accept the current contact");
+            profiles.update(s.getId(),acceptedUpdate(s.getVersion(),value));
+            assertThatThrownBy(() -> profiles.update(s.getId(),new UpdateSelfProfileRequest(s.getVersion(),input(true,"changed@example.test"))))
+                    .hasMessageContaining("accept the current contact");
+            var second=new StudentProfileInput.GuardianInput("Second","Aunt","second@example.test","021000000");
+            assertThatThrownBy(() -> profiles.update(s.getId(),new UpdateSelfProfileRequest(s.getVersion(),
+                    withGuardians(value,List.of(value.guardians().getFirst(),second))))).hasMessageContaining("accept the current contact");
+        }
     }
     @Test void adultApprovalNeverRequiresAnyGuardianIncludingWhenNoneIsRecorded() {
         var adult=student();adult.setSignupChecksRequired(true);adult.setDateOfBirth(LocalDate.now(ZoneId.of("Pacific/Auckland")).minusYears(18));

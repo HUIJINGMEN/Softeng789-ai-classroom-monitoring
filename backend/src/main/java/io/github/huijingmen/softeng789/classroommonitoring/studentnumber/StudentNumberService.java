@@ -48,9 +48,11 @@ public class StudentNumberService {
     public String issue() {
         lock();
         String prefix=LocalDate.now(clock.withZone(SessionClock.AUCKLAND)).format(PREFIX);
-        int next=students.findStudentNumbersStartingWith(prefix).stream()
+        var used=new java.util.BitSet(1000);
+        students.findStudentNumbersStartingWith(prefix).stream()
                 .filter(number -> number.matches("[0-9]{9}"))
-                .mapToInt(number -> Integer.parseInt(number.substring(6))).max().orElse(0)+1;
+                .mapToInt(number -> Integer.parseInt(number.substring(6))).forEach(used::set);
+        int next=used.nextClearBit(1);
         if (next>999) throw new ResponseStatusException(SERVICE_UNAVAILABLE,
                 "All of today's student IDs have been assigned. Please try again tomorrow or contact the school.");
         return prefix+String.format(Locale.ROOT,"%03d",next);

@@ -4,6 +4,9 @@ import io.github.huijingmen.softeng789.classroommonitoring.dto.*;
 import io.github.huijingmen.softeng789.classroommonitoring.entity.*;
 import io.github.huijingmen.softeng789.classroommonitoring.repository.*;
 import io.github.huijingmen.softeng789.classroommonitoring.vision.RegistrationFaceService;
+import io.github.huijingmen.softeng789.classroommonitoring.service.RegistrationContactPolicy;
+import io.github.huijingmen.softeng789.classroommonitoring.service.SessionClock;
+import org.springframework.beans.factory.annotation.Autowired;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import java.time.*;
@@ -20,15 +23,22 @@ public class StudentSignupProfiles {
     private final StudentGuardianRepository guardians;
     private final EntityManager em;
     private final RegistrationFaceService registrationFaces;
+    private final Clock clock;
+    @Autowired
     public StudentSignupProfiles(StudentRepository students, StudentGuardianRepository guardians, EntityManager em, RegistrationFaceService registrationFaces) {
-        this.students=students; this.guardians=guardians; this.em=em; this.registrationFaces=registrationFaces;
+        this(students, guardians, em, registrationFaces, Clock.systemUTC());
     }
-    public static boolean minor(LocalDate birth) {
-        return birth != null && birth.plusYears(18).isAfter(LocalDate.now(ZoneId.of("Pacific/Auckland")));
+    StudentSignupProfiles(StudentRepository students, StudentGuardianRepository guardians, EntityManager em,
+            RegistrationFaceService registrationFaces, Clock clock) {
+        this.students=students; this.guardians=guardians; this.em=em; this.registrationFaces=registrationFaces;
+        this.clock=clock;
+    }
+    public boolean minor(LocalDate birth) {
+        return birth != null && birth.plusYears(18).isAfter(LocalDate.now(clock.withZone(SessionClock.AUCKLAND)));
     }
     public void validateRegistration(StudentProfileInput input, String attendanceMode, boolean faceConsent) {
         if (input == null || input.dateOfBirth() == null
-                || !input.dateOfBirth().isBefore(LocalDate.now(ZoneId.of("Pacific/Auckland"))))
+                || !input.dateOfBirth().isBefore(LocalDate.now(clock.withZone(SessionClock.AUCKLAND))))
             throw new ResponseStatusException(BAD_REQUEST, "Enter a date of birth in the past.");
         if (minor(input.dateOfBirth()) && (!"MANUAL".equals(attendanceMode) || faceConsent))
             throw new ResponseStatusException(BAD_REQUEST, "Face registration remains an adult volunteer pilot. Choose manual attendance.");
@@ -65,23 +75,25 @@ public class StudentSignupProfiles {
         if (student.getDateOfBirth()!=null && !Objects.equals(student.getDateOfBirth(), request.profile().dateOfBirth()))
             throw new ResponseStatusException(BAD_REQUEST, "Contact an administrator to correct your date of birth.");
         if ("PENDING".equals(student.getApprovalStatus())) requireAdultFaceRegistration(student, request.profile().dateOfBirth());
+        var current=guardians.findByStudentIdOrderByPosition(id);
+        validateContacts(request.profile(), student.getUniversityEmail());
+        if (requiresPolicy(current, request.profile().guardians())) {
+            RegistrationContactPolicy.require(request.contactPolicyAccepted(), request.contactPolicyVersion());
+            RegistrationContactPolicy.record(student);
+        }
         apply(student, request.profile(), false);
         student.touchProfile();
         students.saveAndFlush(student);
         return response(student);
     }
     private void apply(Student student, StudentProfileInput input, boolean registration) {
-        validateRegistration(input, "MANUAL", false);
+        if (registration || !"APPROVED".equals(student.getApprovalStatus()))
+            validateRegistration(input, "MANUAL", false);
+        else if (input.dateOfBirth()!=null && !input.dateOfBirth().isBefore(LocalDate.now(clock.withZone(SessionClock.AUCKLAND))))
+            throw new ResponseStatusException(BAD_REQUEST, "Enter a date of birth in the past.");
         validateContacts(input, student.getUniversityEmail());
         var current=guardians.findByStudentIdOrderByPosition(student.getId());
         var incoming=input.guardians();
-        if (!registration && "APPROVED".equals(student.getApprovalStatus())) {
-            if (current.size()!=incoming.size()) throw guardianChange();
-            for (int i=0; i<current.size(); i++) {
-                var old=current.get(i); var next=incoming.get(i);
-                if (old.getPosition()!=i+1 || !completionOnly(old,next)) throw guardianChange();
-            }
-        }
         student.setDateOfBirth(input.dateOfBirth());
         student.setSchoolName(clean(input.schoolName())); student.setAddress(clean(input.address()));
         student.setPhone(clean(input.phone())); student.setContactEmail(clean(input.contactEmail()));
@@ -98,13 +110,20 @@ public class StudentSignupProfiles {
         }
         current.stream().filter(g -> g.getPosition()>incoming.size()).forEach(guardians::delete);
     }
-    private ResponseStatusException guardianChange() {
-        return new ResponseStatusException(BAD_REQUEST, "Contact an administrator to change your guardian details.");
+    private boolean requiresPolicy(List<StudentGuardian> current, List<StudentProfileInput.GuardianInput> incoming) {
+        var main=current.stream().filter(g -> g.getPosition()==1).findFirst().orElse(null);
+        if (main==null || !clean(main.getEmail()).equalsIgnoreCase(clean(incoming.getFirst().email()))) return true;
+        // Removing/reordering secondary contacts does not change their email or add a contact.
+        var remaining=new ArrayList<>(current.stream().filter(g -> g.getPosition()>1)
+                .map(g -> clean(g.getEmail()).toLowerCase(Locale.ROOT)).toList());
+        for (int i=1; i<incoming.size(); i++)
+            if (!remaining.remove(clean(incoming.get(i).email()).toLowerCase(Locale.ROOT))) return true;
+        return false;
     }
-    private boolean completionOnly(StudentGuardian old, StudentProfileInput.GuardianInput next) {
-        return (clean(old.getName()).isEmpty() || old.getName().equals(clean(next.name())))
-                && (clean(old.getRelationship()).isEmpty() || old.getRelationship().equals(clean(next.relationship())))
-                && old.getEmail().equalsIgnoreCase(clean(next.email())) && old.getPhone().equals(clean(next.phone()));
+    /** Staff creation has no DOB and does not opt into self-signup approval checks. */
+    public void createStaffGuardians(Student student, List<StudentProfileInput.GuardianInput> contacts) {
+        apply(student,new StudentProfileInput(null,null,null,null,null,contacts),false);
+        student.setSignupChecksRequired(false);
     }
     private boolean same(StudentGuardian current, StudentProfileInput.GuardianInput incoming) {
         return Objects.equals(current.getName(),clean(incoming.name()))

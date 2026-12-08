@@ -56,7 +56,7 @@ class StudentSignupHttpTest {
         s.setSignupChecksRequired(true); s=students.saveAndFlush(s);
         var input=new StudentProfileInput(LocalDate.of(2015,1,1),"School","","","",
                 List.of(new StudentProfileInput.GuardianInput("Sample Guardian","Parent",unique+"@guardian.test","020000000")));
-        profiles.update(s.getId(),new UpdateSelfProfileRequest(s.getVersion(),input));
+        profiles.update(s.getId(),new UpdateSelfProfileRequest(s.getVersion(),input,true,"registration-guardian-contact-v1"));
         return students.findById(s.getId()).orElseThrow();
     }
     String guardianToken(Student s) {
@@ -217,7 +217,8 @@ class StudentSignupHttpTest {
         return new Cookie("classlens-session",sessions.issueToken(t.getRole(),t.getId(),t.getName(),t.getEmail(),"APPROVED").token());
     }
     StaffCreateStudentRequest staffRequest(CourseOffering offering) {
-        return new StaffCreateStudentRequest(UUID.randomUUID()+"@student.test","Staff","Created","",List.of(offering.getId()),false,StudentLevel.LEVEL_1);
+        return new StaffCreateStudentRequest(UUID.randomUUID()+"@student.test","Staff","Created","",List.of(offering.getId()),false,StudentLevel.LEVEL_1,
+                List.of(new StudentProfileInput.GuardianInput("Staff Guardian","Parent","staff-guardian@example.test","021000000")));
     }
     @Test void staffCreationRequiresAdminAndReturnsIssuedIdWithActiveEnrollments() throws Exception {
         var offering=offering();var request=staffRequest(offering);var csrf=csrf();
@@ -275,5 +276,97 @@ class StudentSignupHttpTest {
                 .andExpect(jsonPath("$.studentNumber").isEmpty()).andExpect(jsonPath("$.guardians[0].position").value(1));
         var login=registration.login(new LoginRequest(request.universityEmail(),request.password()));
         assertThat(login.id()).isEqualTo(auth.id());assertThat(login.approvalStatus()).isEqualTo("PENDING");
+    }
+    @Test void approvedNullDobAndPolicyErrorsAreEnforcedAtHttpBoundary() throws Exception {
+        var s=student();s.setDateOfBirth(null);s.setApprovalStatus("APPROVED");s=students.saveAndFlush(s);
+        var proof=csrf();var input=new StudentProfileInput(null,"Updated school",null,null,null,
+                List.of(new StudentProfileInput.GuardianInput("Guardian","Parent","new-"+UUID.randomUUID()+"@example.test","021000000")));
+        var denied=new UpdateSelfProfileRequest(s.getVersion(),input);
+        mvc.perform(put("/api/auth/signup/profile").cookie(session(s),proof.cookie()).header("X-CSRF-TOKEN",proof.token())
+                .contentType("application/json").content(json.writeValueAsString(denied)))
+                .andExpect(status().isBadRequest()).andExpect(content().contentTypeCompatibleWith("application/problem+json"))
+                .andExpect(jsonPath("$.detail").value("Read and accept the current contact information policy."));
+        mvc.perform(put("/api/auth/signup/profile").cookie(session(s),proof.cookie()).header("X-CSRF-TOKEN",proof.token())
+                .contentType("application/json").content(json.writeValueAsString(
+                        new UpdateSelfProfileRequest(s.getVersion(),input,true,"registration-guardian-contact-v1"))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.dateOfBirth").isEmpty())
+                .andExpect(jsonPath("$.schoolName").value("Updated school"));
+        mvc.perform(put("/api/auth/signup/profile").cookie(session(s),proof.cookie()).header("X-CSRF-TOKEN",proof.token())
+                .contentType("application/json").content(json.writeValueAsString(denied)))
+                .andExpect(status().isConflict());
+    }
+    @Test void staffGuardianValidationRejectsMissingIncompleteSameEmailAndOverLimit() throws Exception {
+        var base=staffRequest(offering());var admin=staff("ADMIN");var proof=csrf();
+        var invalid=new ArrayList<List<StudentProfileInput.GuardianInput>>();
+        invalid.add(null);invalid.add(List.of());
+        invalid.add(Collections.nCopies(4,base.guardians().getFirst()));
+        invalid.add(List.of(new StudentProfileInput.GuardianInput("","Parent","g@example.test","021000000")));
+        invalid.add(List.of(new StudentProfileInput.GuardianInput("Guardian","Parent","g@example.test","123")));
+        invalid.add(List.of(new StudentProfileInput.GuardianInput("Guardian","Parent",base.universityEmail().toUpperCase(),"021000000")));
+        for(var contacts:invalid) {
+            var request=new StaffCreateStudentRequest(base.universityEmail(),base.firstName(),base.lastName(),base.programme(),
+                    base.classOfferingIds(),false,base.level(),contacts);
+            mvc.perform(multipart("/api/staff/students")
+                    .file(new org.springframework.mock.web.MockMultipartFile("registration","","application/json",json.writeValueAsBytes(request)))
+                    .cookie(session(admin),proof.cookie()).header("X-CSRF-TOKEN",proof.token())).andExpect(status().isBadRequest());
+        }
+        assertThat(students.findByUniversityEmailIgnoreCase(base.universityEmail())).isEmpty();
+        var request=new StaffCreateStudentRequest(base.universityEmail(),base.firstName(),base.lastName(),base.programme(),
+                base.classOfferingIds(),false,base.level(),Collections.nCopies(3,base.guardians().getFirst()));
+        var created=staffRegistration.create(request,null,List.of(),admin.getId());
+        assertThat(students.findById(created.studentId()).orElseThrow().isSignupChecksRequired()).isFalse();
+        assertThat(guardians.findByStudentIdOrderByPosition(created.studentId())).hasSize(3).allSatisfy(row -> {
+            assertThat(row.getEmailVerifiedAt()).isNull();assertThat(row.getSignupConsentedAt()).isNull();
+            assertThat(row.getRelationshipConfirmedAt()).isNull();assertThat(row.getNoticeVersion()).isNull();
+        });
+    }
+    @Test void claimReplacesStaffGuardiansAndUnchangedMainKeepsItsState() {
+        for(boolean unchanged:List.of(false,true)) {
+            var offering=offering();var admin=staff("ADMIN");var initial=staffRequest(offering);
+            var created=staffRegistration.create(initial,null,List.of(),admin.getId());
+            var s=students.findById(created.studentId()).orElseThrow();
+            var main=guardians.findByStudentIdAndPosition(s.getId(),(short)1).orElseThrow();
+            main.verify(StudentSignupProfiles.GUARDIAN_NOTICE);main.confirmRelationship(admin.getId(),"IN_PERSON");
+            guardians.saveAndFlush(main);var revision=main.getRevision();
+            mailRequests.request(s.getUniversityEmail(),AccountLinkPurpose.STUDENT_REGISTRATION);worker.deliverNext();
+            var request=registrationRequest(s.getStudentNumber(),s.getUniversityEmail(),inbox.take(s.getUniversityEmail()),offering);
+            var incoming=unchanged?initial.guardians():request.profile().guardians();
+            var profile=new StudentProfileInput(request.profile().dateOfBirth(),null,null,null,null,incoming);
+            var amended=new RegisterStudentRequest(request.universityEmail(),request.fullName(),request.course(),request.classOfferingIds(),
+                    request.password(),request.consentGiven(),request.level(),request.attendanceMode(),request.adultConfirmed(),
+                    request.noticeVersion(),request.emailProof(),profile,true,"registration-guardian-contact-v1");
+            registration.registerStudent(amended,null,List.of());
+            var saved=guardians.findByStudentIdAndPosition(s.getId(),(short)1).orElseThrow();
+            assertThat(saved.getEmail()).isEqualTo(incoming.getFirst().email());
+            if(unchanged) {
+                assertThat(saved.getRevision()).isEqualTo(revision);assertThat(saved.getEmailVerifiedAt()).isNotNull();
+                assertThat(saved.getSignupConsentedAt()).isNotNull();assertThat(saved.getRelationshipConfirmedAt()).isNotNull();
+            } else {
+                assertThat(saved.getRevision()).isNotEqualTo(revision);assertThat(saved.getEmailVerifiedAt()).isNull();
+                assertThat(saved.getSignupConsentedAt()).isNull();assertThat(saved.getRelationshipConfirmedAt()).isNull();
+            }
+            assertThat(students.findById(s.getId()).orElseThrow().getStudentNumber()).isEqualTo(created.studentNumber());
+        }
+    }
+    @Test void guardianMailCapIsPerStudentAcrossChangingRecipientsAndReturnsProblem429() throws Exception {
+        var s=student();var proof=csrf();var birth=s.getDateOfBirth();
+        try {
+            for(int i=0;i<4;i++) {
+                var current=profiles.read(s.getId());
+                var input=new StudentProfileInput(birth,null,null,null,null,List.of(
+                        new StudentProfileInput.GuardianInput("Guardian","Parent",UUID.randomUUID()+"@cap.test","021000000")));
+                profiles.update(s.getId(),new UpdateSelfProfileRequest(current.version(),input,true,"registration-guardian-contact-v1"));
+                var call=mvc.perform(post("/api/auth/signup/verification").cookie(session(s),proof.cookie())
+                        .header("X-CSRF-TOKEN",proof.token()).contentType("application/json")
+                        .content("{\"purpose\":\"GUARDIAN_VERIFICATION\"}"));
+                if(i<3) call.andExpect(status().isAccepted());
+                else call.andExpect(status().isTooManyRequests())
+                        .andExpect(content().contentTypeCompatibleWith("application/problem+json"))
+                        .andExpect(jsonPath("$.detail").value("Too many guardian verification requests. Please wait one hour and try again."));
+            }
+            // The separate student's budget and the student's own verification remain available.
+            var other=student();contacts.request(other.getId(),AccountLinkPurpose.GUARDIAN_VERIFICATION);
+            contacts.request(s.getId(),AccountLinkPurpose.STUDENT_EMAIL);
+        } finally { links.deleteAll(); }
     }
 }

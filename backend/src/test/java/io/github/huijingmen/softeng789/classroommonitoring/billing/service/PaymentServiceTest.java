@@ -1178,4 +1178,12 @@ class PaymentServiceTest {
         result.setProgramme("Engineering");
         return studentRepository.save(result);
     }
+    @Test void reconciliationSearchDoesNotTreatUnissuedStudentIdAsLiteralNull() {
+        student.setStudentNumber(null);studentRepository.saveAndFlush(student);
+        var offering=activeOfferingFor(student);var date=LocalDate.now().plusDays(1);
+        scheduledSession(offering,date);
+        assertThat(reconciliationService.weekly(offering.getId(),date,"",false,0,20).rows()).hasSize(1);
+        assertThat(reconciliationService.weekly(offering.getId(),date,"null",false,0,20).rows()).isEmpty();
+        assertThat(reconciliationService.weekly(offering.getId(),date,student.getFirstName(),false,0,20).rows()).hasSize(1);
+    }
 }

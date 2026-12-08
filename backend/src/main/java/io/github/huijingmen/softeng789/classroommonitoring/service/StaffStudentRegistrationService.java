@@ -1,6 +1,8 @@
 package io.github.huijingmen.softeng789.classroommonitoring.service;
 
 import io.github.huijingmen.softeng789.classroommonitoring.studentnumber.StudentNumberService;
+import io.github.huijingmen.softeng789.classroommonitoring.auth.accountlinks.StudentSignupProfiles;
+import io.github.huijingmen.softeng789.classroommonitoring.dto.StudentProfileInput;
 
 import io.github.huijingmen.softeng789.classroommonitoring.dto.StaffCreateStudentRequest;
 import io.github.huijingmen.softeng789.classroommonitoring.dto.StaffCreateStudentResponse;
@@ -30,6 +32,7 @@ public class StaffStudentRegistrationService {
     private final FaceEnrollmentService faceEnrollmentService;
     private final TeacherScopeSupport access;
     private final StudentNumberService studentNumbers;
+    private final StudentSignupProfiles profiles;
 
     public StaffStudentRegistrationService(
             StudentRepository studentRepository,
@@ -37,9 +40,11 @@ public class StaffStudentRegistrationService {
             CourseEnrollmentRepository enrollmentRepository,
             FaceEnrollmentService faceEnrollmentService,
             TeacherScopeSupport access,
-            StudentNumberService studentNumbers
+            StudentNumberService studentNumbers,
+            StudentSignupProfiles profiles
     ) {
         this.studentNumbers = studentNumbers;
+        this.profiles = profiles;
         this.studentRepository = studentRepository;
         this.courseOfferingRepository = courseOfferingRepository;
         this.enrollmentRepository = enrollmentRepository;
@@ -61,6 +66,8 @@ public class StaffStudentRegistrationService {
             throw new ResponseStatusException(CONFLICT, "That email already exists.");
         }
 
+        profiles.validateContacts(new StudentProfileInput(
+                null,null,null,null,null,request.guardians()), email);
         Set<UUID> requestedIds = Set.copyOf(request.classOfferingIds());
         List<CourseOffering> offerings = courseOfferingRepository.findAllById(requestedIds);
         boolean valid = offerings.size() == requestedIds.size()
@@ -83,6 +90,7 @@ public class StaffStudentRegistrationService {
         student.setLevel(request.level());
         student.setApprovalStatus("APPROVED");
         student = studentRepository.save(student);
+        profiles.createStaffGuardians(student,request.guardians());
 
         CourseEnrollment.EnrollmentStatus enrollmentStatus = CourseEnrollment.EnrollmentStatus.ACTIVE;
         for (CourseOffering offering : offerings) {

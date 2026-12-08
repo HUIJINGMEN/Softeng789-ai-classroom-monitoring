@@ -33,6 +33,17 @@ public class AccountLinkRequests {
                 "Account email is not configured yet. Contact an administrator; no email was sent.");
         String normalized = email.trim().toLowerCase(Locale.ROOT);
         // Separate namespace: requesting recovery must not lock somebody out of normal sign-in.
+        if (purpose==AccountLinkPurpose.GUARDIAN_VERIFICATION) {
+            // Persistent admission keyed by the student even when the recipient changes.
+            try {
+                attempts.reserve(AccountLinkSecrets.digest("guardian-mail-student:" + id), Instant.now(),
+                        3, Duration.ofHours(1), Duration.ofHours(1));
+            } catch (ResponseStatusException error) {
+                if (error.getStatusCode().value()!=429) throw error;
+                throw new ResponseStatusException(org.springframework.http.HttpStatus.TOO_MANY_REQUESTS,
+                        "Too many guardian verification requests. Please wait one hour and try again.");
+            }
+        }
         attempts.reserve(AccountLinkSecrets.digest("account-mail:" + normalized), Instant.now(),
                 3, Duration.ofHours(1), Duration.ofHours(1));
         // Account lookup/delivery occur later: existence and SMTP timing cannot leak here.

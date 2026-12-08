@@ -37,11 +37,14 @@ class StudentNumberServiceTest {
     }
     @Test void aucklandMidnightResetsSequenceAndIgnoresNonNineDigitLegacyNumbers() {
         students.save(student("310101090"));student("3101019999");student("310101ABC");
-        assertThat(issue(issuer("2031-01-01T10:59:59Z"))).isEqualTo("310101091");
+        assertThat(issue(issuer("2031-01-01T10:59:59Z"))).isEqualTo("310101001");
         assertThat(issue(issuer("2031-01-01T11:00:00Z"))).isEqualTo("310102001");
     }
     @Test void capacityIs503AndRollbackDoesNotConsumeANumber() {
-        var issuer=issuer("2032-01-01T00:00:00Z");student("320101999");
+        var issuer=issuer("2032-01-01T00:00:00Z");
+        new TransactionTemplate(manager).executeWithoutResult(status -> {
+            for(int i=1;i<=999;i++) student("320101"+String.format(Locale.ROOT,"%03d",i));
+        });
         assertThatThrownBy(() -> issue(issuer)).isInstanceOfSatisfying(ResponseStatusException.class,
                 error -> assertThat(error.getStatusCode().value()).isEqualTo(503));
         var nextDay=issuer("2032-01-02T00:00:00Z");
@@ -58,5 +61,11 @@ class StudentNumberServiceTest {
             for(var result:results) numbers.add(result.get(40,TimeUnit.SECONDS));
             assertThat(numbers).hasSize(24).contains("330101001","330101024");
         }
+    }
+    @Test void manuallyAssignedHighNumberDoesNotExhaustDayAndHolesAreFilled() {
+        student("340101999");student("340101001");student("340101003");student("340101000");
+        var issuer=issuer("2034-01-01T00:00:00Z");
+        assertThat(issue(issuer)).isEqualTo("340101002");
+        assertThat(issue(issuer)).isEqualTo("340101004");
     }
 }
