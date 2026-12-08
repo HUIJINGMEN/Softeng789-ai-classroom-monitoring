@@ -212,65 +212,169 @@ test('unknown guardian status, a minor using face and expired photos are never c
   assert.equal(reviewModel.registrationReadiness({ ...face, faceReviewState: 'EXPIRED' }, adult).ready, false);
 });
 
-function editorHarness() {
-  const values = []; let cursor = 0;
+/** Renders the editor with fixed state; `sets` records every state update as [state index, value]. */
+function editorHarness({ request } = {}) {
+  const values = []; const sets = []; let cursor = 0;
   const react = { ...require('react'),
-    useState: initial => [cursor < values.length ? values[cursor++] : initial, () => {}],
+    useState: initial => { const index = cursor++; return [index < values.length ? values[index] : initial, next => sets.push([index, next])]; },
     useRef: initial => ({ current: initial }), useEffect() {} };
-  const Editor = load('SelfProfileEditor.tsx', { react, 'react/jsx-runtime': jsx,
-    '../../lib/apiClient': { apiMessage: String, request() { throw Error('Unexpected API call'); } },
+  const editor = load('SelfProfileEditor.tsx', { react, 'react/jsx-runtime': jsx,
+    '../../lib/apiClient': { apiMessage: String, request: request ?? (() => { throw Error('Unexpected API call'); }) },
     '../../lib/workflowCapabilities': { useWorkflowCapabilities: () => ({ capabilities: { accountEmail: true } }) },
-  }).default;
-  return (saved, pending) => {
-    values.splice(0, values.length, saved, api.profileDraft(saved), '', '', false, 0);
-    cursor = 0;
-    return Editor({ pending });
+  });
+  // State order: saved, draft, error, message, busy, reload, policyAccepted.
+  const render = (saved, pending, draftValue = api.profileDraft(saved), policyAccepted = false) => {
+    values.splice(0, values.length, saved, draftValue, '', '', false, 0, policyAccepted);
+    cursor = 0; sets.length = 0;
+    return editor.default({ pending });
   };
+  return Object.assign(render, { sets, notice: editor.mainGuardianNotice });
 }
+const ERROR_STATE = 2;
+const submit = view => nodes(view).find(node => node.type === 'form').props.onSubmit({ preventDefault() {} });
+const policyBox = view => nodes(view).find(node => node.type === 'input' && node.props.type === 'checkbox');
+const withGuardians = (profile, guardians) => ({ ...api.profileDraft(profile), guardians });
 
-test('an approved student may only fill a missing guardian name or relationship and cannot add or remove guardians', () => {
+test('an approved student edits, adds and removes guardians like a pending one, and migrated rows still ask for completion', () => {
   const render = editorHarness();
   const view = render(selfProfile({ studentNumber: '261208001', guardians: [verifiedMain, migrated] }), false);
-  const list = nodes(view).find(node => typeof node.props?.canEdit === 'function');
+  const list = nodes(view).find(node => typeof node.props?.needsCompletion === 'function');
   const [main, second] = list.props.guardians;
-  assert.equal(list.props.canAddOrRemove, false);
-  for (const field of ['name', 'relationship', 'email', 'phone']) assert.equal(list.props.canEdit(main, field), false);
-  assert.equal(list.props.canEdit(second, 'name'), true);
-  assert.equal(list.props.canEdit(second, 'relationship'), false);
-  assert.equal(list.props.canEdit(second, 'email'), false);
+  assert.equal('canEdit' in list.props, false);
+  assert.equal('canAddOrRemove' in list.props, false);
   assert.equal(list.props.needsCompletion(second), true);
   assert.equal(list.props.needsCompletion({ ...second, name: 'Alex Aunt' }), false);
   assert.equal(list.props.needsCompletion(main), false);
   assert.ok(text(view).includes('Some guardian details are incomplete'));
   assert.ok(text(view).includes('261208001'));
+  assert.doesNotMatch(text(view), /Contact an administrator/);
+  assert.equal(policyBox(view), undefined, 'an unchanged profile needs no policy');
 });
 
-test('a pending student edits every guardian, sees "Issued on approval" and can send the minor main-guardian check', () => {
+test('a pending student sees "Issued on approval" and can send the minor main-guardian check', () => {
   const render = editorHarness();
   const unverified = { ...verifiedMain, emailVerifiedAt: null, signupConsentedAt: null, relationshipConfirmedAt: null };
   const view = render(selfProfile({ guardians: [unverified] }), true);
-  const list = nodes(view).find(node => typeof node.props?.canEdit === 'function');
-  assert.equal(list.props.canAddOrRemove, true);
-  assert.equal(list.props.canEdit(list.props.guardians[0], 'email'), true);
+  assert.ok(nodes(view).some(node => typeof node.props?.needsCompletion === 'function'));
   assert.ok(text(view).includes('Issued on approval'));
   assert.ok(nodes(view).some(node => node.type === 'button' && node.props.children === 'Send main guardian verification'));
   const adult = render(selfProfile({ dateOfBirth: '2000-01-01', guardians: [unverified] }), true);
   assert.equal(nodes(adult).some(node => node.type === 'button' && node.props.children === 'Send main guardian verification'), false);
 });
 
-test('the guardian list offers Remove only after the main guardian and stops adding at three', () => {
+test('the guardian list edits every field, offers Remove only after the main guardian and stops adding at three', () => {
   const Fields = load('GuardianListFields.tsx', { 'react/jsx-runtime': jsx }).default;
   const three = [guardian(), guardian({ id: 'g2' }), guardian({ id: 'g3' })];
   let changed;
-  const view = Fields({ guardians: three, onChange: next => { changed = next; }, canEdit: () => false,
-    canAddOrRemove: true, needsCompletion: item => item.id === 'g2' });
+  const view = Fields({ guardians: three, onChange: next => { changed = next; }, needsCompletion: item => item.id === 'g2' });
   const removes = nodes(view).filter(node => node.type === 'button' && node.props.children === 'Remove');
   assert.deepEqual(removes.map(node => node.props['aria-label']), ['Remove guardian 2', 'Remove guardian 3']);
   assert.equal(nodes(view).find(node => node.props?.children === 'Add guardian').props.disabled, true);
-  assert.ok(nodes(view).filter(node => node.type === 'input').every(node => node.props.readOnly === true));
+  assert.ok(nodes(view).filter(node => node.type === 'input').every(node => !node.props.readOnly));
   assert.equal(nodes(view).filter(node => node.props?.className === 'signup-guardian__prompt').length, 1);
   removes[0].props.onClick();
   assert.deepEqual(changed.map(item => item.id), ['g1', 'g3']);
+  const one = Fields({ guardians: [guardian()], onChange: next => { changed = next; } });
+  assert.equal(nodes(one).some(node => node.props?.className === 'signup-guardian__prompt'), false);
+  nodes(one).find(node => node.props?.children === 'Add guardian').props.onClick();
+  assert.equal(changed.length, 2);
+});
+
+test('main guardian resets: a new email clears all checks, a changed recorded name or relationship only the confirmation', () => {
+  const saved = { name: 'Pat Parent', relationship: 'Mother', email: 'Parent@Example.test' };
+  const next = (overrides = {}) => ({ name: ' Pat Parent ', relationship: 'Mother', email: ' parent@example.test', phone: '021 999 0000', ...overrides });
+  assert.equal(model.mainGuardianReset(saved, next()), 'none', 'case, spaces and a phone change clear nothing');
+  assert.equal(model.mainGuardianReset(saved, next({ name: 'Pat Smith' })), 'relationship');
+  assert.equal(model.mainGuardianReset(saved, next({ relationship: 'Aunt' })), 'relationship');
+  assert.equal(model.mainGuardianReset(saved, next({ email: 'other@example.test', name: 'Pat Smith' })), 'all');
+  assert.equal(model.mainGuardianReset({ name: null, relationship: ' ', email: 'parent@example.test' }, next()), 'none', 'filling blanks');
+  assert.equal(model.mainGuardianReset(undefined, next()), 'none');
+});
+
+test('the contact policy is needed only when a position gains a guardian or a guardian email changes', () => {
+  const saved = ['a', 'b', 'c'].map(name => ({ name, relationship: 'Aunt', email: `${name}@example.test` }));
+  const input = (email, overrides = {}) => ({ name: 'New name', relationship: 'Uncle', email, phone: '021 123 4567', ...overrides });
+  const emails = list => list.map(email => input(email));
+  assert.equal(model.contactPolicyNeeded(saved, emails([' A@Example.test ', 'b@example.test', 'c@example.test'])), false,
+    'names, relationships, case and spaces do not need it');
+  assert.equal(model.contactPolicyNeeded(saved, emails(['a@example.test', 'b@example.test'])), false, 'removing the last guardian');
+  assert.equal(model.contactPolicyNeeded(saved, emails(['a@example.test', 'c@example.test'])), true, 'removing guardian 2 shifts 3');
+  assert.equal(model.contactPolicyNeeded(saved, emails(['a@example.test', 'b2@example.test', 'c@example.test'])), true);
+  assert.equal(model.contactPolicyNeeded(saved.slice(0, 1), emails(['a@example.test', 'new@example.test'])), true, 'adding');
+  assert.equal(model.contactPolicyNeeded([], emails(['first@example.test'])), true, 'a first guardian for an account with none');
+});
+
+test('the editor names only the checks a save would clear, and the verification hint is for minors', () => {
+  const { notice } = editorHarness();
+  const profile = selfProfile();
+  const draftWith = overrides => withGuardians(profile, [{ ...api.profileDraft(profile).guardians[0], ...overrides }]);
+  assert.match(notice(verifiedMain, draftWith({ email: 'new@example.test' }), true),
+    /^Saving a new email for the main guardian clears their email check, signup permission and the school’s relationship confirmation\. Send the main guardian verification again after saving\.$/);
+  assert.doesNotMatch(notice(verifiedMain, draftWith({ email: 'new@example.test' }), false), /Send the main guardian/);
+  assert.equal(notice(verifiedMain, draftWith({ name: 'Pat Smith' }), true),
+    'Saving a new name or relationship for the main guardian clears the school’s relationship confirmation.');
+  assert.equal(notice({ ...verifiedMain, relationshipConfirmedAt: null }, draftWith({ name: 'Pat Smith' }), true), '');
+  const unverified = { ...verifiedMain, emailVerifiedAt: null, signupConsentedAt: null, relationshipConfirmedAt: null };
+  assert.equal(notice(unverified, draftWith({ email: 'new@example.test' }), true), '', 'nothing recorded, nothing to clear');
+  assert.equal(notice(verifiedMain, draftWith({ phone: '021 999 0000' }), true), '');
+  assert.equal(notice(null, draftWith({}), true), '');
+});
+
+test('a new main guardian email needs the contact policy before the approved profile is saved', async () => {
+  const calls = [];
+  const render = editorHarness({ request: async (route, init) => { calls.push({ route, init, body: JSON.parse(init.body) }); return selfProfile(); } });
+  const saved = selfProfile({ studentNumber: '261208001' });
+  const changed = withGuardians(saved, [{ ...api.profileDraft(saved).guardians[0], email: 'new.parent@example.test' }]);
+  const view = render(saved, false, changed);
+  assert.match(text(view), /clears their email check, signup permission and the school’s relationship confirmation/);
+  assert.ok(policyBox(view), 'the policy checkbox appears');
+  assert.match(text(view), /Read the contact information policy/);
+  submit(view);
+  assert.deepEqual(render.sets.find(([index]) => index === ERROR_STATE),
+    [ERROR_STATE, 'Accept the contact information policy to save new guardian details.']);
+  assert.equal(calls.length, 0);
+  submit(render(saved, false, changed, true));
+  await Promise.resolve();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].route, '/api/auth/signup/profile');
+  assert.equal(calls[0].init.method, 'PUT');
+  assert.equal(calls[0].body.version, 3);
+  assert.equal(calls[0].body.contactPolicyAccepted, true);
+  assert.equal(calls[0].body.contactPolicyVersion, 'registration-guardian-contact-v1');
+  assert.equal(calls[0].body.profile.guardians[0].email, 'new.parent@example.test');
+});
+
+test('an approved student without a date of birth or guardians must add a main guardian and then saves with no DOB', async () => {
+  const calls = [];
+  const render = editorHarness({ request: async (route, init) => { calls.push(JSON.parse(init.body)); return selfProfile(); } });
+  const saved = selfProfile({ studentNumber: '261208001', dateOfBirth: null, guardians: [] });
+  const empty = api.profileDraft(saved);
+  assert.deepEqual(plain(empty.guardians), []);
+  submit(render(saved, false, empty));
+  assert.deepEqual(render.sets.find(([index]) => index === ERROR_STATE), [ERROR_STATE, 'Add a main parent or guardian.']);
+  const added = withGuardians(saved, [guardian({ id: 'guardian-new' })]);
+  const view = render(saved, false, added, true);
+  assert.ok(policyBox(view), 'a first guardian needs the policy');
+  submit(view);
+  await Promise.resolve();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].profile.dateOfBirth, null);
+  assert.deepEqual(calls[0].profile.guardians, [{ name: 'Pat Parent', relationship: 'Mother', email: 'parent@example.test', phone: '021 123 4567' }]);
+  assert.equal(calls[0].contactPolicyAccepted, true);
+});
+
+test('a phone-only edit saves without the contact policy fields', async () => {
+  const calls = [];
+  const render = editorHarness({ request: async (route, init) => { calls.push(JSON.parse(init.body)); return selfProfile(); } });
+  const saved = selfProfile({ studentNumber: '261208001' });
+  const view = render(saved, false, withGuardians(saved, [{ ...api.profileDraft(saved).guardians[0], phone: '021 999 0000' }]));
+  assert.equal(policyBox(view), undefined);
+  assert.doesNotMatch(text(view), /clears/);
+  submit(view);
+  await Promise.resolve();
+  assert.equal(calls.length, 1);
+  assert.equal('contactPolicyAccepted' in calls[0], false);
+  assert.equal('contactPolicyVersion' in calls[0], false);
 });
 
 function guardianReviewHarness(profile, confirmed) {

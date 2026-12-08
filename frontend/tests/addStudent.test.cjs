@@ -43,28 +43,35 @@ const Picker = Object.assign(function Picker() { return null; }, { MultiSelectSu
 
 const issued = { studentId: 'student-uuid', fullName: 'Sam Student', studentNumber: '261208001',
   approvalStatus: 'APPROVED', faceEnrollmentStatus: 'NOT_ENROLLED' };
+// The real guardian rules; the guardian list itself is a named stub so its props can be inspected.
+const signupModel = load(bundle('features/student-signup/profileFormModel.ts'));
+const parent = { id: 'g1', name: ' Pat Parent ', relationship: 'Mother', email: 'parent@example.test', phone: '021 123 4567' };
 
 function modalHarness(create = async () => issued) {
   const { react, render } = statefulReact();
   const requests = []; const created = []; let closed = 0;
   const AddStudentModal = load(bundle('components/AddStudentModal.tsx', ['./Modal', './MultiSelectPickerModal', './SelectMenu',
-    '../lib/healthIncidentApi', '../lib/apiClient', '../lib/studentApi']), {
+    '../lib/healthIncidentApi', '../lib/apiClient', '../lib/studentApi', '../features/student-signup']), {
     react, './Modal': 'Modal', './SelectMenu': 'SelectMenu',
     './MultiSelectPickerModal': Picker,
     '../lib/healthIncidentApi': { listMyClassOptions: async () => [{ courseOfferingId: 'class-1', label: 'MATHS 101 · Term 1' }] },
     '../lib/apiClient': { apiMessage: error => error.message },
     '../lib/studentApi': { createStudentByStaff: async payload => { requests.push(payload); return create(payload); } },
+    '../features/student-signup': { ...signupModel, GuardianListFields: 'GuardianListFields' },
   }).default;
   const props = { onClose: () => { closed += 1; }, onCreated: student => created.push(student) };
   return { requests, created, get closed() { return closed; }, render: () => render(() => AddStudentModal(props)) };
 }
 
-async function fillStudent(h) {
+const guardianList = root => elements(root).find(node => node.type === 'GuardianListFields');
+
+async function fillStudent(h, guardians = [parent]) {
   h.render(); await flush();
   const input = autoComplete => elements(h.render()).find(node => node.type === 'input' && node.props.autoComplete === autoComplete);
   input('given-name').props.onChange({ target: { value: ' Sam ' } });
   input('family-name').props.onChange({ target: { value: ' Student ' } });
   input('email').props.onChange({ target: { value: ' sam@example.test ' } });
+  guardianList(h.render()).props.onChange(guardians);
   elements(h.render()).find(node => node.type === 'Summary').props.onOpen();
   const picker = h.render();
   assert.equal(picker.type, Picker);
@@ -83,18 +90,22 @@ test('the add-student form has no Student ID input and stays disabled until the 
   const labels = elements(form).filter(node => node.type === 'label').map(textOf);
   assert.deepEqual(labels, ['First name', 'Last name', 'Email', 'Level', 'Programme']);
   assert.equal(elements(form).filter(node => node.type === 'input').length, 4);
+  const guardians = guardianList(form).props.guardians;
+  assert.equal(guardians.length, 1, 'the form starts with an empty main guardian');
+  assert.deepEqual([guardians[0].name, guardians[0].relationship, guardians[0].email, guardians[0].phone], ['', '', '', '']);
   assert.equal(submitButton(form).props.disabled, true);
   await fillStudent(h);
   assert.equal(submitButton(h.render()).props.disabled, false);
 });
 
-test('adding a student sends no Student ID and keeps the server-issued ID on screen until Done', async () => {
+test('adding a student sends the main guardian but no Student ID, and keeps the issued ID on screen until Done', async () => {
   const h = modalHarness();
   await fillStudent(h);
   await h.render().props.onSubmit({ preventDefault() {} });
   assert.equal(h.requests.length, 1);
   assert.deepEqual(JSON.parse(JSON.stringify(h.requests[0])), { universityEmail: 'sam@example.test', firstName: 'Sam',
-    lastName: 'Student', programme: '', classOfferingIds: ['class-1'], consentGiven: false, level: 'LEVEL_1', captures: [] });
+    lastName: 'Student', programme: '', classOfferingIds: ['class-1'], consentGiven: false, level: 'LEVEL_1',
+    guardians: [{ name: 'Pat Parent', relationship: 'Mother', email: 'parent@example.test', phone: '021 123 4567' }], captures: [] });
   assert.equal('studentNumber' in h.requests[0], false);
   assert.deepEqual(h.created, [issued], 'the directory refreshes as soon as the server creates the student');
   const confirmation = h.render();
@@ -120,19 +131,35 @@ test('a failed add shows the server detail as is and keeps the form', async () =
   assert.equal(h.created.length, 0);
 });
 
-test('the staff create request carries no Student ID in its registration part', async () => {
+test('a missing or same-email main guardian stops the add before any request', async () => {
+  const empty = modalHarness();
+  await fillStudent(empty, [{ id: 'g1', name: '', relationship: '', email: '', phone: '' }]);
+  await empty.render().props.onSubmit({ preventDefault() {} });
+  assert.equal(textOf(elements(empty.render()).find(node => node.props?.role === 'alert')), 'Enter a name for the main guardian.');
+  assert.equal(empty.requests.length, 0);
+  const same = modalHarness();
+  await fillStudent(same, [{ ...parent, email: ' SAM@example.test ' }]);
+  await same.render().props.onSubmit({ preventDefault() {} });
+  assert.match(textOf(elements(same.render()).find(node => node.props?.role === 'alert')), /must differ from the student’s login/);
+  assert.equal(same.requests.length, 0);
+});
+
+test('the staff create request carries guardians and no Student ID in its registration part', async () => {
   const calls = [];
   const api = load(bundle('lib/studentApi.ts', ['./apiClient']), {
     './apiClient': { absoluteApiUrl: route => route, request: async (route, options) => { calls.push({ route, options }); return issued; } },
   });
+  const guardians = [{ name: 'Pat Parent', relationship: 'Mother', email: 'parent@example.test', phone: '021 123 4567' }];
   const result = await api.createStudentByStaff({ universityEmail: 'sam@example.test', firstName: 'Sam', lastName: 'Student',
-    programme: '', classOfferingIds: ['class-1'], consentGiven: false, level: 'LEVEL_1', captures: [] });
+    programme: '', classOfferingIds: ['class-1'], consentGiven: false, level: 'LEVEL_1', guardians, captures: [] });
   assert.equal(result.studentNumber, '261208001');
   assert.equal(calls[0].route, '/api/staff/students');
   assert.equal(calls[0].options.method, 'POST');
   const registration = JSON.parse(await calls[0].options.body.get('registration').text());
   assert.equal('studentNumber' in registration, false);
+  assert.equal('captures' in registration, false);
   assert.deepEqual(registration.classOfferingIds, ['class-1']);
+  assert.deepEqual(registration.guardians, guardians);
 });
 
 function studentsPage({ isAdmin, mobile = false }) {
