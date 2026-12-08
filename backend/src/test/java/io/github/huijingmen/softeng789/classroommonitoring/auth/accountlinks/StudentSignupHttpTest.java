@@ -188,24 +188,79 @@ class StudentSignupHttpTest {
         assertThat(students.findById(s.getId()).orElseThrow().getApprovalStatus()).isEqualTo("APPROVED");
         assertThat(students.findById(s.getId()).orElseThrow().isConsentGiven()).isFalse();
     }
-    @Test void staffCreatedRecordStillRequiresBoundActivationProofAndRetainsApprovalExemption() {
-        var s=student(); s.setPasswordHash(null); s.setApprovalStatus("APPROVED"); s=students.saveAndFlush(s);
-        var offering=offering();
+    @Test void minorClaimRequiresBoundProofAndAllGuardianChecksBeforeApproval() throws Exception {
+        var admin=staff("ADMIN");var offering=offering();
+        var created=staffRegistration.create(staffRequest(offering),null,List.of(),admin.getId());
+        var s=students.findById(created.studentId()).orElseThrow();
+        assertThat(s.isSignupChecksRequired()).isFalse();
+        var id=s.getId();
         var noProof=registrationRequest(s.getStudentNumber(),s.getUniversityEmail(),null,offering);
         assertThatThrownBy(() -> registration.registerStudent(noProof,null,List.of())).hasMessageContaining("activate");
-        mailRequests.request(s.getUniversityEmail(),AccountLinkPurpose.STUDENT_REGISTRATION); worker.deliverNext();
+        mailRequests.request(s.getUniversityEmail(),AccountLinkPurpose.STUDENT_REGISTRATION);worker.deliverNext();
         var request=registrationRequest(s.getStudentNumber(),s.getUniversityEmail(),inbox.take(s.getUniversityEmail()),offering);
         var auth=registration.registerStudent(request,null,List.of());
-        assertThat(auth.id()).isEqualTo(s.getId());
-        assertThat(students.findById(s.getId()).orElseThrow().getStudentNumber()).isEqualTo(s.getStudentNumber());
-        assertThat(students.findById(s.getId()).orElseThrow().isSignupChecksRequired()).isFalse();
-        var admin=new Teacher(); String unique=UUID.randomUUID().toString();
-        admin.setStaffNumber(unique);admin.setEmail(unique+"@admin.test");admin.setName("Test Admin");admin.setRole("ADMIN");
-        admin=teachers.saveAndFlush(admin);
-        studentService.approveStudent(s.getId(),admin.getId(),true);
-        assertThat(students.findById(s.getId()).orElseThrow().getApprovalStatus()).isEqualTo("APPROVED");
-    }
+        assertThat(auth.id()).isEqualTo(id);
+        assertThat(auth.approvalStatus()).isEqualTo("PENDING");
+        var claimed=students.findById(id).orElseThrow();
+        assertThat(claimed.getStudentNumber()).isEqualTo(created.studentNumber());
+        assertThat(claimed.isSignupChecksRequired()).isTrue();
+        assertThat(claimed.getEmailVerifiedAt()).isNotNull();
+        mvc.perform(get("/api/auth/signup/profile").cookie(session(claimed)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.signupChecksRequired").value(true));
+        assertClaimApprovalBlocked(id,admin.getId());
 
+        String token=guardianToken(claimed);
+        assertThat(confirm(token,false).getResponse().getStatus()).isEqualTo(400);
+        var unverified=guardians.findByStudentIdAndPosition(id,(short)1).orElseThrow();
+        assertThat(unverified.getEmailVerifiedAt()).isNull();
+        assertThat(unverified.getSignupConsentedAt()).isNull();
+        assertClaimApprovalBlocked(id,admin.getId());
+
+        assertThat(confirm(token,true).getResponse().getStatus()).isEqualTo(204);
+        var verified=guardians.findByStudentIdAndPosition(id,(short)1).orElseThrow();
+        assertThat(verified.getEmailVerifiedAt()).isNotNull();
+        assertThat(verified.getSignupConsentedAt()).isNotNull();
+        assertThat(verified.getRelationshipConfirmedAt()).isNull();
+        assertClaimApprovalBlocked(id,admin.getId());
+        profiles.confirmGuardian(id,admin.getId(),verified.getRevision(),"IN_PERSON");
+        var approved=studentService.approveStudent(id,admin.getId(),true);
+        assertThat(students.findById(approved.id()).orElseThrow().getApprovalStatus()).isEqualTo("APPROVED");
+        assertThat(approved.studentNumber()).isEqualTo(created.studentNumber());
+    }
+    void assertClaimApprovalBlocked(UUID studentId, UUID adminId) {
+        assertThatThrownBy(() -> studentService.approveStudent(studentId,adminId,true))
+                .isInstanceOfSatisfying(org.springframework.web.server.ResponseStatusException.class,
+                        error -> assertThat(error.getStatusCode().value()).isEqualTo(400));
+        assertThat(students.findById(studentId).orElseThrow().getApprovalStatus()).isEqualTo("PENDING");
+    }
+    RegisterStudentRequest claimWithBirth(RegisterStudentRequest request, LocalDate birth) {
+        var profile=new StudentProfileInput(birth,null,null,null,null,request.profile().guardians());
+        return new RegisterStudentRequest(request.universityEmail(),request.fullName(),request.course(),request.classOfferingIds(),
+                request.password(),request.consentGiven(),request.level(),request.attendanceMode(),request.adultConfirmed(),
+                request.noticeVersion(),request.emailProof(),profile,true,"registration-guardian-contact-v1");
+    }
+    @Test void adultClaimRequiresDobButApprovesWithoutAnyGuardianChecks() {
+        var admin=staff("ADMIN");var offering=offering();
+        var created=staffRegistration.create(staffRequest(offering),null,List.of(),admin.getId());
+        var s=students.findById(created.studentId()).orElseThrow();
+        mailRequests.request(s.getUniversityEmail(),AccountLinkPurpose.STUDENT_REGISTRATION);worker.deliverNext();
+        var request=registrationRequest(s.getStudentNumber(),s.getUniversityEmail(),inbox.take(s.getUniversityEmail()),offering);
+        assertThatThrownBy(() -> registration.registerStudent(claimWithBirth(request,null),null,List.of()))
+                .isInstanceOfSatisfying(org.springframework.web.server.ResponseStatusException.class,error -> {
+                    assertThat(error.getStatusCode().value()).isEqualTo(400);
+                    assertThat(error.getReason()).contains("date of birth");
+                });
+        assertThat(students.findById(s.getId()).orElseThrow().getPasswordHash()).isNull();
+        var auth=registration.registerStudent(claimWithBirth(request,LocalDate.of(2000,1,1)),null,List.of());
+        assertThat(auth.approvalStatus()).isEqualTo("PENDING");
+        assertThat(students.findById(s.getId()).orElseThrow().isSignupChecksRequired()).isTrue();
+        var main=guardians.findByStudentIdAndPosition(s.getId(),(short)1).orElseThrow();
+        assertThat(main.getEmailVerifiedAt()).isNull();assertThat(main.getSignupConsentedAt()).isNull();
+        assertThat(main.getRelationshipConfirmedAt()).isNull();
+        var approved=studentService.approveStudent(s.getId(),admin.getId(),true);
+        assertThat(students.findById(approved.id()).orElseThrow().getApprovalStatus()).isEqualTo("APPROVED");
+        assertThat(approved.studentNumber()).isEqualTo(created.studentNumber());
+    }
     @Autowired io.github.huijingmen.softeng789.classroommonitoring.service.StaffStudentRegistrationService staffRegistration;
     @Autowired CourseEnrollmentRepository enrollments;
     Teacher staff(String role) {
@@ -335,15 +390,21 @@ class StudentSignupHttpTest {
             var amended=new RegisterStudentRequest(request.universityEmail(),request.fullName(),request.course(),request.classOfferingIds(),
                     request.password(),request.consentGiven(),request.level(),request.attendanceMode(),request.adultConfirmed(),
                     request.noticeVersion(),request.emailProof(),profile,true,"registration-guardian-contact-v1");
-            registration.registerStudent(amended,null,List.of());
+            var auth=registration.registerStudent(amended,null,List.of());
+            assertThat(auth.approvalStatus()).isEqualTo("PENDING");
+            assertThat(students.findById(s.getId()).orElseThrow().isSignupChecksRequired()).isTrue();
             var saved=guardians.findByStudentIdAndPosition(s.getId(),(short)1).orElseThrow();
             assertThat(saved.getEmail()).isEqualTo(incoming.getFirst().email());
             if(unchanged) {
                 assertThat(saved.getRevision()).isEqualTo(revision);assertThat(saved.getEmailVerifiedAt()).isNotNull();
                 assertThat(saved.getSignupConsentedAt()).isNotNull();assertThat(saved.getRelationshipConfirmedAt()).isNotNull();
+                var approved=studentService.approveStudent(s.getId(),admin.getId(),true);
+                assertThat(students.findById(approved.id()).orElseThrow().getApprovalStatus()).isEqualTo("APPROVED");
+                assertThat(approved.studentNumber()).isEqualTo(created.studentNumber());
             } else {
                 assertThat(saved.getRevision()).isNotEqualTo(revision);assertThat(saved.getEmailVerifiedAt()).isNull();
                 assertThat(saved.getSignupConsentedAt()).isNull();assertThat(saved.getRelationshipConfirmedAt()).isNull();
+                assertClaimApprovalBlocked(s.getId(),admin.getId());
             }
             assertThat(students.findById(s.getId()).orElseThrow().getStudentNumber()).isEqualTo(created.studentNumber());
         }

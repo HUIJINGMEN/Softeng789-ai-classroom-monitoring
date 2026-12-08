@@ -129,7 +129,8 @@ public class AuthService {
             // silently overwriting the other's password.
             // Flush before the enrollment consent path locks/refreshes the student row.
             Student saved = studentRepository.saveAndFlush(existing);
-            signupProfiles.register(saved, request.profile(), true, false);
+            // A claim supplies DOB and guardians, so it must pass the same signup checks as a new account.
+            signupProfiles.register(saved, request.profile(), true, true);
             studentRepository.flush();
             if (verifiedCaptures != null) faceEnrollmentService.persistVerifiedCaptures(saved.getId(), verifiedCaptures);
             if (prepared != null) registrationFaces.save(saved.getId(), prepared);
