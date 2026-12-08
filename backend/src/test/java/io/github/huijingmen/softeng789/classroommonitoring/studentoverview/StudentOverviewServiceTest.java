@@ -145,4 +145,13 @@ class StudentOverviewServiceTest {
         return new LessonReconciliationResponse(classId, "INFOSYS 222", "2026", ReconciliationView.WEEK, week, week.plusDays(6),
                 List.of(session), null, rows, 0, rows.size(), rows.size(), 1, false, false);
     }
+    @Test void unissuedStudentNumberDoesNotBreakSearchOrMatchLiteralNull() {
+        var account=new StudentPaymentAccountRowResponse(UUID.randomUUID(),"Sample Student",null,List.of("SOFTENG"),
+                BigDecimal.ZERO,BigDecimal.ZERO,BigDecimal.ZERO,BigDecimal.ZERO,BigDecimal.ZERO,
+                0,0,0,0,List.of(),null,null,null,StudentPaymentAccountState.NO_PAYMENT_DUE,"NZD");
+        assertThat(StudentOverviewPolicy.matches(account,"sample")).isTrue();
+        assertThat(StudentOverviewPolicy.matches(account,"softeng")).isTrue();
+        assertThat(StudentOverviewPolicy.matches(account,"missing")).isFalse();
+        assertThat(StudentOverviewPolicy.matches(account,"null")).isFalse();
+    }
 }

@@ -64,8 +64,8 @@ class AuthControllerTest {
                   "password": "correct-horse-battery",
                   "consentGiven": true,
                   "level": "LEVEL_1",
-                  "parentContacts": [{"phone": "+64 21 123 4567", "email": "parent@example.test"}],
-                  "contactPolicyAccepted": true, "contactPolicyVersion": "registration-parent-contact-v1",
+                  "profile":{"dateOfBirth":"2000-01-01","guardians":[{"name":"Main Guardian","relationship":"Parent","phone":"+64 21 123 4567","email":"parent@example.test"}]},
+                  "contactPolicyAccepted": true, "contactPolicyVersion": "registration-guardian-contact-v1",
                   "emailProof": "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ"
                 }
                 """.formatted(classId);
@@ -116,8 +116,8 @@ class AuthControllerTest {
                 {"studentNumber":"manual-test", "universityEmail":"manual@test.test",
                  "fullName":"Manual Student", "course":"TEST", "classOfferingIds":["%s"],
                  "password":"correct-horse-battery", "consentGiven":false, "level":"LEVEL_1",
-                 "parentContacts":[{"phone":"+64 21 123 4567","email":"parent@example.test"}],
-                 "contactPolicyAccepted":true,"contactPolicyVersion":"registration-parent-contact-v1"}
+                 "profile":{"dateOfBirth":"2000-01-01","guardians":[{"name":"Main Guardian","relationship":"Parent","phone":"+64 21 123 4567","email":"parent@example.test"}]},
+                 "contactPolicyAccepted":true,"contactPolicyVersion":"registration-guardian-contact-v1"}
                 """.formatted(UUID.randomUUID());
         when(authService.registerStudent(any(), org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull()))
                 .thenReturn(new AuthResponse("test-session", "STUDENT", UUID.randomUUID(),

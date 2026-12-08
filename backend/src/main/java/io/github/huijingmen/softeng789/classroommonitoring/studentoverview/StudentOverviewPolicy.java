@@ -18,7 +18,7 @@ final class StudentOverviewPolicy {
     static boolean matches(StudentPaymentAccountRowResponse account, String query) {
         String search = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
         return account.studentName().toLowerCase(Locale.ROOT).contains(search)
-                || account.studentNumber().toLowerCase(Locale.ROOT).contains(search)
+                || (account.studentNumber()!=null && account.studentNumber().toLowerCase(Locale.ROOT).contains(search))
                 || account.courses().stream().anyMatch(course -> course.toLowerCase(Locale.ROOT).contains(search));
     }
 

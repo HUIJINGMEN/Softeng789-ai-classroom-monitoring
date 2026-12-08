@@ -46,7 +46,7 @@ public final class AttendanceRosterPolicy {
                 .forEach(row -> students.putIfAbsent(row.getStudent().getId(), row.getStudent()));
         return students.values().stream()
                 .sorted(Comparator.comparing(Student::getLastName).thenComparing(Student::getFirstName)
-                        .thenComparing(Student::getStudentNumber))
+                        .thenComparing(Student::getStudentNumber, Comparator.nullsLast(Comparator.naturalOrder())))
                 .toList();
     }
 }
