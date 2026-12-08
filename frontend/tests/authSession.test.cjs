@@ -50,16 +50,17 @@ test('registration preserves machine-readable recovery codes independently of er
   const h = harness(); h.render();
   h.requests[0].reject(new h.ApiError()); await flush();
   const registration = h.render().registerStudent({}, []);
-  const code = 'STUDENT_NUMBER_RESERVATION_INVALID';
-  h.requests[1].reject(new h.ApiError('This number can no longer be used.', 409, code));
+  // Any server code passes through unchanged; this one is a neutral placeholder, not a contract value.
+  const code = 'EXAMPLE_RECOVERY_CODE';
+  h.requests[1].reject(new h.ApiError('This request can no longer be used.', 409, code));
   assert.equal(await registration, null);
   assert.equal(h.render().errorCode, code);
-  assert.equal(h.render().error, 'This number can no longer be used.');
+  assert.equal(h.render().error, 'This request can no longer be used.');
   h.render().clearError();
   assert.equal(h.render().errorCode, undefined);
   assert.equal(h.render().error, '');
   const retry = h.render().registerStudent({}, []);
-  h.requests[2].reject(new Error('student ID reservation wording without an API code'));
+  h.requests[2].reject(new Error('similar wording without an API code'));
   await retry;
   assert.equal(h.render().errorCode, undefined);
 });

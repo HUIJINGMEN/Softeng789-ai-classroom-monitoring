@@ -219,6 +219,11 @@ test('link inspection and request confirmation use semantic status output with p
   assert.equal(nodes(output).some(node => ['h3', 'p', 'div', 'section'].includes(node.type)), false);
 });
 
+// Pure models only: the signup feature's public index also carries components and API hooks.
+const signupModel = load(bundle('../student-signup/profileFormModel.ts'));
+const registrationModel = load(bundle('../../components/auth/studentRegistrationModel.ts', ['../../features/student-signup']),
+  { '../../features/student-signup': signupModel });
+
 function registrationPage(initialMode = 'register', registrationOptions) {
   const state = []; let cursor = 0; const submitted = [];
   const effects = []; let mounted = false;
@@ -227,18 +232,17 @@ function registrationPage(initialMode = 'register', registrationOptions) {
       return [state[i], next => { state[i] = typeof next === 'function' ? next(state[i]) : next; }]; } };
   const component = load(bundle('../../pages/AuthPage.tsx', [
     'react', 'react/jsx-runtime', '../components/auth/LoginForm', '../components/auth/RegisterForm',
-    '../components/auth/StudentFaceRegistrationStep', '../lib/apiClient', '../lib/classAdminApi',
-    '../lib/faceEnrollment', '../features/account-access/AccountLinkRequestForm', '../hooks/useStudentNumberReservation',
+    '../components/auth/StudentFaceRegistrationStep', '../components/auth/studentRegistrationModel', '../lib/apiClient',
+    '../lib/faceEnrollment', '../features/account-access', '../features/student-signup',
   ]), {
     react, '../components/auth/LoginForm': 'LoginForm', '../components/auth/RegisterForm': 'RegisterForm',
     '../components/auth/StudentFaceRegistrationStep': 'FaceStep',
+    '../components/auth/studentRegistrationModel': registrationModel,
     '../lib/apiClient': { request: async () => registrationOptions },
-    '../lib/classAdminApi': { listPublicClasses: async () => [] },
     '../lib/faceEnrollment': { hasRequiredEnrollmentCaptures: captures => captures.length === 7 },
-    '../features/account-access/AccountLinkRequestForm': 'LinkRequest',
-    // The server reserves the school student ID; the page only shows it and sends its token back.
-    '../hooks/useStudentNumberReservation': { useStudentNumberReservation: () => ({ status: 'ready', retry() {}, discard() {},
-      reservation: { studentNumber: '261130001', reservationToken: 'r'.repeat(43), expiresAt: '2026-12-01T00:00:00Z' } }) },
+    '../features/account-access': { AccountLinkRequestForm: 'LinkRequest', ContactVerification: 'ContactVerification',
+      passwordIssue: model.passwordIssue },
+    '../features/student-signup': signupModel,
   }).default;
   const auth = { clearError() {}, error: '', busy: false,
     async registerStudent(payload, captures) { submitted.push({ payload, captures }); return true; } };
@@ -249,13 +253,23 @@ function registrationPage(initialMode = 'register', registrationOptions) {
   }, submitted };
 }
 
-function fillFaceRegistration(h) {
+const mainGuardian = { id: 'guardian-1', name: 'Pat Parent', relationship: 'Mother', email: 'parent@example.test',
+  phone: '+64 21 123 4567' };
+const studentProfile = (dateOfBirth, guardians = [mainGuardian]) =>
+  ({ dateOfBirth, schoolName: 'Auckland Grammar', phone: '', contactEmail: '', address: '', guardians });
+
+function fillRegistration(h, dateOfBirth = '2000-01-01') {
   const details = h.render().props;
   details.onFullNameChange('New Student');
   details.onEmailChange('new@example.test'); details.onPasswordChange('strong-password');
   details.onConfirmPasswordChange('strong-password');
-  details.onParentContactsChange([{id:'parent-1',phone:'+64 21 123 4567',email:'parent@example.test'}]);
-  details.onFaceConsentChange(true); details.onContactPolicyChange(true);
+  details.onProfileChange(studentProfile(dateOfBirth));
+  details.onContactPolicyChange(true);
+}
+
+function fillFaceRegistration(h) {
+  fillRegistration(h);
+  h.render().props.onFaceConsentChange(true);
 }
 
 test('face registration stays blocked while the feature is unavailable', async () => {
@@ -269,9 +283,9 @@ test('face registration stays blocked while the feature is unavailable', async (
 
 test('face registration requires the capture step, current consent and all seven captures', async () => {
   const h = registrationPage('register', { faceEnabled: true, noticeVersion: 'test-notice' });
-  const displayedStudentNumber = h.render().props.studentNumber;
-  assert.match(displayedStudentNumber, /^\d{9}$/);
+  assert.equal('studentNumber' in h.render().props, false, 'the form never shows a Student ID before approval');
   fillFaceRegistration(h);
+  assert.equal(h.render().props.minor, false);
   await Promise.resolve();
   await h.render().props.onSubmit({ preventDefault() {} });
   assert.equal(h.render().type, 'FaceStep');
@@ -292,20 +306,39 @@ test('face registration requires the capture step, current consent and all seven
   h.render().props.onCapturesChange(Array(7).fill('capture'));
   await h.render().props.onSubmit({ preventDefault() {} });
   assert.equal(h.submitted.length, 1);
-  assert.equal(h.submitted[0].payload.attendanceMode, 'FACE');
-  // Student IDs are assigned, never typed: YYMMDD sign-up date + 3-digit sequence (placeholder until server-side).
-  assert.match(h.submitted[0].payload.studentNumber, /^\d{9}$/);
-  assert.equal(h.submitted[0].payload.studentNumber, displayedStudentNumber, 'submit the same school-assigned ID displayed in the form');
-  assert.equal(h.submitted[0].payload.studentNumber, '261130001');
-  assert.equal(h.submitted[0].payload.studentNumberReservation, 'r'.repeat(43), 'prove the ID was reserved for this form');
-  assert.equal(h.submitted[0].payload.consentGiven, true);
-  assert.equal(h.submitted[0].payload.adultConfirmed, true);
-  assert.equal(h.submitted[0].payload.noticeVersion, 'test-notice');
-  assert.equal(h.submitted[0].payload.contactPolicyAccepted, true);
-  assert.equal(h.submitted[0].payload.contactPolicyVersion, 'registration-parent-contact-v1');
-  assert.equal(h.submitted[0].payload.parentContacts[0].email, 'parent@example.test');
-  for (const key of ['level','course','classOfferingIds']) assert.equal(key in h.submitted[0].payload, false);
-  assert.equal(h.submitted[0].captures.length, 7);
+  const { payload, captures } = h.submitted[0];
+  assert.equal(payload.attendanceMode, 'FACE');
+  assert.equal(payload.consentGiven, true);
+  assert.equal(payload.adultConfirmed, true);
+  assert.equal(payload.noticeVersion, 'test-notice');
+  assert.equal(payload.contactPolicyAccepted, true);
+  assert.equal(payload.contactPolicyVersion, 'registration-guardian-contact-v1');
+  assert.equal(payload.profile.dateOfBirth, '2000-01-01');
+  assert.deepEqual(JSON.parse(JSON.stringify(payload.profile.guardians)), [{ name: 'Pat Parent', relationship: 'Mother',
+    email: 'parent@example.test', phone: '+64 21 123 4567' }]);
+  // The server issues the Student ID on approval; signup neither types nor reserves one.
+  for (const key of ['studentNumber', 'studentNumberReservation', 'parentContacts', 'level', 'course', 'classOfferingIds'])
+    assert.equal(key in payload, false, key);
+  assert.equal(captures.length, 7);
+});
+
+test('a student under 18 submits manual attendance with no face consent, camera step or photos', async () => {
+  // Face registration is unavailable here: a minor's signup must not depend on it.
+  const h = registrationPage();
+  fillRegistration(h, '2015-06-01');
+  assert.equal(h.render().props.minor, true);
+  await h.render().props.onSubmit({ preventDefault() {} });
+  assert.equal(h.render().type, 'RegisterForm', 'minors never reach the camera');
+  assert.equal(h.render().props.errorMessage, '');
+  assert.equal(h.submitted.length, 1);
+  const { payload, captures } = h.submitted[0];
+  assert.equal(payload.attendanceMode, 'MANUAL');
+  assert.equal(payload.consentGiven, false);
+  assert.equal(payload.adultConfirmed, false);
+  assert.equal('noticeVersion' in payload, false);
+  assert.equal(payload.contactPolicyVersion, 'registration-guardian-contact-v1');
+  assert.equal(payload.profile.guardians[0].email, 'parent@example.test');
+  assert.equal(captures.length, 0);
 });
 
 test('student registration opens the original form directly while staff activation still verifies email', () => {
@@ -326,21 +359,29 @@ test('password recovery still requests a verified email link', () => {
   assert.equal(h.render().props.purpose, 'PASSWORD_RESET');
 });
 
-test('registration requires parent contacts and current policy acceptance before opening the camera', async () => {
-  const h = registrationPage('register', {faceEnabled:true, noticeVersion:'test-notice'});
+test('registration requires a date of birth, a valid main guardian and both policies before opening the camera', async () => {
+  const h = registrationPage('register', { faceEnabled: true, noticeVersion: 'test-notice' });
   fillFaceRegistration(h);
   await Promise.resolve();
-  h.render().props.onParentContactsChange([{id:'parent-1',phone:'',email:''}]);
-  await h.render().props.onSubmit({preventDefault(){}});
-  assert.equal(h.render().type, 'RegisterForm');
-  assert.match(h.render().props.errorMessage, /valid phone number/);
-  h.render().props.onParentContactsChange([{id:'parent-1',phone:'+64 21 123 4567',email:'parent@example.test'}]);
+  const submitWith = async profile => {
+    h.render().props.onProfileChange(profile);
+    await h.render().props.onSubmit({ preventDefault() {} });
+    assert.equal(h.render().type, 'RegisterForm');
+    return h.render().props.errorMessage;
+  };
+  assert.match(await submitWith(studentProfile('')), /date of birth/);
+  assert.match(await submitWith(studentProfile('2000-01-01', [])), /main parent or guardian/);
+  assert.match(await submitWith(studentProfile('2000-01-01', [{ ...mainGuardian, phone: '' }])),
+    /valid phone number for the main guardian/);
+  assert.match(await submitWith(studentProfile('2000-01-01', [{ ...mainGuardian, email: 'NEW@example.test' }])),
+    /must differ from the student’s login/);
+  h.render().props.onProfileChange(studentProfile('2000-01-01'));
   h.render().props.onContactPolicyChange(false);
-  await h.render().props.onSubmit({preventDefault(){}});
+  await h.render().props.onSubmit({ preventDefault() {} });
   assert.match(h.render().props.errorMessage, /contact information policy/);
   h.render().props.onContactPolicyChange(true);
   h.render().props.onFaceConsentChange(false);
-  await h.render().props.onSubmit({preventDefault(){}});
+  await h.render().props.onSubmit({ preventDefault() {} });
   assert.match(h.render().props.errorMessage, /face recognition policy/);
   assert.equal(h.submitted.length, 0);
 });

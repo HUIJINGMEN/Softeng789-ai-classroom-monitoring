@@ -38,7 +38,8 @@ interface Props {
   readonly onQueryChange: (value: string) => void;
   readonly onCourseChange: (value: string) => void;
   readonly onLevelChange: (value: 'All' | StudentLevel) => void;
-  readonly onAdd: () => void;
+  /** Only administrators add students; without it the directory has no Add action. */
+  readonly onAdd?: () => void;
   readonly onOpen: (id: string) => void;
   readonly onRetry: () => void;
   readonly onClear: () => void;
@@ -59,9 +60,9 @@ export default function MobileStudentDirectory(props: Props) {
           <h2 id="mobile-students-title">Student directory</h2>
           <p>{props.totalCount} student{props.totalCount === 1 ? '' : 's'} {institutionWide ? 'across the institution' : 'in your classes'}</p>
         </div>
-        <button type="button" className="mobile-directory__primary" onClick={props.onAdd}>
+        {props.onAdd && <button type="button" className="mobile-directory__primary" onClick={props.onAdd}>
           <IconUserPlus /><span>Add</span>
-        </button>
+        </button>}
       </header>
 
       <SearchField
@@ -149,7 +150,8 @@ export default function MobileStudentDirectory(props: Props) {
         {!props.loading && !props.error && props.records.length === 0 && (
           <div className="mobile-directory__state">
             <strong>{props.totalCount === 0 ? 'No students yet' : 'No matching students'}</strong>
-            <span>{props.totalCount === 0 ? 'Add a student to start the directory.' : 'Try another name, course or level.'}</span>
+            <span>{props.totalCount > 0 ? 'Try another name, course or level.'
+              : props.onAdd ? 'Add a student to start the directory.' : 'Students appear here once an administrator adds them.'}</span>
             {props.totalCount > 0 && <button type="button" onClick={props.onClear}>Clear filters</button>}
           </div>
         )}

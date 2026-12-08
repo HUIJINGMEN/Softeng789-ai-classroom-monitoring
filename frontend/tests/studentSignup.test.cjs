@@ -1,0 +1,535 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { buildSync } = require('esbuild');
+const vm = require('node:vm');
+const path = require('node:path');
+
+function load(file, mocks = {}) {
+  const code = buildSync({ entryPoints: [path.join(__dirname, '../src/features/student-signup', file)], bundle: true,
+    platform: 'node', format: 'cjs', write: false, external: Object.keys(mocks), loader: { '.css': 'empty' } }).outputFiles[0].text;
+  const module = { exports: {} };
+  vm.runInNewContext(code, { module, exports: module.exports, require: name => mocks[name] ?? require(name), Intl, Date });
+  return module.exports;
+}
+// Values built inside the VM context have their own prototypes; compare them as plain JSON.
+const plain = value => JSON.parse(JSON.stringify(value));
+function nodes(element) {
+  if (!element || typeof element !== 'object') return [];
+  return [element, ...[element.props?.children].flat(Infinity).flatMap(nodes)];
+}
+const text = view => JSON.stringify(view);
+const jsx = require('react/jsx-runtime');
+
+const model = load('profileFormModel.ts');
+const api = load('profileApi.ts', { '../../lib/apiClient': { request() { throw Error('Unexpected API call'); } } });
+const reviewModel = load('signupReviewModel.ts');
+const TODAY = '2026-12-08';
+
+const guardian = (overrides = {}) => ({
+  id: 'g1', name: 'Pat Parent', relationship: 'Mother', email: 'parent@example.test', phone: '021 123 4567', ...overrides,
+});
+const draft = (overrides = {}) => ({
+  dateOfBirth: '2000-01-01', schoolName: '', phone: '', contactEmail: '', address: '', guardians: [guardian()], ...overrides,
+});
+const verifiedMain = {
+  position: 1, name: 'Pat Parent', relationship: 'Mother', email: 'parent@example.test', phone: '021 123 4567',
+  needsCompletion: false, emailVerifiedAt: 'now', signupConsentedAt: 'now', relationshipConfirmedAt: 'now', revision: 'rev-1',
+};
+const migrated = {
+  position: 2, name: null, relationship: 'Aunt', email: 'aunt@example.test', phone: '021 222 3333',
+  needsCompletion: true, emailVerifiedAt: null, signupConsentedAt: null, relationshipConfirmedAt: null, revision: null,
+};
+const selfProfile = (overrides = {}) => ({
+  id: 'student-1', studentNumber: null, name: 'Sam Student', loginEmail: 'sam@example.test', dateOfBirth: '2012-05-01',
+  schoolName: null, address: null, phone: null, contactEmail: null, version: 3, signupChecksRequired: true,
+  emailVerifiedAt: null, guardians: [verifiedMain], ...overrides,
+});
+
+test('age policy uses Auckland dates and handles exact birthdays and leap-day anniversaries', () => {
+  assert.equal(model.schoolDate(new Date('2026-11-18T12:00:00Z')), '2026-11-19');
+  assert.equal(model.isMinor('2008-11-19', '2026-11-18'), true);
+  assert.equal(model.isMinor('2008-11-19', '2026-11-19'), false);
+  assert.equal(model.isMinor('2008-02-29', '2026-02-27'), true);
+  assert.equal(model.isMinor('2008-02-29', '2026-02-28'), false);
+  assert.equal(model.isMinor('', TODAY), false);
+});
+
+test('signup requires a past date of birth while legacy profiles may keep it blank', () => {
+  const missing = model.profileDetailsIssue(draft({ dateOfBirth: '' }), true, TODAY);
+  assert.equal(missing.field, 'dateOfBirth');
+  assert.match(missing.message, /date of birth/);
+  assert.equal(model.profileDetailsIssue(draft({ dateOfBirth: '' }), false, TODAY), null);
+  for (const birth of ['2020-02-30', 'not-a-date', '2999-01-01', TODAY])
+    assert.match(model.profileDetailsIssue(draft({ dateOfBirth: birth }), true, TODAY).message, /valid date of birth/);
+  assert.equal(model.profileDetailsIssue(draft({ contactEmail: 'not-an-email' }), true, TODAY).field, 'contactEmail');
+  assert.equal(model.profileDetailsIssue(draft(), true, TODAY), null);
+});
+
+test('a main guardian is required, at most three are allowed and the issue names the exact guardian and field', () => {
+  assert.equal(model.guardiansIssue([]).field, 'guardians');
+  assert.match(model.guardiansIssue(Array.from({ length: 4 }, () => guardian())).message, /up to three/);
+  assert.equal(model.guardiansIssue([guardian(), guardian({ email: 'b@example.test' }), guardian({ email: 'c@example.test' })]), null);
+  for (const field of ['name', 'relationship', 'email', 'phone']) {
+    const issue = model.guardiansIssue([guardian({ [field]: ' ' })]);
+    assert.equal(issue.field, field);
+    assert.equal(issue.guardianIndex, 0);
+    assert.match(issue.message, /the main guardian/);
+  }
+  const second = model.guardiansIssue([guardian(), guardian({ phone: '12345' })]);
+  assert.deepEqual([second.field, second.guardianIndex], ['phone', 1]);
+  assert.match(second.message, /guardian 2/);
+  assert.equal(model.isPhoneNumber('+64 (21) 123-4567'), true);
+  assert.equal(model.isPhoneNumber('1234567890123456'), false);
+  assert.equal(model.guardianLabel(0), 'Main guardian');
+  assert.equal(model.guardianLabel(2), 'Guardian 3');
+});
+
+test('a guardian email must differ from the student login and contact emails, ignoring case and spaces', () => {
+  const issue = model.guardianIssue(guardian(), 0, [' PARENT@EXAMPLE.TEST ']);
+  assert.equal(issue.field, 'email');
+  assert.match(issue.message, /must differ/);
+  assert.deepEqual(plain(model.studentEmails('sam@example.test', { contactEmail: ' ' })), ['sam@example.test']);
+  assert.match(model.profileIssue(draft({ contactEmail: 'parent@example.test' }), { loginEmail: 'sam@example.test', today: TODAY }), /must differ/);
+  assert.equal(model.profileIssue(draft(), { loginEmail: 'sam@example.test', today: TODAY }), '');
+});
+
+test('the profile payload trims values, sends blanks as null and never sends editor keys', () => {
+  const payload = plain(model.profilePayload(draft({
+    schoolName: '  ', address: ' 1 Queen St ', guardians: [guardian({ name: ' Pat ' }), guardian({ id: 'g2', email: ' two@example.test ' })],
+  })));
+  assert.deepEqual(payload, {
+    dateOfBirth: '2000-01-01', schoolName: null, address: '1 Queen St', phone: null, contactEmail: null,
+    guardians: [
+      { name: 'Pat', relationship: 'Mother', email: 'parent@example.test', phone: '021 123 4567' },
+      { name: 'Pat Parent', relationship: 'Mother', email: 'two@example.test', phone: '021 123 4567' },
+    ],
+  });
+  assert.equal(model.studentIdLabel(null), 'Issued on approval');
+  assert.equal(model.studentIdLabel('261208001'), '261208001');
+});
+
+test('saved profiles become drafts in position order without verification state, and position 1 is the main guardian', () => {
+  const profile = selfProfile({ guardians: [migrated, verifiedMain] });
+  const value = plain(api.profileDraft(profile));
+  assert.deepEqual(value.guardians.map(item => [item.id, item.name, item.relationship]),
+    [['saved-1', 'Pat Parent', 'Mother'], ['saved-2', '', 'Aunt']]);
+  assert.deepEqual(Object.keys(value.guardians[0]).sort(), ['email', 'id', 'name', 'phone', 'relationship']);
+  assert.equal(api.mainGuardian(profile).position, 1);
+  assert.equal(api.mainGuardian(selfProfile({ guardians: [] })), null);
+});
+
+test('profile, verification and guardian-confirmation requests use the contract shapes', async () => {
+  const calls = [];
+  const client = load('profileApi.ts', { '../../lib/apiClient': { request: async (url, options) => calls.push({ url, options }) } });
+  await client.saveSelfProfile(7, draft());
+  await client.requestContactVerification('GUARDIAN_VERIFICATION');
+  await client.getSignupReview('student/1');
+  await client.confirmGuardianRelationship('student/1', 'rev-1', 'IN_PERSON');
+  assert.equal(calls[0].url, '/api/auth/signup/profile');
+  assert.equal(calls[0].options.method, 'PUT');
+  const body = JSON.parse(calls[0].options.body);
+  assert.deepEqual(Object.keys(body).sort(), ['profile', 'version']);
+  assert.equal(body.version, 7);
+  assert.deepEqual(Object.keys(body.profile.guardians[0]).sort(), ['email', 'name', 'phone', 'relationship']);
+  assert.equal(calls[1].url, '/api/auth/signup/verification');
+  assert.deepEqual(JSON.parse(calls[1].options.body), { purpose: 'GUARDIAN_VERIFICATION' });
+  assert.equal(calls[2].url, '/api/students/student%2F1/signup-profile');
+  assert.equal(calls[3].url, '/api/students/student%2F1/guardian-confirmation');
+  assert.deepEqual(JSON.parse(calls[3].options.body), { revision: 'rev-1', method: 'IN_PERSON', relationshipConfirmed: true });
+});
+
+test('guardian screen never confirms on inspection and submits only explicit permission once', async () => {
+  const state = []; let cursor = 0; let sent = 0; let finish;
+  const react = { ...require('react'),
+    useState(initial) { const index = cursor++; if (!(index in state)) state[index] = initial;
+      return [state[index], next => { state[index] = next; }]; },
+    useRef(initial) { const index = cursor++; return state[index] ??= { current: initial }; },
+  };
+  const component = load('../account-access/ContactVerification.tsx', {
+    react, 'react/jsx-runtime': jsx,
+    '../../lib/apiClient': { apiMessage: error => error.message },
+    './api': { confirmContact: async (token, permission, notice) => {
+      sent++; assert.equal(token, 'private-proof'); assert.equal(permission, true);
+      assert.equal(notice, 'guardian-signup-v1');
+      return new Promise(resolve => { finish = resolve; });
+    } },
+  }).default;
+  const render = () => { cursor = 0; return component({ token: 'private-proof',
+    details: { purpose: 'GUARDIAN_VERIFICATION', role: 'STUDENT', email: null, studentName: 'Sample Student' } }); };
+  let view = render();
+  assert.equal(sent, 0);
+  assert.equal(text(view).includes('private-proof'), false);
+  assert.ok(text(view).includes('main parent or guardian'));
+  assert.equal(nodes(view).find(node => node.type === 'button').props.disabled, true);
+  await view.props.onSubmit({ preventDefault() {} });
+  assert.equal(sent, 0);
+  nodes(view).find(node => node.type === 'input').props.onChange({ target: { checked: true } });
+  const submitted = render().props.onSubmit({ preventDefault() {} });
+  await render().props.onSubmit({ preventDefault() {} });
+  assert.equal(sent, 1);
+  finish(); await submitted;
+  assert.ok(nodes(render()).some(node => node.props?.role === 'status'));
+});
+
+test('a minor needs each main-guardian check, and other guardians never block approval', () => {
+  for (const [field, expected] of [
+    ['emailVerifiedAt', /email verification pending/],
+    ['signupConsentedAt', /signup permission pending/],
+    ['relationshipConfirmedAt', /relationship confirmation pending/],
+  ]) {
+    const status = reviewModel.signupReviewStatus(selfProfile({ guardians: [{ ...verifiedMain, [field]: null }] }), TODAY);
+    assert.equal(status.ready, false);
+    assert.equal(status.minor, true);
+    assert.match(status.label, expected);
+    assert.equal(reviewModel.registrationReadiness({ attendanceMode: 'MANUAL' }, status).ready, false);
+  }
+  assert.match(reviewModel.signupReviewStatus(selfProfile({ guardians: [] }), TODAY).label, /Main guardian details required/);
+  const ready = reviewModel.signupReviewStatus(selfProfile({ guardians: [migrated, verifiedMain] }), TODAY);
+  assert.equal(ready.ready, true);
+  assert.equal(reviewModel.registrationReadiness({ attendanceMode: 'MANUAL' }, ready).label, 'Ready for review');
+  const exempt = reviewModel.signupReviewStatus(selfProfile({ signupChecksRequired: false, guardians: [] }), TODAY);
+  assert.equal(exempt.ready, true);
+});
+
+test('an adult has no guardian condition: none recorded, unverified or unconfirmed are all ready', () => {
+  for (const guardians of [[], [{ ...verifiedMain, emailVerifiedAt: null, signupConsentedAt: null, relationshipConfirmedAt: null }], [migrated]]) {
+    const status = reviewModel.signupReviewStatus(selfProfile({ dateOfBirth: '2000-01-01', guardians }), TODAY);
+    assert.equal(status.ready, true);
+    assert.equal(status.minor, false);
+    assert.match(status.label, /Adult/);
+  }
+});
+
+test('unknown guardian status, a minor using face and expired photos are never counted as ready', () => {
+  const face = { attendanceMode: 'FACE', faceReviewState: 'PENDING' };
+  assert.equal(reviewModel.registrationReadiness(face).ready, false);
+  assert.equal(reviewModel.registrationReadiness(face, reviewModel.unavailableSignup).ready, false);
+  const minor = reviewModel.signupReviewStatus(selfProfile(), TODAY);
+  assert.equal(minor.ready, true);
+  assert.equal(reviewModel.registrationReadiness(face, minor).ready, false);
+  const adult = reviewModel.signupReviewStatus(selfProfile({ dateOfBirth: '2000-01-01' }), TODAY);
+  assert.equal(reviewModel.registrationReadiness(face, adult).ready, true);
+  assert.equal(reviewModel.registrationReadiness({ ...face, faceReviewState: 'EXPIRED' }, adult).ready, false);
+});
+
+/** Renders the editor with fixed state; `sets` records every state update as [state index, value]. */
+function editorHarness({ request } = {}) {
+  const values = []; const sets = []; let cursor = 0;
+  const react = { ...require('react'),
+    useState: initial => { const index = cursor++; return [index < values.length ? values[index] : initial, next => sets.push([index, next])]; },
+    useRef: initial => ({ current: initial }), useEffect() {} };
+  const editor = load('SelfProfileEditor.tsx', { react, 'react/jsx-runtime': jsx,
+    '../../lib/apiClient': { apiMessage: String, request: request ?? (() => { throw Error('Unexpected API call'); }) },
+    '../../lib/workflowCapabilities': { useWorkflowCapabilities: () => ({ capabilities: { accountEmail: true } }) },
+  });
+  // State order: saved, draft, error, message, busy, reload, policyAccepted.
+  const render = (saved, pending, draftValue = api.profileDraft(saved), policyAccepted = false) => {
+    values.splice(0, values.length, saved, draftValue, '', '', false, 0, policyAccepted);
+    cursor = 0; sets.length = 0;
+    return editor.default({ pending });
+  };
+  return Object.assign(render, { sets, notice: editor.mainGuardianNotice });
+}
+const ERROR_STATE = 2;
+const submit = view => nodes(view).find(node => node.type === 'form').props.onSubmit({ preventDefault() {} });
+const policyBox = view => nodes(view).find(node => node.type === 'input' && node.props.type === 'checkbox');
+const withGuardians = (profile, guardians) => ({ ...api.profileDraft(profile), guardians });
+
+test('an approved student edits, adds and removes guardians like a pending one, and migrated rows still ask for completion', () => {
+  const render = editorHarness();
+  const view = render(selfProfile({ studentNumber: '261208001', guardians: [verifiedMain, migrated] }), false);
+  const list = nodes(view).find(node => typeof node.props?.needsCompletion === 'function');
+  const [main, second] = list.props.guardians;
+  assert.equal('canEdit' in list.props, false);
+  assert.equal('canAddOrRemove' in list.props, false);
+  assert.equal(list.props.needsCompletion(second), true);
+  assert.equal(list.props.needsCompletion({ ...second, name: 'Alex Aunt' }), false);
+  assert.equal(list.props.needsCompletion(main), false);
+  assert.ok(text(view).includes('Some guardian details are incomplete'));
+  assert.ok(text(view).includes('261208001'));
+  assert.doesNotMatch(text(view), /Contact an administrator/);
+  assert.equal(policyBox(view), undefined, 'an unchanged profile needs no policy');
+});
+
+test('a pending student sees "Issued on approval" and can send the minor main-guardian check', () => {
+  const render = editorHarness();
+  const unverified = { ...verifiedMain, emailVerifiedAt: null, signupConsentedAt: null, relationshipConfirmedAt: null };
+  const view = render(selfProfile({ guardians: [unverified] }), true);
+  assert.ok(nodes(view).some(node => typeof node.props?.needsCompletion === 'function'));
+  assert.ok(text(view).includes('Issued on approval'));
+  assert.ok(nodes(view).some(node => node.type === 'button' && node.props.children === 'Send main guardian verification'));
+  const adult = render(selfProfile({ dateOfBirth: '2000-01-01', guardians: [unverified] }), true);
+  assert.equal(nodes(adult).some(node => node.type === 'button' && node.props.children === 'Send main guardian verification'), false);
+});
+
+test('the guardian list edits every field, offers Remove only after the main guardian and stops adding at three', () => {
+  const Fields = load('GuardianListFields.tsx', { 'react/jsx-runtime': jsx }).default;
+  const three = [guardian(), guardian({ id: 'g2' }), guardian({ id: 'g3' })];
+  let changed;
+  const view = Fields({ guardians: three, onChange: next => { changed = next; }, needsCompletion: item => item.id === 'g2' });
+  const removes = nodes(view).filter(node => node.type === 'button' && node.props.children === 'Remove');
+  assert.deepEqual(removes.map(node => node.props['aria-label']), ['Remove guardian 2', 'Remove guardian 3']);
+  assert.equal(nodes(view).find(node => node.props?.children === 'Add guardian').props.disabled, true);
+  assert.ok(nodes(view).filter(node => node.type === 'input').every(node => !node.props.readOnly));
+  assert.equal(nodes(view).filter(node => node.props?.className === 'signup-guardian__prompt').length, 1);
+  removes[0].props.onClick();
+  assert.deepEqual(changed.map(item => item.id), ['g1', 'g3']);
+  const one = Fields({ guardians: [guardian()], onChange: next => { changed = next; } });
+  assert.equal(nodes(one).some(node => node.props?.className === 'signup-guardian__prompt'), false);
+  nodes(one).find(node => node.props?.children === 'Add guardian').props.onClick();
+  assert.equal(changed.length, 2);
+});
+
+test('main guardian resets: a new email clears all checks, a changed recorded name or relationship only the confirmation', () => {
+  const saved = { name: 'Pat Parent', relationship: 'Mother', email: 'Parent@Example.test' };
+  const next = (overrides = {}) => ({ name: ' Pat Parent ', relationship: 'Mother', email: ' parent@example.test', phone: '021 999 0000', ...overrides });
+  assert.equal(model.mainGuardianReset(saved, next()), 'none', 'case, spaces and a phone change clear nothing');
+  assert.equal(model.mainGuardianReset(saved, next({ name: 'Pat Smith' })), 'relationship');
+  assert.equal(model.mainGuardianReset(saved, next({ relationship: 'Aunt' })), 'relationship');
+  assert.equal(model.mainGuardianReset(saved, next({ email: 'other@example.test', name: 'Pat Smith' })), 'all');
+  assert.equal(model.mainGuardianReset({ name: null, relationship: ' ', email: 'parent@example.test' }, next()), 'none', 'filling blanks');
+  assert.equal(model.mainGuardianReset(undefined, next()), 'none');
+});
+
+test('the contact policy is needed for a new main email or a new other guardian email, not for removing or moving', () => {
+  const saved = ['a', 'b', 'c'].map(name => ({ name, relationship: 'Aunt', email: `${name}@example.test` }));
+  const input = (email, overrides = {}) => ({ name: 'New name', relationship: 'Uncle', email, phone: '021 123 4567', ...overrides });
+  const emails = list => list.map(email => input(email));
+  const needed = (before, after) => model.contactPolicyNeeded(before, emails(after));
+  assert.equal(needed(saved, [' A@Example.test ', 'b@example.test', 'c@example.test']), false,
+    'names, relationships, case and spaces do not need it');
+  assert.equal(needed(saved, ['a@example.test', 'b@example.test']), false, 'removing the last guardian');
+  assert.equal(needed(saved, ['a@example.test', 'c@example.test']), false, 'removing guardian 2 moves 3 up');
+  assert.equal(needed(saved, ['a@example.test', 'c@example.test', 'b@example.test']), false, 'swapping guardians 2 and 3');
+  assert.equal(needed(saved, ['a@example.test']), false, 'removing every other guardian');
+  assert.equal(needed(saved, ['a@example.test', 'b2@example.test', 'c@example.test']), true, 'a changed other email');
+  assert.equal(needed(saved, ['b@example.test', 'a@example.test']), true, 'a different main guardian email');
+  assert.equal(needed(saved.slice(0, 1), ['a@example.test', 'new@example.test']), true, 'adding');
+  assert.equal(needed([], ['first@example.test']), true, 'a first guardian for an account with none');
+  assert.equal(needed([], []), false, 'nothing to accept');
+  const shared = ['a', 'x', 'x'].map(name => ({ name, relationship: 'Aunt', email: `${name}@example.test` }));
+  assert.equal(needed(shared, ['a@example.test', 'x@example.test']), false, 'removing one of two guardians who share an email');
+  assert.equal(needed(shared.slice(0, 2), ['a@example.test', 'x@example.test', 'x@example.test']), true,
+    'a second guardian with a shared email is still an added guardian');
+});
+
+test('the editor names only the checks a save would clear, and the verification hint is for minors', () => {
+  const { notice } = editorHarness();
+  const profile = selfProfile();
+  const draftWith = overrides => withGuardians(profile, [{ ...api.profileDraft(profile).guardians[0], ...overrides }]);
+  assert.match(notice(verifiedMain, draftWith({ email: 'new@example.test' }), true),
+    /^Saving a new email for the main guardian clears their email check, signup permission and the school’s relationship confirmation\. Send the main guardian verification again after saving\.$/);
+  assert.doesNotMatch(notice(verifiedMain, draftWith({ email: 'new@example.test' }), false), /Send the main guardian/);
+  assert.equal(notice(verifiedMain, draftWith({ name: 'Pat Smith' }), true),
+    'Saving a new name or relationship for the main guardian clears the school’s relationship confirmation.');
+  assert.equal(notice({ ...verifiedMain, relationshipConfirmedAt: null }, draftWith({ name: 'Pat Smith' }), true), '');
+  const unverified = { ...verifiedMain, emailVerifiedAt: null, signupConsentedAt: null, relationshipConfirmedAt: null };
+  const staleLink = 'A verification email already sent to the main guardian stops working after this change.'
+    + ' Send the main guardian verification again after saving.';
+  assert.equal(notice(unverified, draftWith({ email: 'new@example.test' }), true), staleLink, 'a new email replaces the revision');
+  assert.equal(notice(unverified, draftWith({ relationship: 'Aunt' }), true), staleLink, 'so does a changed relationship');
+  assert.equal(notice(unverified, draftWith({ email: 'new@example.test' }), false), '', 'adults are not offered verification');
+  assert.equal(notice(unverified, draftWith({ phone: '021 999 0000' }), true), '', 'a phone change keeps the revision');
+  assert.equal(notice(verifiedMain, draftWith({ phone: '021 999 0000' }), true), '');
+  assert.equal(notice(null, draftWith({}), true), '');
+});
+
+test('a new main guardian email needs the contact policy before the approved profile is saved', async () => {
+  const calls = [];
+  const render = editorHarness({ request: async (route, init) => { calls.push({ route, init, body: JSON.parse(init.body) }); return selfProfile(); } });
+  const saved = selfProfile({ studentNumber: '261208001' });
+  const changed = withGuardians(saved, [{ ...api.profileDraft(saved).guardians[0], email: 'new.parent@example.test' }]);
+  const view = render(saved, false, changed);
+  assert.match(text(view), /clears their email check, signup permission and the school’s relationship confirmation/);
+  assert.ok(policyBox(view), 'the policy checkbox appears');
+  assert.match(text(view), /Read the contact information policy/);
+  submit(view);
+  assert.deepEqual(render.sets.find(([index]) => index === ERROR_STATE),
+    [ERROR_STATE, 'Accept the contact information policy to save new guardian details.']);
+  assert.equal(calls.length, 0);
+  submit(render(saved, false, changed, true));
+  await Promise.resolve();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].route, '/api/auth/signup/profile');
+  assert.equal(calls[0].init.method, 'PUT');
+  assert.equal(calls[0].body.version, 3);
+  assert.equal(calls[0].body.contactPolicyAccepted, true);
+  assert.equal(calls[0].body.contactPolicyVersion, 'registration-guardian-contact-v1');
+  assert.equal(calls[0].body.profile.guardians[0].email, 'new.parent@example.test');
+});
+
+test('an approved student without a date of birth or guardians must add a main guardian and then saves with no DOB', async () => {
+  const calls = [];
+  const render = editorHarness({ request: async (route, init) => { calls.push(JSON.parse(init.body)); return selfProfile(); } });
+  const saved = selfProfile({ studentNumber: '261208001', dateOfBirth: null, guardians: [] });
+  const empty = api.profileDraft(saved);
+  assert.deepEqual(plain(empty.guardians), []);
+  submit(render(saved, false, empty));
+  assert.deepEqual(render.sets.find(([index]) => index === ERROR_STATE), [ERROR_STATE, 'Add a main parent or guardian.']);
+  const added = withGuardians(saved, [guardian({ id: 'guardian-new' })]);
+  const view = render(saved, false, added, true);
+  assert.ok(policyBox(view), 'a first guardian needs the policy');
+  submit(view);
+  await Promise.resolve();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].profile.dateOfBirth, null);
+  assert.deepEqual(calls[0].profile.guardians, [{ name: 'Pat Parent', relationship: 'Mother', email: 'parent@example.test', phone: '021 123 4567' }]);
+  assert.equal(calls[0].contactPolicyAccepted, true);
+});
+
+test('a phone-only edit saves without the contact policy fields', async () => {
+  const calls = [];
+  const render = editorHarness({ request: async (route, init) => { calls.push(JSON.parse(init.body)); return selfProfile(); } });
+  const saved = selfProfile({ studentNumber: '261208001' });
+  const view = render(saved, false, withGuardians(saved, [{ ...api.profileDraft(saved).guardians[0], phone: '021 999 0000' }]));
+  assert.equal(policyBox(view), undefined);
+  assert.doesNotMatch(text(view), /clears/);
+  submit(view);
+  await Promise.resolve();
+  assert.equal(calls.length, 1);
+  assert.equal('contactPolicyAccepted' in calls[0], false);
+  assert.equal('contactPolicyVersion' in calls[0], false);
+});
+
+test('removing guardian 2 of 3 saves without the contact policy, and guardian 3 moves up', async () => {
+  const calls = [];
+  const render = editorHarness({ request: async (route, init) => { calls.push(JSON.parse(init.body)); return selfProfile(); } });
+  const third = { ...migrated, position: 3, name: 'Chris Cousin', relationship: 'Cousin', email: 'cousin@example.test',
+    needsCompletion: false };
+  const saved = selfProfile({ studentNumber: '261208001', guardians: [verifiedMain, { ...migrated, name: 'Alex Aunt' }, third] });
+  const [main, , last] = api.profileDraft(saved).guardians;
+  const view = render(saved, false, withGuardians(saved, [main, last]));
+  assert.equal(policyBox(view), undefined);
+  submit(view);
+  await Promise.resolve();
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].profile.guardians.map(guardian => guardian.email), ['parent@example.test', 'cousin@example.test']);
+  assert.equal('contactPolicyAccepted' in calls[0], false);
+});
+
+function guardianReviewHarness(profile, confirmed) {
+  const calls = [];
+  const values = [profile, '', confirmed, 'ENROLMENT_RECORD', false, 0]; let cursor = 0;
+  const react = { ...require('react'), useState: initial => [cursor < values.length ? values[cursor++] : initial, () => {}],
+    useRef: initial => ({ current: initial }), useEffect() {} };
+  const profileApi = { ...api, confirmGuardianRelationship: async (...args) => { calls.push(args); return profile; },
+    getSignupReview() { throw Error('Unexpected load'); } };
+  const Review = load('GuardianReview.tsx', { react, 'react/jsx-runtime': jsx, './profileApi': profileApi,
+    '../../components/Modal': 'Modal', '../../lib/apiClient': { apiMessage: String } }).default;
+  return { view: Review({ studentId: 'student-1', onClose() {} }), calls };
+}
+
+test('the admin confirms a minor’s main guardian only after the guardian verified and gave permission', async () => {
+  const waiting = guardianReviewHarness(selfProfile({ guardians: [{ ...verifiedMain, emailVerifiedAt: null, relationshipConfirmedAt: null }, migrated] }), true);
+  const blocked = nodes(waiting.view).find(node => node.props?.children === 'Confirm guardian relationship');
+  assert.equal(blocked.props.disabled, true);
+  const summaries = nodes(waiting.view).filter(node => node.props?.guardian);
+  assert.deepEqual(summaries.map(node => node.props.guardian.position), [1, 2]);
+  assert.ok(text(summaries[1].type(summaries[1].props)).includes('Not recorded'));
+  assert.ok(text(waiting.view).includes('Under 18'));
+  const ready = guardianReviewHarness(selfProfile({ guardians: [{ ...verifiedMain, relationshipConfirmedAt: null }] }), true);
+  const button = nodes(ready.view).find(node => node.props?.children === 'Confirm guardian relationship');
+  assert.equal(button.props.disabled, false);
+  button.props.onClick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(ready.calls, [['student-1', 'rev-1', 'ENROLMENT_RECORD']]);
+  const adult = guardianReviewHarness(selfProfile({ dateOfBirth: '2000-01-01', studentNumber: '261208001' }), false);
+  assert.ok(text(adult.view).includes('Adult: guardian checks are not required for approval.'));
+});
+
+test('review dialog shows the guardian reason, "Issued on approval" and keeps approval disabled', () => {
+  const react = { ...require('react'), useState: initial => [initial, () => {}], useEffect() {} };
+  const pending = reviewModel.signupReviewStatus(selfProfile({ guardians: [{ ...verifiedMain, relationshipConfirmedAt: null }] }), TODAY);
+  const Review = load('../../components/auth/RegistrationReview.tsx', {
+    react, 'react/jsx-runtime': jsx,
+    '../../features/student-signup': { useSignupReviews: () => ({ student: pending }), studentIdLabel: model.studentIdLabel,
+      registrationReadiness: reviewModel.registrationReadiness, checkingSignup: reviewModel.checkingSignup },
+    '../Modal': () => null,
+    '../../lib/apiClient': { request() { throw Error('Unexpected API call'); }, apiMessage: String },
+  }).default;
+  const view = Review({ student: { id: 'student', fullName: 'Student', studentNumber: null, requestedClasses: [], attendanceMode: 'MANUAL' },
+    busy: false, error: '', onClose() {}, onApprove() { throw Error('Unexpected approval'); } });
+  assert.ok(text(view).includes('Main guardian relationship confirmation pending'));
+  assert.ok(text(view).includes('Issued on approval'));
+  assert.equal(nodes(view.props.footer).find(node => node.type === 'button' && node.props.children === 'Approve registration').props.disabled, true);
+});
+
+function renderQueue(pending, statuses, query = '') {
+  let stateIndex = 0;
+  const react = { ...require('react'), useState(initial) {
+    const index = stateIndex++;
+    if (index === 1) return [pending, () => {}];
+    if (index === 3) return [false, () => {}];
+    if (index === 9) return [query, () => {}];
+    return [typeof initial === 'function' ? initial() : initial, () => {}];
+  }, useEffect() {}, useCallback: callback => callback, useMemo: compute => compute() };
+  const mocks = { react, 'react/jsx-runtime': jsx,
+    '../features/student-signup': { GuardianReview: 'GuardianReview', useSignupReviews: () => statuses, studentIdLabel: model.studentIdLabel,
+      registrationReadiness: reviewModel.registrationReadiness, checkingSignup: reviewModel.checkingSignup },
+    '../lib/apiClient': { apiMessage: String },
+    '../lib/format': { avatarTone: () => '', formatDateTime: () => '', statusClass: () => '' },
+    '../lib/studentApi': { listPendingStudents() {}, approveStudent() {}, rejectStudent() {} },
+    '../lib/table': { sortRows: rows => rows, useSort: () => ({ sort: {}, toggle() {} }),
+      usePagination: rows => ({ rows, pageCount: 1 }) },
+    '../components/icons': { IconUserPlus: 'Icon' },
+  };
+  for (const name of ['Modal', 'Pager', 'PersonAvatar', 'SearchField', 'SelectMenu', 'SortableHeader', 'auth/RegistrationReview'])
+    mocks['../components/' + name] = name;
+  return load('../../pages/AdminRegistrations.tsx', mocks).default();
+}
+
+test('admin queue counts only ready rows, shows the guardian reason and "Issued on approval" for a null Student ID', () => {
+  const pending = [
+    { id: 'minor', fullName: 'Minor', studentNumber: null, universityEmail: 'minor@example.test', requestedClasses: [], attendanceMode: 'MANUAL', createdAt: '' },
+    { id: 'adult', fullName: 'Adult', studentNumber: null, universityEmail: 'adult@example.test', requestedClasses: [], attendanceMode: 'MANUAL', createdAt: '' },
+  ];
+  const statuses = {
+    minor: reviewModel.signupReviewStatus(selfProfile({ guardians: [{ ...verifiedMain, relationshipConfirmedAt: null }] }), TODAY),
+    adult: reviewModel.signupReviewStatus(selfProfile({ dateOfBirth: '2000-01-01', guardians: [] }), TODAY),
+  };
+  const view = renderQueue(pending, statuses);
+  const ready = nodes(view).find(node => node.props?.className === 'registration-review-summary__ready');
+  assert.equal(nodes(ready).find(node => node.type === 'strong').props.children, 1);
+  const rows = nodes(view).filter(node => node.type === 'tr' && node.props.className);
+  assert.equal(rows[0].props.className, 'registration-row');
+  assert.ok(text(rows[0]).includes('Main guardian relationship confirmation pending'));
+  assert.ok(text(rows[0]).includes('Issued on approval'));
+  assert.equal(rows[1].props.className, 'registration-row registration-row--ready');
+  // Searching must not fail on a null Student ID.
+  const searched = renderQueue(pending, statuses, 'adult@');
+  assert.equal(nodes(searched).filter(node => node.type === 'tr' && node.props.className).length, 1);
+});
+
+test('guardian status loading is bounded and stale results cannot restore old readiness', async () => {
+  let snapshot; let effect; let cleanup; let previousKey;
+  const requests = [];
+  const react = { useState(initial) {
+    snapshot ??= initial;
+    return [snapshot, next => { snapshot = typeof next === 'function' ? next(snapshot) : next; }];
+  }, useEffect(callback, [key]) {
+    if (key !== previousKey) { previousKey = key; effect = callback; }
+  } };
+  const hook = load('useSignupReviews.ts', { react, './profileApi': {
+    ...api, getSignupReview: id => new Promise((resolve, reject) => requests.push({ id, resolve, reject })),
+  } }).useSignupReviews;
+  const adult = selfProfile({ dateOfBirth: '2000-01-01' });
+  assert.equal(Object.keys(hook(['a', 'b', 'c', 'd', 'e'])).length, 0);
+  cleanup = effect();
+  assert.equal(requests.length, 4);
+  requests[0].resolve(adult);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(requests.length, 5);
+  assert.equal(hook(['a', 'b', 'c', 'd', 'e']).a.ready, true);
+  // An explicit refresh immediately drops the previously verified result.
+  assert.equal(Object.keys(hook(['a'], 1)).length, 0);
+  cleanup(); cleanup = effect();
+  requests[1].resolve(adult); // completion from the old queue must be ignored
+  requests.at(-1).reject(Error('Unavailable'));
+  await new Promise(resolve => setImmediate(resolve));
+  const current = hook(['a'], 1);
+  assert.equal(current.a.ready, false);
+  assert.match(current.a.label, /unavailable/);
+  assert.equal(current.b, undefined);
+  cleanup();
+  requests.slice(2, 5).forEach(request => request.resolve(adult));
+});

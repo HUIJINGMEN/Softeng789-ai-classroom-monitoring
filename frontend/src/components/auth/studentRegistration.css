@@ -8,10 +8,14 @@
 /* Each field is label, input and a reserved 20px hint/error row 6px apart; 12px between fields keeps every hint with its own input. */
 .registration-account { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 12px; row-gap: 12px; }
 .registration-account > .registration-pair,
-.registration-account > .registration-id,
 .registration-account > .registration-actions,
 .registration-account > .form-error { grid-column: 1 / -1; }
 .registration-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
+/* About you: date of birth first, the optional details in pairs, the address across both columns. */
+.registration-about { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 12px; row-gap: 12px; align-items: start; }
+.registration-about > .registration-about__wide { grid-column: 1 / -1; }
+.auth-card .uui-input__control[type="date"] { color-scheme: dark; }
+.registration-minor-note { margin: 0; color: #c4c4c4; font-size: 13px; line-height: 1.55; }
 .auth-card .field__hint { color: rgba(247,244,238,.78); font-size: 12px; font-weight: 400; line-height: 1.5; letter-spacing: 0; text-transform: none; }
 .registration-actions { display: flex; align-items: center; gap: 10px; margin-top: 4px; }
 .registration-actions .auth-form__submit { flex: 1; margin: 0; }
@@ -25,43 +29,15 @@
 .registration-footer .auth-card__switch { margin: 0; }
 .registration-parent .registration-pair { width: 100%; }
 
-/* A prototype identifier is visible, read-only and never presented as a school-issued ID. */
-/* Read-only information, so its frame stays much quieter than the inputs below it. */
-/* A summary tile: icon, name and status on the left, the value on the right, the explanation underneath. */
-.registration-id {
-  display: grid; grid-template-columns: 36px minmax(0, 1fr) auto;
-  grid-template-areas: 'icon heading value' 'icon desc desc';
-  align-items: center; column-gap: 14px; row-gap: 2px; min-width: 0; margin-bottom: 16px; padding: 12px 16px 12px 12px;
-  border: 1px solid #2c2c2c; border-radius: 12px; background: #171717;
-}
-/* A muted blue marks the ID as an official record without competing with the form controls. */
-.registration-id__icon {
-  grid-area: icon; display: grid; place-items: center; width: 36px; height: 36px; border: 1px solid #27466b;
-  border-radius: 9px; background: #14243a; color: #9cc4ee;
-}
-.registration-id__icon svg { width: 18px; height: 18px; }
-.registration-id__heading { grid-area: heading; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
-.registration-id__label { color: #e6e6e6; font-size: 13px; font-weight: 600; }
-/* Body font with tabular digits; the 3-digit sequence sits slightly apart from the YYMMDD date. */
-.registration-id__value { grid-area: value; color: #f5f5f5; font: 600 17px/1.3 var(--font-body); font-variant-numeric: tabular-nums; letter-spacing: .02em; text-align: right; }
-.registration-id__sequence { margin-left: .3em; }
-/* While the school assigns the number, or when it could not be assigned. */
-.registration-id__value[data-status='loading'] { color: #9d9d9d; font-weight: 500; font-size: 14px; }
-.registration-id__retry {
-  padding: 0; border: 0; background: none; color: #f5f5f5; cursor: pointer;
-  font: 600 14px/1.3 var(--font-body); text-decoration: underline; text-underline-offset: 3px;
-}
-.registration-id__retry:focus-visible { outline: 2px solid #e6e6e6; outline-offset: 3px; border-radius: 2px; }
-.registration-id p { grid-area: desc; margin: 0; color: #9d9d9d; font-size: 12px; line-height: 1.5; }
 .registration-options-retry { min-height: 36px; margin-top: 8px; padding: 6px 12px; border: 1px solid #b8a274; border-radius: 6px; background: #342d1d; color: #f2dfb7; cursor: pointer; font: 600 13px var(--font-body); }
 .registration-options-retry:focus-visible { outline: 2px solid #e6d8b7; outline-offset: 3px; }
 .registration-unavailable p { margin: 0; }
 
-/* One segmented progress bar for account details, contacts and face photos:
+/* One segmented progress bar for account, about you, guardians and (adults only) face photos:
    a track per step, lit up to the current one, with the step name underneath. */
 .auth-card nav.registration-steps { display: block; width: 100%; max-width: none; margin: 0 0 28px; padding: 0; }
 .auth-card nav.registration-steps::before { content: none; }
-.registration-steps__list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 0; padding: 0; list-style: none; }
+.registration-steps__list { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; margin: 0; padding: 0; list-style: none; }
 .registration-steps__item {
   position: relative; display: flex; min-width: 0; align-items: center; gap: 8px; padding-top: 12px;
   color: #8f918c; font-size: 13px; font-weight: 500; line-height: 1.4; transition: color 200ms ease;
@@ -241,17 +217,14 @@
   .registration-account { grid-template-columns: 1fr; }
 }
 @media (max-width: 520px) {
-  .registration-pair { grid-template-columns: 1fr; }
+  .registration-pair, .registration-about { grid-template-columns: 1fr; }
   .registration-shell__main .auth-card__title { font-size: 28px; }
   .auth-card__footer.registration-footer { flex-direction: column; align-items: center; }
   .auth-card.auth-controls .registration-footer .auth-card__switch + .auth-card__switch::before { content: none; }
-  .registration-id { grid-template-columns: 36px minmax(0, 1fr); grid-template-areas: 'icon heading' 'icon value' 'desc desc'; row-gap: 0; }
-  .registration-id__value { text-align: left; }
-  .registration-id p { margin-top: 8px; }
   .registration-shell__main .auth-card__sub { text-wrap: balance; }
   .registration-policy-modal { max-width: calc(100vw - 24px); }
   .registration-policy-modal__body { padding-inline: 18px; }
-  /* Narrow screens keep the three tracks and show one caption instead of three cramped names. */
+  /* Narrow screens keep the tracks and show one caption instead of cramped names. */
   .auth-card nav.registration-steps { margin-bottom: 24px; }
   .registration-steps__item { min-height: 3px; padding-top: 0; }
   .registration-steps__number, .registration-steps__label {

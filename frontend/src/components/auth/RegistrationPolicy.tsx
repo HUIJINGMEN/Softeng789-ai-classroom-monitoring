@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import Modal from '../Modal';
+import ContactPolicyContent from './ContactPolicyContent';
 import { Checkbox } from './untitled-ui/Checkbox';
 import { Button } from './untitled-ui/Button';
 
@@ -21,9 +22,9 @@ export default function RegistrationPolicy({ kind, checked, onChange, disabled, 
   return <>
     <div className="registration-policy">
       <Checkbox isSelected={checked} onChange={onChange}
-        aria-label={face ? 'I am 18 or older and agree to the face recognition policy' : 'I confirm these contacts are accurate and accept the contact information policy'}
+        aria-label={face ? 'I am 18 or older and agree to the face recognition policy' : 'I confirm these guardian details are accurate and accept the contact information policy'}
         isDisabled={disabled} isRequired label={face ? 'I am 18 or older and agree to the face recognition policy.'
-          : 'I confirm these contacts are accurate and accept the contact information policy.'} />
+          : 'I confirm these guardian details are accurate and accept the contact information policy.'} />
       <Button color="link-gray" aria-haspopup="dialog" aria-label={`Read ${title.toLowerCase()}`}
         onPress={() => setOpen(true)}>Read policy</Button>
     </div>
@@ -43,14 +44,7 @@ export default function RegistrationPolicy({ kind, checked, onChange, disabled, 
           <p>ClassLens encrypts pending review photos, keeps them for up to seven days, and removes them after approval, rejection or expiry. Approved face profiles expire after 30 days.</p>
           {visionProvider !== 'local' && <p>Removing a ClassLens profile does not delete laboratory photos. The current CARES interface has no remote deletion operation; laboratory staff must handle requests to remove those copies.</p>}
           <p>You can stop before submitting. Contact the school about withdrawal, corrections or help with attendance if you cannot use face registration. Camera observation and live video sharing have separate consent controls.</p>
-        </> : <>
-          <h3>Provide a reachable parent or guardian</h3>
-          <p>At least one parent or guardian must have both a phone number and an email address. You confirm you are authorised to provide these details and that each contact knows their details are being shared with the school.</p>
-          <h3>Why accurate details matter</h3>
-          <p>The school may use these contacts for student administration, attendance, account enquiries and urgent communication. False, borrowed or unreachable details can prevent important messages from reaching the right person and delay account review or assistance.</p>
-          <h3>Keep information up to date</h3>
-          <p>Check the details before submitting and contact the school if they change. You are responsible for providing accurate information. Entering a phone number or email does not verify ownership or deliverability.</p>
-        </>}
+        </> : <ContactPolicyContent />}
       </div>
     </Modal>, document.body)}
   </>;

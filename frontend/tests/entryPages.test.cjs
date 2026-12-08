@@ -19,25 +19,16 @@ function load(file, exportName = 'default') {
 const render = (component, props) => renderToStaticMarkup(React.createElement(component, props));
 const noop = () => {};
 
-test('the school-assigned student ID is a labelled output, never an editable field', () => {
-  const Card = load('components/auth/RegistrationStudentId.tsx');
-  const html = render(Card, { value: '261129007' });
-  // Shown as date + sequence, but the output's text is still exactly the nine digits.
-  const output = html.match(/<output[^>]+aria-labelledby=[^>]+aria-describedby=[^>]*>(.*?)<\/output>/);
-  assert(output);
-  assert.equal(output[1].replace(/<[^>]+>/g, ''), '261129007');
-  assert.match(output[1], /<span>261129<\/span><span class="registration-id__sequence">007<\/span>/);
-  assert.doesNotMatch(html, /Provisional|not a school-issued/);
-  assert.match(html, /Assigned by the school/);
-  assert.match(html, /sign in with your email/);
-  assert.doesNotMatch(html, /<input|<select|<textarea/);
-  // While the server reserves the number, and when it could not.
-  const loading = render(Card, { value: '', status: 'loading' });
-  assert.match(loading, /aria-busy="true"/);
-  assert.match(loading, /Assigning…/);
-  const failed = render(Card, { value: '', status: 'error', onRetry: noop });
-  assert.match(failed, /<button type="button" class="registration-id__retry">Try again<\/button>/);
-  assert.match(failed, /could not be assigned/);
+const emptyProfile = { dateOfBirth: '', schoolName: '', phone: '', contactEmail: '', address: '',
+  guardians: [{ id: 'first', name: '', relationship: '', email: '', phone: '' }] };
+
+test('student registration never shows or reserves a Student ID; the school issues it on approval', () => {
+  assert.equal(fs.existsSync(path.join(__dirname, '../src/components/auth/RegistrationStudentId.tsx')), false);
+  assert.equal(fs.existsSync(path.join(__dirname, '../src/hooks/useStudentNumberReservation.ts')), false);
+  const html = render(load('components/auth/RegisterForm.tsx'), { role: 'student', fullName: '', email: '',
+    password: '', confirmPassword: '', faceEnabled: true, minor: false, profile: emptyProfile,
+    faceConsent: false, contactPolicyAccepted: false, busy: false });
+  assert.doesNotMatch(html, /Student ID|registration-id|Assigning…/);
 });
 
 test('sign-in states cover all roles and keep email sign-in distinct from student ID', () => {
@@ -63,19 +54,24 @@ test('sign-in states cover all roles and keep email sign-in distinct from studen
 
 test('registration progress is visible, sequential and marks only the current step', () => {
   const Progress = load('components/auth/StudentRegistrationProgress.tsx');
-  for (let currentStep = 1; currentStep <= 3; currentStep++) {
+  const labels = html => [...html.matchAll(/class="registration-steps__label">([^<]+)<\/span>/g)].map(match => match[1]);
+  for (let currentStep = 1; currentStep <= 4; currentStep++) {
     const html = render(Progress, { currentStep });
     assert.equal((html.match(/aria-current="step"/g) || []).length, 1);
     assert.equal((html.match(/data-state="complete"/g) || []).length, currentStep - 1);
-    for (const name of ['Account', 'Parent or guardian', 'Face photos'])
-      assert(html.includes(`class="registration-steps__label">${name}</span>`));
+    assert.deepEqual(labels(html), ['Account', 'About you', 'Parent or guardian', 'Face photos']);
+    assert.match(html, new RegExp(`Step ${currentStep} of 4`));
   }
+  // Students under 18 use manual attendance, so their progress has no face step.
+  const minor = render(Progress, { currentStep: 3, includeFace: false });
+  assert.deepEqual(labels(minor), ['Account', 'About you', 'Parent or guardian']);
+  assert.match(minor, /Step 3 of 3/);
 });
 
 test('registration visibly distinguishes checking, disabled service and a retriable lookup failure', () => {
   const Form = load('components/auth/RegisterForm.tsx');
-  const props = { role: 'student', fullName: '', studentNumber: '261129007', email: '', password: '',
-    confirmPassword: '', faceEnabled: false, parentContacts: [{ id: 'first', phone: '', email: '' }],
+  const props = { role: 'student', fullName: '', email: '', password: '', confirmPassword: '',
+    faceEnabled: false, minor: false, profile: emptyProfile,
     faceConsent: false, contactPolicyAccepted: false, busy: false };
   const checking = render(Form, { ...props, faceOptionsLoading: true });
   assert.match(checking, /Checking face registration availability/);
