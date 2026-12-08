@@ -34,6 +34,8 @@ public class StudentGuardian {
                 emailVerifiedAt=null; signupConsentedAt=null; noticeVersion=null;
             }
         }
+        // V13 legacy contacts have no revision. Initializing it must not clear recorded checks.
+        if (position==1 && revision==null) revision=UUID.randomUUID();
         this.name=name; this.relationship=relationship; this.email=email; this.phone=phone;
     }
     private boolean recordedChange(String old, String next) {

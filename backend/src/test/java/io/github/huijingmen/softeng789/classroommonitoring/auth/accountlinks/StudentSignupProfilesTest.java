@@ -266,8 +266,7 @@ class StudentSignupProfilesTest {
                     .hasMessageContaining("correct your date of birth");
     }
     @Test void approvedCanRepairMigratedGuardianSharingLoginEmail() {
-        var s=approved();var row=new StudentGuardian(s.getId(),1);
-        row.replace(null,null,s.getUniversityEmail(),"021000000");guardians.saveAndFlush(row);
+        var s=approved();insertMigratedGuardian(s,1,s.getUniversityEmail());
         var result=profiles.update(s.getId(),acceptedUpdate(s.getVersion(),approvedInput(null,input(false,null).guardians())));
         assertThat(result.guardians().getFirst().email()).isEqualTo("parent@example.test");
         assertThat(result.guardians().getFirst().needsCompletion()).isFalse();
@@ -407,5 +406,80 @@ class StudentSignupProfilesTest {
         assertThat(s.getApprovalStatus()).isEqualTo("APPROVED");
         assertThat(s.isConsentGiven()).isFalse();
         assertThat(registrationFaces.summary(s.getId()).attendanceMode()).isEqualTo("MANUAL");
+    }
+    void insertMigratedGuardian(Student student, int position, String email) {
+        em.flush();
+        // The exact V13 copy shape: omitted name, relationship and revision are NULL.
+        // Do not call replace() to construct this fixture.
+        em.createNativeQuery("insert into student_guardians (id,student_id,position,email,phone,version) values (?1,?2,?3,?4,?5,0)")
+                .setParameter(1,UUID.randomUUID()).setParameter(2,student.getId()).setParameter(3,position)
+                .setParameter(4,email).setParameter(5,"021000000").executeUpdate();
+        em.clear();
+    }
+    Teacher guardianAdmin() {
+        var admin=new Teacher();var unique=UUID.randomUUID().toString();
+        admin.setStaffNumber(unique);admin.setEmail(unique+"@admin.test");admin.setName("Test Admin");admin.setRole("ADMIN");
+        return teachers.saveAndFlush(admin);
+    }
+    @Test void completingV13MainGuardianWithSameEmailEnablesVerificationAndConfirmation() {
+        for(var status:List.of("PENDING","APPROVED")) {
+            var s=student();s.setApprovalStatus(status);s.setSignupChecksRequired(true);students.saveAndFlush(s);
+            String email=UUID.randomUUID()+"@guardian.test";
+            insertMigratedGuardian(s,1,email);
+            insertMigratedGuardian(s,2,UUID.randomUUID()+"@guardian.test");
+            var rows=guardians.findByStudentIdOrderByPosition(s.getId());
+            assertThat(rows).allSatisfy(row -> {
+                assertThat(row.getName()).isNull();assertThat(row.getRelationship()).isNull();
+                assertThat(row.getRevision()).isNull();assertThat(row.needsCompletion()).isTrue();
+            });
+            var main=input(true,email).guardians().getFirst();
+            var second=new StudentProfileInput.GuardianInput("Second Guardian","Aunt",rows.get(1).getEmail(),"021000000");
+            var value=withGuardians(input(true,email),List.of(main,second));
+            var saved=profiles.update(s.getId(),new UpdateSelfProfileRequest(profiles.read(s.getId()).version(),value));
+            assertThat(saved.guardians().getFirst().needsCompletion()).isFalse();
+            assertThat(saved.guardians().getFirst().revision()).isNotNull();
+            assertThat(saved.guardians().get(1).revision()).isNull();
+            var revision=saved.guardians().getFirst().revision();
+            String token=deliver(s,AccountLinkPurpose.GUARDIAN_VERIFICATION,email);
+            assertThat(proofs.inspect(token).studentName()).isEqualTo("Sample Student");
+            contacts.confirm(token,true,StudentSignupProfiles.GUARDIAN_NOTICE);em.flush();
+            var admin=guardianAdmin();
+            profiles.confirmGuardian(s.getId(),admin.getId(),revision,"IN_PERSON");
+            // Compare persisted audit timestamps at the database's precision.
+            var confirmed=profiles.read(s.getId());
+            var guardian=confirmed.guardians().getFirst();
+            assertThat(guardian.emailVerifiedAt()).isNotNull();
+            assertThat(guardian.signupConsentedAt()).isNotNull();
+            assertThat(guardian.relationshipConfirmedAt()).isNotNull();
+            assertThat(guardian.revision()).isEqualTo(revision);
+            assertThatCode(() -> profiles.requireApproval(students.findById(s.getId()).orElseThrow())).doesNotThrowAnyException();
+            var again=profiles.update(s.getId(),new UpdateSelfProfileRequest(confirmed.version(),value));
+            assertThat(again.guardians().getFirst().revision()).isEqualTo(revision);
+            assertThat(again.guardians().getFirst().relationshipConfirmedAt()).isEqualTo(guardian.relationshipConfirmedAt());
+        }
+    }
+    @Test void initializingMissingRevisionPreservesChecksForBlankAndAlreadyCompletedRows() {
+        for(boolean alreadyComplete:List.of(false,true)) {
+            var s=approved();String email=UUID.randomUUID()+"@guardian.test";
+            insertMigratedGuardian(s,1,email);
+            if(alreadyComplete) {
+                em.createNativeQuery("update student_guardians set name='Sample Guardian',relationship='Parent' where student_id=?1")
+                        .setParameter(1,s.getId()).executeUpdate();
+                em.clear();
+            }
+            var row=guardians.findByStudentIdAndPosition(s.getId(),(short)1).orElseThrow();
+            assertThat(row.getRevision()).isNull();
+            var admin=guardianAdmin();row.verify(StudentSignupProfiles.GUARDIAN_NOTICE);row.confirmRelationship(admin.getId(),"IN_PERSON");
+            guardians.saveAndFlush(row);em.refresh(row);
+            var verified=row.getEmailVerifiedAt();var permitted=row.getSignupConsentedAt();var confirmed=row.getRelationshipConfirmedAt();
+            var value=approvedInput(null,input(false,email).guardians());
+            var saved=profiles.update(s.getId(),new UpdateSelfProfileRequest(profiles.read(s.getId()).version(),value));
+            assertThat(saved.guardians().getFirst().revision()).isNotNull();
+            assertThat(row.getEmailVerifiedAt()).isEqualTo(verified);assertThat(row.getSignupConsentedAt()).isEqualTo(permitted);
+            assertThat(row.getRelationshipConfirmedAt()).isEqualTo(confirmed);
+            assertThat(row.getNoticeVersion()).isEqualTo(StudentSignupProfiles.GUARDIAN_NOTICE);
+            assertThat(row.getRelationshipConfirmedBy()).isEqualTo(admin.getId());
+            assertThat(row.getVerificationMethod()).isEqualTo("IN_PERSON");
+        }
     }
 }
