@@ -369,4 +369,20 @@ class StudentSignupHttpTest {
             contacts.request(s.getId(),AccountLinkPurpose.STUDENT_EMAIL);
         } finally { links.deleteAll(); }
     }
+    @Test void approvedFaceAccountCannotSaveFirstMinorDobThroughProfilePut() throws Exception {
+        var s=student();s.setDateOfBirth(null);s.setApprovalStatus("APPROVED");s.setConsentGiven(true);
+        s=students.saveAndFlush(s);var before=profiles.read(s.getId());var proof=csrf();
+        var g=before.guardians().getFirst();
+        var input=new StudentProfileInput(LocalDate.of(2012,1,1),"Changed school",null,null,null,
+                List.of(new StudentProfileInput.GuardianInput(g.name(),g.relationship(),g.email(),g.phone())));
+        mvc.perform(put("/api/auth/signup/profile").cookie(session(s),proof.cookie()).header("X-CSRF-TOKEN",proof.token())
+                .contentType("application/json").content(json.writeValueAsString(new UpdateSelfProfileRequest(before.version(),input))))
+                .andExpect(status().isBadRequest()).andExpect(content().contentTypeCompatibleWith("application/problem+json"))
+                .andExpect(jsonPath("$.detail").value("Students under 18 cannot use the adult face registration pilot. Switch to manual attendance before saving this date of birth or approving the registration."));
+        var after=profiles.read(s.getId());
+        assertThat(after.dateOfBirth()).isNull();assertThat(after.version()).isEqualTo(before.version());
+        assertThat(after.schoolName()).isEqualTo(before.schoolName());
+        assertThat(after.guardians()).isEqualTo(before.guardians());
+        assertThat(students.findById(s.getId()).orElseThrow().isConsentGiven()).isTrue();
+    }
 }

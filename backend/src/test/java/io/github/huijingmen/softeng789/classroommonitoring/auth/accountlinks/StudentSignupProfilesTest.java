@@ -368,4 +368,44 @@ class StudentSignupProfilesTest {
         assertThatThrownBy(() -> profiles.validateRegistration(base,"MANUAL",true)).hasMessageContaining("adult volunteer");
         assertThatThrownBy(() -> profiles.validateRegistration(base,null,false)).hasMessageContaining("adult volunteer");
     }
+    @Test void approvedFirstMinorDobIsBlockedByEitherFaceMetadataOrExistingFaceConsent() {
+        for(boolean consentOnly:List.of(false,true)) {
+            var s=approved();
+            if(consentOnly) { s.setConsentGiven(true);students.saveAndFlush(s); }
+            else pendingFaceMetadata(s);
+            var version=s.getVersion();var id=s.getId();
+            assertThatThrownBy(() -> profiles.update(id,acceptedUpdate(version,input(true,"guardian@example.test"))))
+                    .isInstanceOfSatisfying(org.springframework.web.server.ResponseStatusException.class,error -> {
+                        assertThat(error.getStatusCode().value()).isEqualTo(400);
+                        assertThat(error.getReason()).contains("Switch to manual attendance");
+                    });
+            em.clear();
+            var stored=students.findById(id).orElseThrow();
+            assertThat(stored.getDateOfBirth()).isNull();
+            assertThat(stored.getVersion()).isEqualTo(version);
+            assertThat(stored.getApprovalStatus()).isEqualTo("APPROVED");
+            assertThat(stored.isConsentGiven()).isEqualTo(consentOnly);
+            assertThat(stored.getRegistrationContactPolicyAcceptedAt()).isNull();
+            assertThat(guardians.findByStudentIdOrderByPosition(id)).isEmpty();
+            if(!consentOnly) assertThat(registrationFaces.summary(id).attendanceMode()).isEqualTo("FACE");
+        }
+    }
+    @Test void approvedFaceStudentMayLeaveUnknownDobNullOrSetAdultDob() {
+        var s=approved();s.setConsentGiven(true);students.saveAndFlush(s);pendingFaceMetadata(s);
+        var contacts=input(false,null).guardians();
+        var result=profiles.update(s.getId(),acceptedUpdate(s.getVersion(),approvedInput(null,contacts)));
+        assertThat(result.dateOfBirth()).isNull();
+        result=profiles.update(s.getId(),new UpdateSelfProfileRequest(result.version(),input(false,null)));
+        assertThat(result.dateOfBirth()).isEqualTo(input(false,null).dateOfBirth());
+        assertThat(s.isConsentGiven()).isTrue();
+        assertThat(registrationFaces.summary(s.getId()).attendanceMode()).isEqualTo("FACE");
+    }
+    @Test void approvedManualStudentMaySetFirstMinorDobWithoutFaceConsent() {
+        var s=approved(); // A staff-created manual account has no registration-face row or face consent.
+        var result=profiles.update(s.getId(),acceptedUpdate(s.getVersion(),input(true,"guardian@example.test")));
+        assertThat(result.dateOfBirth()).isEqualTo(input(true,null).dateOfBirth());
+        assertThat(s.getApprovalStatus()).isEqualTo("APPROVED");
+        assertThat(s.isConsentGiven()).isFalse();
+        assertThat(registrationFaces.summary(s.getId()).attendanceMode()).isEqualTo("MANUAL");
+    }
 }

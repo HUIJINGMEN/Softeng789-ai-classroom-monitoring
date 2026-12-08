@@ -74,7 +74,9 @@ public class StudentSignupProfiles {
             throw new ResponseStatusException(CONFLICT, "Your profile changed. Reload it before saving.");
         if (student.getDateOfBirth()!=null && !Objects.equals(student.getDateOfBirth(), request.profile().dateOfBirth()))
             throw new ResponseStatusException(BAD_REQUEST, "Contact an administrator to correct your date of birth.");
-        if ("PENDING".equals(student.getApprovalStatus())) requireAdultFaceRegistration(student, request.profile().dateOfBirth());
+        boolean firstBirth = student.getDateOfBirth()==null && request.profile().dateOfBirth()!=null;
+        if ("PENDING".equals(student.getApprovalStatus()) || firstBirth)
+            requireAdultFaceRegistration(student, request.profile().dateOfBirth());
         var current=guardians.findByStudentIdOrderByPosition(id);
         validateContacts(request.profile(), student.getUniversityEmail());
         if (requiresPolicy(current, request.profile().guardians())) {
