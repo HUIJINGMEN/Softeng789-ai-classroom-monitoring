@@ -3,6 +3,7 @@ package io.github.huijingmen.softeng789.classroommonitoring.vision;
 import io.github.huijingmen.softeng789.classroommonitoring.entity.*;
 import io.github.huijingmen.softeng789.classroommonitoring.repository.*;
 import io.github.huijingmen.softeng789.classroommonitoring.service.SessionAuthService;
+import io.github.huijingmen.softeng789.classroommonitoring.service.SessionClock;
 import java.time.*;
 import java.util.*;
 import org.junit.jupiter.api.*;
@@ -73,7 +74,10 @@ class CaresVisionTest {
         CourseEnrollment member = new CourseEnrollment(); member.setStudent(student); member.setCourseOffering(offering);
         member.setStatus(CourseEnrollment.EnrollmentStatus.ACTIVE); enrollments.save(member);
         session = new ClassroomSession(); session.setCourse("Lab Class"); session.setRoom("Room"); session.setCourseOffering(offering); session.setTeacher(teacher);
-        session.setDate(LocalDate.now()); session.setStartTime(Instant.now().minusSeconds(60)); session.setEndTime(Instant.now().plusSeconds(3600)); session = sessions.save(session);
+        // Kiosk launch compares the session date with today in Auckland, even on UTC CI runners.
+        Instant now = Instant.now();
+        session.setDate(now.atZone(SessionClock.AUCKLAND).toLocalDate());
+        session.setStartTime(now.minusSeconds(60)); session.setEndTime(now.plusSeconds(3600)); session = sessions.save(session);
         studentToken = "Bearer " + auth.issueToken("STUDENT", student.getId(), student.getFullName(), student.getUniversityEmail(), "APPROVED").token();
         teacherToken = "Bearer " + auth.issueToken("TEACHER", teacher.getId(), teacher.getName(), teacher.getEmail(), "APPROVED").token();
         when(gateway.enabled()).thenReturn(true);
