@@ -104,7 +104,8 @@ public class StudentSignupProfiles {
             var row=current.stream().filter(g -> g.getPosition()==position).findFirst()
                     .orElseGet(() -> new StudentGuardian(student.getId(),position));
             var next=incoming.get(i);
-            if (!same(row,next)) {
+            // Also repair contacts completed before null-revision initialization was supported.
+            if (!same(row,next) || (position==1 && row.getRevision()==null)) {
                 row.replace(clean(next.name()),clean(next.relationship()),
                         clean(next.email()).toLowerCase(Locale.ROOT),clean(next.phone()));
                 guardians.save(row);
