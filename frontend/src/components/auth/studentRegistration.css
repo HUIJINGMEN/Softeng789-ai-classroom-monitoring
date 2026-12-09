@@ -58,6 +58,8 @@
 .registration-parents { display: grid; justify-items: start; min-width: 0; margin: 0; padding: 0; border: 0; }
 .registration-parents > * { width: 100%; }
 .registration-parents > .registration-parents__add { width: auto; }
+/* The visually hidden legend is absolutely positioned; a 100% width would span the viewport. */
+.registration-parents > .sr-only { width: 1px; }
 .registration-parents__list { display: grid; margin: 0; padding: 0; list-style: none; }
 .registration-parent { display: grid; gap: 10px; }
 .registration-parent + .registration-parent { padding-top: 20px; border-top: 1px solid var(--auth-line); }
