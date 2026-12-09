@@ -1,0 +1,10 @@
+/* Phase 4C: administrator record of a guardian's face-data withdrawal on the registrations page. */
+.guardian-withdrawal { margin-top: 20px; }
+.guardian-withdrawal__form { display: grid; gap: 14px; max-width: 640px; }
+.guardian-withdrawal__form p { margin: 0; line-height: 1.55; overflow-wrap: anywhere; }
+.guardian-withdrawal__student { font-weight: 600; color: var(--text); }
+.guardian-withdrawal__check { display: flex; align-items: flex-start; gap: 10px; line-height: 1.5; }
+.guardian-withdrawal__check input { flex: 0 0 auto; width: 18px; height: 18px; margin-top: 2px; }
+.guardian-withdrawal__actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.guardian-withdrawal__actions .btn { white-space: normal; max-width: 100%; }
+.guardian-withdrawal .card__title { margin: 0; }
