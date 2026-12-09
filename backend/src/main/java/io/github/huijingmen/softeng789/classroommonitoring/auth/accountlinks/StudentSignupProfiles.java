@@ -138,9 +138,14 @@ public class StudentSignupProfiles {
         // The caller holds the same student row lock as registration-face approval/manual switching.
         // Inspect metadata only; guardian permission never authorizes the adult-only face pilot.
         if (minor(birth) && (student.isConsentGiven()
-                || "FACE".equals(registrationFaces.summary(student.getId()).attendanceMode())))
+                || "FACE".equals(registrationFaces.summary(student.getId()).attendanceMode())
+                || !em.createQuery("select p.studentId from FaceProfile p where p.studentId=:id and "
+                        +"(p.encryptedTemplates is not null or (p.consentAt is not null and p.revokedAt is null and p.expiresAt>:now))",UUID.class)
+                        .setParameter("id",student.getId()).setParameter("now",Instant.now()).getResultList().isEmpty()))
             throw new ResponseStatusException(BAD_REQUEST,
-                    "Students under 18 cannot use the adult face registration pilot. Switch to manual attendance before saving this date of birth or approving the registration.");
+                    "APPROVED".equals(student.getApprovalStatus())
+                    ? "In Profile, choose 'Use manual attendance and withdraw face-data consent' before saving this date of birth."
+                    : "Switch to manual attendance on the pending registration before saving this date of birth or approving the registration.");
     }
     public void requireApproval(Student student) {
         requireAdultFaceRegistration(student, student.getDateOfBirth());

@@ -31,6 +31,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest(properties = {
+    "app.vision.minor-face-enabled=false",
     "spring.datasource.url=jdbc:h2:mem:registration-face-test;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE",
     "spring.datasource.driver-class-name=org.h2.Driver", "spring.datasource.username=sa",
     "spring.datasource.password=", "spring.jpa.hibernate.ddl-auto=create-drop",
@@ -100,7 +101,7 @@ class RegistrationFaceTest {
     RegisterStudentRequest request(String mode, boolean consent, boolean adult, String notice) {
         String suffix = UUID.randomUUID().toString().replace("-", "");
         return new RegisterStudentRequest(suffix + "@student.test",
-                "Registration Student",
+                "Registration Student "+suffix,
                 offering.getCourse().getCode(),
                 List.of(offering.getId()),
                 "testing-password",

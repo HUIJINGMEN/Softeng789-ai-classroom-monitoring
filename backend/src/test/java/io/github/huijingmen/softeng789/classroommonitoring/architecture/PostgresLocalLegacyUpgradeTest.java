@@ -24,10 +24,10 @@ class PostgresLocalLegacyUpgradeTest {
             assertThat(before).containsKeys("students", "attendance_records", "cv_face_profiles");
             int installed = Integer.parseInt(flyway.info().current().getVersion().getVersion());
             assertThat(installed).isBetween(9, 13);
-            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(14 - installed);
+            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(15 - installed);
             assertThat(flyway.migrate().migrationsExecuted).isZero();
             flyway.validate();
-            assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("14");
+            assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("15");
             var after = fingerprints(connection);
             before.remove("student_number_reservations"); // Explicitly retired by V13.
             before.forEach((table, digest) -> assertThat(after.get(table)).as(table).isEqualTo(digest));

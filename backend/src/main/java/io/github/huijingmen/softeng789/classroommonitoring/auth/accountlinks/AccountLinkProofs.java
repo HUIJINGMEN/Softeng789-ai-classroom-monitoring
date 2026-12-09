@@ -13,16 +13,28 @@ import static org.springframework.http.HttpStatus.BAD_REQUEST;
 public class AccountLinkProofs {
     private final AccountLinkRepository links;
     private final AccountLinkTargets targets;
-    public AccountLinkProofs(AccountLinkRepository links, AccountLinkTargets targets) { this.links = links; this.targets = targets; }
-    public record Details(String email, AccountLinkPurpose purpose, String role, String studentName) {
+    private final GuardianFacePolicy face;
+    private final io.github.huijingmen.softeng789.classroommonitoring.repository.StudentRepository students;
+    public AccountLinkProofs(AccountLinkRepository links, AccountLinkTargets targets, GuardianFacePolicy face,
+            io.github.huijingmen.softeng789.classroommonitoring.repository.StudentRepository students) {
+        this.links=links; this.targets=targets; this.face=face; this.students=students;
+    }
+    public record Details(String email, AccountLinkPurpose purpose, String role, String studentName, String noticeVersion, java.util.List<String> studentNames,
+            String provider, Boolean localBackup) {
         @Override public String toString() { return "AccountLinkDetails[redacted]"; }
     }
 
     @Transactional(readOnly = true)
     public Details inspect(String token) {
         var row = validate(lookup(token, false));
+        if(row.getPurpose()==AccountLinkPurpose.GUARDIAN_FACE_CONSENT)
+            return new Details(null,row.getPurpose(),null,students.findById(row.getSubjectId()).orElseThrow().getFullName(),
+                    face.guardianNotice(),null,face.providerName(),face.localBackup());
+        if(row.getPurpose()==AccountLinkPurpose.GUARDIAN_FACE_WITHDRAWAL)
+            return new Details(null,row.getPurpose(),null,null,GuardianFacePolicy.WITHDRAWAL_NOTICE,
+                    face.mailbox(row.getEmail()).stream().map(id -> students.findById(id).orElseThrow().getFullName()).toList(),null,null);
         return new Details(row.getPurpose()==AccountLinkPurpose.GUARDIAN_VERIFICATION ? null : row.getEmail(),
-                row.getPurpose(), row.getAccountRole(), targets.subjectName(row));
+                row.getPurpose(),row.getAccountRole(),targets.subjectName(row),null,null,null,null);
     }
 
     @Transactional(readOnly = true)
@@ -60,6 +72,18 @@ public class AccountLinkProofs {
         if (row.getSubjectId()==null || (row.getPurpose()!=AccountLinkPurpose.STUDENT_EMAIL
                 && row.getPurpose()!=AccountLinkPurpose.GUARDIAN_VERIFICATION)) throw invalid();
     }
+    @Transactional(readOnly=true)
+    public AccountLink faceLink(String token) {
+        var row=validate(lookup(token,false)); requireFace(row); return row;
+    }
+    @Transactional(propagation=Propagation.MANDATORY)
+    public AccountLink consumeFace(String token) {
+        var row=validate(lookup(token,true)); requireFace(row); row.consume(); return row;
+    }
+    private void requireFace(AccountLink row) {
+        if(row.getPurpose()!=AccountLinkPurpose.GUARDIAN_FACE_CONSENT
+                && row.getPurpose()!=AccountLinkPurpose.GUARDIAN_FACE_WITHDRAWAL) throw invalid();
+    }
     private AccountLink lookup(String token, boolean lock) {
         if (!AccountLinkSecrets.valid(token)) throw invalid();
         String digest = AccountLinkSecrets.digest(token);
@@ -76,7 +100,7 @@ public class AccountLinkProofs {
                 || !Objects.equals(row.getAccountId(), accountId) || !row.getAccountRole().equals(role)) throw invalid();
     }
 
-    private static ResponseStatusException invalid() {
+    static ResponseStatusException invalid() {
         return new ResponseStatusException(BAD_REQUEST,
                 "This link is invalid, expired or already used. Request a new link and try again.");
     }

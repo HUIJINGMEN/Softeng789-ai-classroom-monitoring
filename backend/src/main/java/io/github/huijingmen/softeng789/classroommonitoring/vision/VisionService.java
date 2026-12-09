@@ -1,5 +1,6 @@
 package io.github.huijingmen.softeng789.classroommonitoring.vision;
 
+import io.github.huijingmen.softeng789.classroommonitoring.auth.accountlinks.*;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ArrayNode;
@@ -41,14 +42,18 @@ public class VisionService {
     private final VisionInferenceGate inferenceGate;
     private final VisionPayloadValidator validator;
     private final VisionPayloadRetention payloadRetention;
+    private final GuardianFacePolicy facePolicy;
+    private final GuardianFaceConsentRepository guardianConsents;
+    private final RegistrationFaceRepository registrations;
 
     public VisionService(FaceProfileRepository profiles, PhotoReviewRepository reviews,
             CourseEnrollmentRepository enrollments, ClassroomSessionRepository sessions,
             AttendanceRecordRepository attendance, StaffAccessService access, VisionGateway gateway,
             VisionCrypto crypto, ObjectMapper json, EntityManager em, PlatformTransactionManager manager, AttendanceReviewHistory history,
             VisionProviderPolicy provider, VisionInferenceGate inferenceGate, VisionPayloadValidator validator,
-            VisionPayloadRetention payloadRetention) {
-        this.provider = provider;
+            VisionPayloadRetention payloadRetention, GuardianFacePolicy facePolicy,
+            GuardianFaceConsentRepository guardianConsents, RegistrationFaceRepository registrations) {
+        this.provider = provider; this.facePolicy=facePolicy; this.guardianConsents=guardianConsents; this.registrations=registrations;
         this.history = history;
         this.profiles = profiles; this.reviews = reviews; this.enrollments = enrollments;
         this.sessions = sessions; this.attendance = attendance; this.access = access;
@@ -58,7 +63,8 @@ public class VisionService {
     }
 
     public record Profile(boolean enabled, boolean consentActive, boolean enrolled, Instant expiresAt, String noticeVersion,
-            String provider, boolean localBackup) {}
+            String provider, boolean localBackup, boolean minor, boolean ownConsentActive,
+            boolean guardianConsentActive, boolean guardianLinkReady) {}
     public record Consent(boolean granted, boolean adultConfirmed, String noticeVersion) {}
     public record Decision(String faceId, UUID studentId, String status) {}
     public record ReviewRequest(boolean teacherConfirmed, List<Decision> decisions) {}
@@ -73,7 +79,7 @@ public class VisionService {
         return tx.execute(s -> em.createQuery("select p.revision, p.modelVersion, p.noticeVersion from FaceProfile p where p.studentId = :id and "
                 + FaceProfile.READY_PREDICATE, Object[].class).setParameter("id", studentId).setParameter("now", Instant.now())
                 .getResultList().stream().anyMatch(row -> row[0].toString().equals(revision)
-                        && consentCovers((String) row[1], (String) row[2])));
+                        && facePolicy.eligible(studentId,(String) row[2], (String) row[1])));
     }
     /** The shared face-ready query returns identifiers only, never template material. */
     public Set<UUID> faceReadyStudentIds(Collection<UUID> studentIds) {
@@ -83,48 +89,50 @@ public class VisionService {
             em.createQuery("select p.studentId, p.modelVersion, p.noticeVersion from FaceProfile p where p.studentId in :ids and "
                     + FaceProfile.READY_PREDICATE, Object[].class)
                     .setParameter("ids", studentIds).setParameter("now", Instant.now()).getResultList()
-                    .stream().filter(row -> consentCovers((String) row[1], (String) row[2]))
+                    .stream().filter(row -> facePolicy.eligible((UUID)row[0],(String)row[2],(String)row[1]))
                     .forEach(row -> result.add((UUID) row[0]));
             return result;
         });
     }
     public Profile profile(UUID studentId) {
         return tx.execute(s -> {
-            var rows = em.createQuery("select case when " + FaceProfile.ACTIVE_PREDICATE + " then true else false end, "
-                    + "case when " + FaceProfile.READY_PREDICATE + " then true else false end, p.expiresAt, p.modelVersion, p.noticeVersion "
-                    + "from FaceProfile p where p.studentId = :id", Object[].class)
-                    .setParameter("id", studentId).setParameter("now", Instant.now()).getResultList();
-            if (rows.isEmpty()) return emptyProfile();
-            var row = rows.getFirst();
-            boolean active = (Boolean) row[0] && noticeMatches((String) row[4]);
-            return new Profile(gateway.enabled(), active, active && (Boolean) row[1] && consentCovers((String) row[3], (String) row[4]),
-                    (Instant) row[2], notice(), provider.provider(), provider.hasLocalBackup());
+            // Read metadata only: displaying permission never loads encrypted biometric material.
+            var rows=em.createQuery("select case when "+FaceProfile.ACTIVE_PREDICATE+" then true else false end, "
+                    +"case when p.encryptedTemplates is not null then true else false end, p.expiresAt, p.modelVersion, p.noticeVersion "
+                    +"from FaceProfile p where p.studentId=:id",Object[].class)
+                    .setParameter("id",studentId).setParameter("now",Instant.now()).getResultList();
+            var row=rows.isEmpty()?null:rows.getFirst();
+            String model=row==null?null:(String)row[3], notice=row==null?null:(String)row[4];
+            boolean minor=facePolicy.minor(studentId);
+            boolean own=row!=null && (Boolean)row[0] && facePolicy.ownCovers(studentId,notice,model);
+            boolean guardian=minor && facePolicy.guardianActive(studentId,model);
+            boolean active=own && (!minor || facePolicy.minorsEnabled() && guardian);
+            return new Profile(gateway.enabled() && (!minor || facePolicy.minorsEnabled()),active,
+                    active && (Boolean)row[1],row==null?null:(Instant)row[2],facePolicy.ownNotice(studentId),
+                    provider.provider(),provider.hasLocalBackup(),minor,own,guardian,facePolicy.linkReady(studentId));
         });
     }
-    private Profile emptyProfile() {
-        return new Profile(gateway.enabled(), false, false, null, notice(), provider.provider(), provider.hasLocalBackup());
-    }
-    private Profile profileView(FaceProfile p) {
-        // The scalar query also sees pending consent/enrollment changes through auto-flush.
-        return p == null ? emptyProfile() : profile(p.studentId);
-    }
+    private Profile profileView(FaceProfile p) { return profile(p.studentId); }
     public Profile consent(UUID studentId, Consent request) {
         if (request == null) throw new ResponseStatusException(BAD_REQUEST, "Consent choice is required.");
         return tx.execute(s -> {
             Student student = student(studentId);
+            if (!request.granted()) { withdrawFace(studentId, "STUDENT", studentId); return profile(studentId); }
             FaceProfile p = profiles.findById(studentId).orElseGet(FaceProfile::new);
             if (request.granted()) {
                 gateway.requireEnabled();
                 requireEligible(student);
-                String notice = notice();
-                if (!request.adultConfirmed() || !notice.equals(request.noticeVersion()))
-                    throw new ResponseStatusException(BAD_REQUEST, "Read the current notice and confirm you are an adult volunteer.");
+                boolean minor=facePolicy.minor(studentId);
+                if (minor && !facePolicy.minorsEnabled()) throw new ResponseStatusException(BAD_REQUEST,
+                        "Face processing for students under 18 is not enabled. Manual attendance is available.");
+                String notice = facePolicy.ownNotice(studentId);
+                if (request.adultConfirmed()==minor || !notice.equals(request.noticeVersion()))
+                    throw new ResponseStatusException(BAD_REQUEST, minor
+                            ? "Read the current minor face notice without confirming adult status."
+                            : "Read the current notice and confirm you are an adult volunteer.");
                 if (p.active() && notice.equals(p.noticeVersion)) return profileView(p);
                 p.studentId = studentId; p.consentAt = Instant.now(); p.revokedAt = null;
                 p.expiresAt = Instant.now().plus(30, ChronoUnit.DAYS); p.noticeVersion = notice;
-            } else {
-                if (p.studentId == null) return profileView(null);
-                p.revokedAt = Instant.now();
             }
             p.revision = UUID.randomUUID(); p.eraseTemplate(); profiles.save(p);
             // Any pending candidate list involving this student is now stale and must be erased.
@@ -141,7 +149,9 @@ public class VisionService {
             access.requireStudentAccess(teacher, studentId);
             requireEligible(student(studentId));
             FaceProfile profile = activeProfile(studentId);
-            requireEnrollmentNotice(profile.noticeVersion);
+            requireEnrollmentNotice(studentId,profile.noticeVersion);
+            if (facePolicy.minor(studentId) && !facePolicy.guardianActive(studentId,
+                    provider.hasLocalBackup() ? "local-enrollment" : null)) throw stale();
             return profile.revision;
         });
         JsonNode result = infer(() -> gateway.enroll(images));
@@ -150,7 +160,8 @@ public class VisionService {
             access.requireStudentAccess(teacher, studentId);
             requireEligible(student(studentId));
             FaceProfile p = activeProfile(studentId);
-            if (!revision.equals(p.revision)) throw stale();
+            if (!revision.equals(p.revision) || !facePolicy.eligible(studentId,p.noticeVersion,
+                    result.path("modelVersion").asText())) throw stale();
             p.encryptedTemplates = crypto.encrypt("template:" + studentId, result.path("templates").toString());
             p.modelVersion = result.path("modelVersion").asText(); p.enrolledBy = teacher;
             p.enrolledAt = Instant.now(); p.revision = UUID.randomUUID();
@@ -168,9 +179,9 @@ public class VisionService {
             // Both predicates use one timestamp and return IDs only, never templates.
             Instant now = Instant.now();
             Set<UUID> active = new HashSet<>();
-            if (!ids.isEmpty()) em.createQuery("select p.studentId, p.noticeVersion from FaceProfile p where p.studentId in :ids and "
+            if (!ids.isEmpty()) em.createQuery("select p.studentId, p.noticeVersion, p.modelVersion from FaceProfile p where p.studentId in :ids and "
                     + FaceProfile.ACTIVE_PREDICATE, Object[].class).setParameter("ids", ids).setParameter("now", now)
-                    .getResultList().stream().filter(row -> noticeMatches((String) row[1]))
+                    .getResultList().stream().filter(row -> facePolicy.eligible((UUID)row[0],(String)row[1],(String)row[2]))
                     .forEach(row -> active.add((UUID) row[0]));
             Set<UUID> ready = faceReadyStudentIds(ids);
             return roster.stream().map(st -> Map.<String, Object>of(
@@ -324,7 +335,7 @@ public class VisionService {
     }
     private FaceProfile activeProfile(UUID id) {
         FaceProfile p = profiles.findById(id).orElseThrow(this::stale);
-        if (!p.active() || !hasCurrentNotice(p)) throw stale();
+        if (!p.active() || !facePolicy.eligible(id,p.noticeVersion,p.modelVersion)) throw stale();
         return p;
     }
     private ResponseStatusException stale() { return new ResponseStatusException(CONFLICT, "Consent, enrollment or the class roster changed. Capture a new photo after checking consent."); }
@@ -364,31 +375,39 @@ public class VisionService {
         validator.checkEnrollmentResult(result);
     }
     boolean isUsableProfile(FaceProfile profile) {
-        return profile != null && profile.active() && profile.encryptedTemplates != null && consentCovers(profile.modelVersion, profile.noticeVersion);
+        return profile != null && profile.active() && profile.encryptedTemplates != null
+                && facePolicy.eligible(profile.studentId,profile.noticeVersion,profile.modelVersion);
     }
-    private boolean hasCurrentNotice(FaceProfile profile) {
-        return noticeMatches(profile.noticeVersion);
-    }
-    /** Older CARES-only notices stay valid for using existing laboratory references. */
-    private boolean noticeMatches(String notice) {
-        return !provider.isCares() || NOTICE.equals(notice) || RegistrationFaceService.NOTICE.equals(notice)
-                || provider.hasLocalBackup() && isBackupNotice(notice);
-    }
-    private static boolean isBackupNotice(String notice) {
-        return BACKUP_NOTICE.equals(notice) || RegistrationFaceService.BACKUP_NOTICE.equals(notice);
-    }
-    /**
-     * Whether a profile's templates may be used under its notice. Local backup templates (alone or combined
-     * with a CARES reference) need a notice that discloses them; older CARES notices cover references only.
-     */
-    private boolean consentCovers(String version, String notice) {
-        if (!provider.supports(version) || !noticeMatches(notice)) return false;
-        return !provider.hasLocalBackup() || VisionProviderPolicy.CARES_VERSION.equals(version) || isBackupNotice(notice);
-    }
-    /** New enrollments store a backup template, which only the backup notices disclose. */
-    void requireEnrollmentNotice(String notice) {
-        if (provider.hasLocalBackup() && !isBackupNotice(notice)) throw new ResponseStatusException(CONFLICT,
+    void requireEnrollmentNotice(UUID id,String notice) {
+        if (!facePolicy.enrollmentNotice(id,notice)) throw new ResponseStatusException(CONFLICT,
                 "The face recognition notice has changed. The student must accept the current notice before enrollment.");
+    }
+    /** Shared withdrawal; caller may be a pending signup. No attendance or class records change. */
+    public void withdrawFace(UUID id,String method,UUID actor) {
+        tx.executeWithoutResult(status -> {
+            Student student=student(id);
+            boolean changed=student.isConsentGiven();
+            FaceProfile p=profiles.findById(id).orElse(null);
+            if(p!=null && (p.revokedAt==null || p.encryptedTemplates!=null)) {
+                changed=true; p.revokedAt=Instant.now(); p.eraseTemplate(); p.revision=UUID.randomUUID(); profiles.save(p);
+            }
+            var grants=guardianConsents.findByStudentIdAndWithdrawnAtIsNull(id);
+            for(var grant:grants) { grant.withdraw(method,actor); changed=true; }
+            var registration=registrations.findById(id).orElse(null);
+            if(registration!=null && "PENDING".equals(student.getApprovalStatus())) {
+                changed |= registration.encryptedPayload!=null || "FACE".equals(registration.attendanceMode);
+                registration.attendanceMode="MANUAL"; registration.encryptedPayload=null;
+                registration.noticeVersion=null; registration.state="PENDING"; registrations.save(registration);
+            }
+            facePolicy.invalidateGrantLinks(id);
+            changed |= payloadRetention.invalidate(id);
+            student.setConsentGiven(false);
+            if(changed) {
+                var guardian=facePolicy.mainGuardian(id);
+                guardianConsents.save(GuardianFaceConsent.withdrawal(id,guardian==null?null:guardian.getRevision(),
+                        GuardianFacePolicy.WITHDRAWAL_NOTICE,method,actor));
+            }
+        });
     }
     public void validateRecognition(JsonNode result, Snapshot snapshot) {
         validator.checkRecognitionResult(result, snapshot.subjects());

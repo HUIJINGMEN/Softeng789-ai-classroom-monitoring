@@ -20,6 +20,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest(properties={
+    "app.vision.minor-face-enabled=false",
     "spring.datasource.url=jdbc:h2:mem:signup-http-test;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE",
     "spring.datasource.driver-class-name=org.h2.Driver","spring.datasource.username=sa",
     "spring.datasource.password=","spring.jpa.hibernate.ddl-auto=create-drop"})
@@ -148,7 +149,7 @@ class StudentSignupHttpTest {
     }
     RegisterStudentRequest registrationRequest(String number, String email, String proof, CourseOffering offering) {
         return new RegisterStudentRequest(email,
-                "Sample Student",
+                "Sample Student "+email,
                 offering.getCourse().getCode(),
                 List.of(offering.getId()),
                 "correct-password",
@@ -439,7 +440,7 @@ class StudentSignupHttpTest {
         mvc.perform(put("/api/auth/signup/profile").cookie(session(s),proof.cookie()).header("X-CSRF-TOKEN",proof.token())
                 .contentType("application/json").content(json.writeValueAsString(new UpdateSelfProfileRequest(before.version(),input))))
                 .andExpect(status().isBadRequest()).andExpect(content().contentTypeCompatibleWith("application/problem+json"))
-                .andExpect(jsonPath("$.detail").value("Students under 18 cannot use the adult face registration pilot. Switch to manual attendance before saving this date of birth or approving the registration."));
+                .andExpect(jsonPath("$.detail").value("In Profile, choose 'Use manual attendance and withdraw face-data consent' before saving this date of birth."));
         var after=profiles.read(s.getId());
         assertThat(after.dateOfBirth()).isNull();assertThat(after.version()).isEqualTo(before.version());
         assertThat(after.schoolName()).isEqualTo(before.schoolName());

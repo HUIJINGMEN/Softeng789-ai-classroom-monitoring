@@ -13,6 +13,8 @@ spring:
       mail.smtp.ssl.checkserveridentity: true
 
 app:
+  vision:
+    minor-face-enabled: ${MINOR_FACE_ENABLED:false}
   auth:
     account-email:
       provider: ${ACCOUNT_EMAIL_PROVIDER:smtp}

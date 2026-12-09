@@ -14,12 +14,15 @@ public class StudentSignupController {
     private final StudentSignupProfiles profiles;
     private final StudentContactVerification verification;
     private final SessionAuthService sessions;
-    public StudentSignupController(StudentSignupProfiles profiles, StudentContactVerification verification, SessionAuthService sessions) {
-        this.profiles=profiles; this.verification=verification; this.sessions=sessions;
+    private final GuardianFaceConsents face;
+    private final AccountLinkProofs proofs;
+    public StudentSignupController(StudentSignupProfiles profiles, StudentContactVerification verification, SessionAuthService sessions,
+            GuardianFaceConsents face, AccountLinkProofs proofs) {
+        this.face=face; this.proofs=proofs; this.profiles=profiles; this.verification=verification; this.sessions=sessions;
     }
     public record ContactRequest(@NotNull AccountLinkPurpose purpose) {}
     public record Confirmation(String token,
-            boolean signupPermission, @Size(max=80) String noticeVersion) {
+            boolean signupPermission, @Size(max=80) String noticeVersion, boolean faceConsent, boolean withdrawalConfirmed) {
         @Override public String toString() { return "ContactConfirmation[redacted]"; }
     }
     private UUID self(String header) {
@@ -46,6 +49,9 @@ public class StudentSignupController {
     @PostMapping("/account-links/confirm-contact")
     @ResponseStatus(NO_CONTENT)
     public void confirm(@Valid @RequestBody Confirmation request) {
-        verification.confirm(request.token(),request.signupPermission(),request.noticeVersion());
+        var purpose=proofs.inspect(request.token()).purpose();
+        if(purpose==AccountLinkPurpose.GUARDIAN_FACE_CONSENT || purpose==AccountLinkPurpose.GUARDIAN_FACE_WITHDRAWAL)
+            face.confirm(request.token(),request.faceConsent(),request.withdrawalConfirmed(),request.noticeVersion());
+        else verification.confirm(request.token(),request.signupPermission(),request.noticeVersion());
     }
 }

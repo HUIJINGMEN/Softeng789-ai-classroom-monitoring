@@ -106,14 +106,16 @@ class VisionLocalBackupTest {
         assertThat(registrationService(backup).notice()).isEqualTo(RegistrationFaceService.BACKUP_NOTICE);
         assertThat(registrationService(caresOnly).notice()).isEqualTo(RegistrationFaceService.NOTICE);
         // The older notice never mentioned a backup template, so it cannot authorize creating one.
-        assertThatThrownBy(() -> withBackup.requireEnrollmentNotice(VisionService.NOTICE)).isInstanceOf(ResponseStatusException.class);
-        assertThatThrownBy(() -> withBackup.requireEnrollmentNotice(RegistrationFaceService.NOTICE)).isInstanceOf(ResponseStatusException.class);
-        assertThatCode(() -> withBackup.requireEnrollmentNotice(RegistrationFaceService.BACKUP_NOTICE)).doesNotThrowAnyException();
-        assertThatCode(() -> laboratoryOnly.requireEnrollmentNotice(VisionService.NOTICE)).doesNotThrowAnyException();
+        assertThatThrownBy(() -> withBackup.requireEnrollmentNotice(UUID.randomUUID(), VisionService.NOTICE)).isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> withBackup.requireEnrollmentNotice(UUID.randomUUID(), RegistrationFaceService.NOTICE)).isInstanceOf(ResponseStatusException.class);
+        assertThatCode(() -> withBackup.requireEnrollmentNotice(UUID.randomUUID(), RegistrationFaceService.BACKUP_NOTICE)).doesNotThrowAnyException();
+        assertThatCode(() -> laboratoryOnly.requireEnrollmentNotice(UUID.randomUUID(), VisionService.NOTICE)).doesNotThrowAnyException();
     }
 
     private static VisionService visionService(VisionProviderPolicy policy) {
-        return new VisionService(null, null, null, null, null, null, null, null, null, null, null, null, policy, null, null, null);
+        return new VisionService(null, null, null, null, null, null, null, null, null, null, null, null, policy, null, null, null,
+                new io.github.huijingmen.softeng789.classroommonitoring.auth.accountlinks.GuardianFacePolicy(
+                    mock(jakarta.persistence.EntityManager.class),policy,false),null,null);
     }
 
     private static RegistrationFaceService registrationService(VisionProviderPolicy policy) {

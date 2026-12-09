@@ -84,7 +84,8 @@ public class RegistrationFaceService {
     @Transactional(propagation = Propagation.MANDATORY)
     public void save(UUID studentId, Prepared prepared) {
         // A claimed roster record may have an older profile. New consent requires fresh approval.
-        vision.consent(studentId, new VisionService.Consent(false, false, null));
+        boolean signupConsent=em.find(Student.class,studentId).isConsentGiven();
+        vision.withdrawFace(studentId,"STUDENT",studentId);
         RegistrationFace row = new RegistrationFace();
         row.studentId = studentId; row.attendanceMode = prepared.mode(); row.state = "PENDING";
         row.submittedAt = prepared.submittedAt(); row.expiresAt = prepared.submittedAt().plus(7, ChronoUnit.DAYS);
@@ -93,6 +94,7 @@ public class RegistrationFaceService {
             row.encryptedPayload = crypto.encrypt("registration:" + studentId, prepared.payload());
         }
         rows.save(row);
+        if ("FACE".equals(prepared.mode())) em.find(Student.class,studentId).setConsentGiven(signupConsent);
     }
 
     @Transactional(readOnly = true)
@@ -156,8 +158,7 @@ public class RegistrationFaceService {
     public void useManual(UUID id) {
         Student student = lockStudent(id);
         if (!"PENDING".equals(student.getApprovalStatus())) throw new ResponseStatusException(CONFLICT, "Registration is no longer pending.");
-        rows.findById(id).ifPresent(row -> { row.attendanceMode = "MANUAL"; row.encryptedPayload = null; row.noticeVersion = null; row.state = "PENDING"; rows.save(row); });
-        student.setConsentGiven(false);
+        vision.withdrawFace(id,"STUDENT",id);
     }
 
     @Scheduled(fixedDelay = 60000)
