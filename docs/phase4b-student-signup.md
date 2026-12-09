@@ -33,8 +33,9 @@ analysis, observation sharing or live-video sharing.
 - Age uses the Pacific/Auckland calendar date. The 18th birthday counts as adult. A 29 February
   birthday follows Java `LocalDate.plusYears`. This is the project's workflow threshold, not a
   legal statement about consent age.
-- A student under 18 signs up with manual attendance and no photos. The adult face pilot rejects
-  a minor date of birth.
+- A student under 18 signs up with manual attendance and no photos. Signup refuses face photos or
+  face consent with a minor date of birth. This rule covers signup face registration only; photo
+  attendance consent is a separate path (see "Known limits").
 - Login stays email only. There is no Student ID login and no guardian login.
 
 ## Registration, verification and approval
@@ -106,7 +107,8 @@ Date of birth rules:
 - A pending student must keep a date in the past.
 - An approved student without a date may leave it empty or set it once.
 - The student cannot change a stored date.
-- A first date under 18 is refused while the account has face consent or face registration data.
+- A first date under 18 is refused while the account has signup face consent or face registration
+  data. Photo attendance consent is not checked here (see "Known limits").
 
 ## Admin-created students and claims
 
@@ -206,6 +208,13 @@ backfill.
 - Guardians after the third stay only in `student_parent_contacts`.
 - Guardian checks matter for minors only. An adult's guardian details are recorded but never
   verified.
+- Until Phase 4C, photo attendance consent (`PUT /api/vision/students/{id}/consent`) trusts the
+  student's own "I am 18 or older" tick and does not read the stored date of birth. The UI check
+  showed that an approved minor can record consent there. A teacher must still run supervised
+  enrollment before a face template exists. Phase 4C adds the minor gate (the `MINOR_FACE_ENABLED`
+  flag, a notice for minors and guardian face consent); the earlier 4C build already had it. The
+  same gap means a stored minor date of birth does not block that consent, and that consent does
+  not block a first minor date of birth.
 
 ## Validation
 
@@ -213,16 +222,82 @@ Automated checks on the integrated branch:
 
 | Check | Result |
 | --- | --- |
-| `cd backend && mvn -q test` at `93ecc2c` | Passed: 818 run, 0 failed, 7 skipped (6 need `schemaCheck.url`, 1 needs `CV_TEST_SERVICE_URL`) |
-| `cd frontend && npm test` | Passed: 541, including the module boundary check |
-| `cd frontend && npm run build` | Passed |
+| `cd backend && mvn -q test` at `93ecc2c` | Passed: 818 run, 0 failed, 7 skipped (6 need `schemaCheck.url`, 1 needs `CV_TEST_SERVICE_URL`). Later commits change only these guides and one stylesheet |
+| `cd frontend && npm test` at `4fd1d9d` | Passed: 541 run, 0 failed, including the module boundary check |
+| `cd frontend && npm run build` at `4fd1d9d` | Passed |
 | Script tests | 13 passed; 7 known Windows errors (`os.O_DIRECTORY`, symlink privilege) |
 | `scripts/test-local-legacy-webcam-migrations.py` | Passed: 4 |
 | AI service tests | Not run: Phase 4B does not change the AI service |
 | PostgreSQL schema harness | Not run here: needs Docker (Ubuntu CI) |
 
-The runtime check (real mail, desktop and 390px) is recorded below after it runs.
+The runtime check is recorded in the next section.
 
 ## Integration check
 
-Not run yet. It runs on a fresh local database where Flyway applies V1-V13.
+Claude ran it on 2026-12-09 with real mail.
+
+| Item | Value |
+| --- | --- |
+| Stack | Main checkout `D:\UOA2\2026\Softeng789-ai-classroom-monitoring`, branch `dojun-feat/student-signup-guardians` |
+| Commits | `7de304f`; the later checks ran on `2ec5de5`, which adds only the stylesheet fix below (served by the Vite dev server, no restart) |
+| Uncommitted changes | None in tracked files |
+| Database | A new local database. Flyway applied V1-V13 on first start; the bootstrap admin row was added by hand |
+| Mail | Real SMTP to the tester's own mailbox. The tester opened every link; no link or token passed through the agent |
+| Browser | The desktop app's built-in browser with size emulation; guardian links opened in Chrome |
+| Sizes | Flows at 1440×1000 and 390×844. Overflow on each changed screen at 1180×820, 820×1180, 440×956, 402×874 and 360×780 as well |
+
+Passed:
+
+1. Minor self-signup: three steps with no face step, and the contact policy is required. The
+   pending screen shows "Issued on approval". The admin cannot tick the identity check or approve
+   while guardian checks are pending.
+2. Changing a pending minor's main guardian email: the editor warns that a link already sent stops
+   working and asks for the contact policy again. Saving without it is refused. After saving, the
+   student sends the guardian verification.
+3. The guardian opens the link. The admin then sees email verification and signup permission
+   confirmed, confirms the relationship (`IN_PERSON`) and approves. The Student ID is `261209003`,
+   the smallest free number of the day.
+4. Admin create, for a minor and an adult: a main guardian is required and there is no date of
+   birth field. Both accounts are approved at once with Student IDs `261209001` and `261209002`.
+5. Claim of the admin-created minor through a `STUDENT_REGISTRATION` link: the email is filled in
+   and read-only, and a minor date of birth drops the face step. The account becomes `PENDING`
+   with its Student ID and class kept, and the login email shows Verified. Approval stays blocked
+   until the guardian checks pass. After the guardian link and the admin's `ENROLMENT_RECORD`
+   confirmation at 390×844, approval keeps the ID and the class.
+6. The approved minor changes the main guardian's relationship: the editor says the relationship
+   confirmation will be cleared and does not ask for the policy again. After saving, only the
+   relationship confirmation returns to awaiting; email verification and permission stay.
+7. Admin Add student with three guardians: no overflow at any size.
+8. Every changed screen above has no element outside the viewport at all seven sizes, apart from
+   the pre-existing pager listed below.
+
+Found and fixed during the check: the signup guardian step scrolled sideways at every width. The
+visually hidden "Parents or guardians" legend took `width: 100%` from `.registration-parents > *`
+and, being absolutely positioned, spanned the viewport. `4fd1d9d` (merged as `2ec5de5`) gives it
+`width: 1px`. After the fix the step has no overflow at all seven sizes.
+
+Not run:
+
+- The adult claim to the end. The face step needs seven camera captures and the built-in browser
+  has no camera. The first three steps passed at 390×844: an adult keeps four steps, and the main
+  guardian, the face notice and the contact policy are required.
+- The guardian confirmation page layout. The tester opened it in Chrome, and the agent did not see
+  it.
+- An approved student without a date of birth, and a main guardian copied by V13. A fresh database
+  has no such rows. Backend tests cover both.
+- The teacher view without Add student. No teacher account was set up.
+- The V13 aggregate query. A fresh database has no legacy contacts.
+- Real phones, real tablets and Safari.
+
+Seen during the check, already present in upstream `836b1d7` and not changed by Phase 4B:
+
+- With account email on, no screen lets an admin-created student request a `STUDENT_REGISTRATION`
+  link (`AuthPage.tsx`). Choosing Student opens self-signup, which returns 403 for an existing
+  email. The check called the app's own `requestAccountLink` from the page instead.
+- `.pager { min-width: 760px }` extends past the viewport at 440px and below. With one page its
+  text stays visible.
+- Add student stays disabled while no class exists.
+- A student without classes shows a blank "1 class" in the directory (`StudentService.java`).
+- For a claimed record, the registration queue shows the record's creation time as Submitted and
+  "No classes requested", although the admin-assigned classes are kept.
+- Photo attendance consent accepts a minor's "18 or older" tick (see "Known limits").
