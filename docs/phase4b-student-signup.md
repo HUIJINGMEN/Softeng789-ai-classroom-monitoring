@@ -88,6 +88,10 @@ revision. Before the student saves, the profile editor names the checks the save
 the student is a minor and the main guardian is not yet verified, the editor also says that a
 verification email already sent will stop working.
 
+A main guardian copied by V13 has no revision. The student's next profile save gives it one and
+clears no check (`fcd5626`). Guardian verification email and the admin's relationship confirmation
+both need this revision, and also need the name and relationship filled in.
+
 The student must accept the contact policy again when either of these is true:
 
 - the main guardian is new or has a new email;
@@ -186,7 +190,9 @@ Some databases have the historical local V7. For them,
 V13 to local V14. The PR #38 author's database matches canonical V12 at rank 13 (checksum
 `-521208729`, confirmed 2026-12-08). Never reset that database.
 
-Copied guardians need completing: the student adds the name and relationship in the profile.
+Copied guardians need completing: the student adds the name and relationship in the profile. The
+same save gives the copied main guardian its revision (see "Editing guardians"). There is no bulk
+backfill.
 
 ## Known limits
 
@@ -207,7 +213,7 @@ Automated checks on the integrated branch:
 
 | Check | Result |
 | --- | --- |
-| `cd backend && mvn -q test` at `d7f070a` | Passed: 816 run, 0 failed, 7 skipped (6 need `schemaCheck.url`, 1 needs `CV_TEST_SERVICE_URL`) |
+| `cd backend && mvn -q test` at `93ecc2c` | Passed: 818 run, 0 failed, 7 skipped (6 need `schemaCheck.url`, 1 needs `CV_TEST_SERVICE_URL`) |
 | `cd frontend && npm test` | Passed: 541, including the module boundary check |
 | `cd frontend && npm run build` | Passed |
 | Script tests | 13 passed; 7 known Windows errors (`os.O_DIRECTORY`, symlink privilege) |
