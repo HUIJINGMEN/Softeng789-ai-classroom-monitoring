@@ -20,8 +20,12 @@ export function consentNotice(provider: GuardianFaceProvider): string[] {
         + 'service is unavailable; withdrawal deletes it.' : '');
   return [
     processing,
-    'A teacher reviews every attendance suggestion. No attention, emotion or fatigue is inferred. Consent and face data '
-      + 'expire after 30 days; candidate data expires after 30 minutes and review audit metadata after 90 days.',
+    // Backend 4C: the student's own consent and templates expire after 30 days; the guardian grant has no expiry
+    // and ends on withdrawal by anyone or when the main guardian's details change.
+    'A teacher reviews every attendance suggestion. No attention, emotion or fatigue is inferred. The student’s own '
+      + 'consent and face templates expire after 30 days; candidate data expires after 30 minutes and review audit '
+      + 'metadata after 90 days. Your consent stays in place until you, the student or the school withdraws it, or until '
+      + 'the school’s record of the main parent or guardian changes.',
     'The student must also give their own consent. Manual attendance is always available with the same access to '
       + 'classes. If you do not consent, close this page: nothing changes and the student keeps manual attendance.',
     'This choice is separate from the signup permission you may have given, and from local camera analysis, '

@@ -215,6 +215,9 @@ test('the consent page states the provider, records consent once confirmed and s
   assert.match(text(cares.render()), /no way to delete those photos remotely/);
   assert.match(text(cares.render()), /encrypted backup template/);
   assert.match(text(cares.render()), /separate from the signup permission/);
+  // The backend grant has no expiry; only the student's own consent and templates expire after 30 days.
+  assert.match(text(cares.render()), /student’s own consent and face templates expire after 30 days/);
+  assert.match(text(cares.render()), /Your consent stays in place until/);
   assert.equal(byText(cares.render(), 'button', /Give face-data consent/).props.disabled, true);
   nodes(cares.render()).find(node => node.type === 'input').props.onChange({ target: { checked: true } });
   await cares.render().props.onSubmit({ preventDefault() {} });
