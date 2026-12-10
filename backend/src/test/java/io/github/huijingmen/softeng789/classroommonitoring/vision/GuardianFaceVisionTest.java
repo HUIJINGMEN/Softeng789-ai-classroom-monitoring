@@ -489,4 +489,31 @@ class GuardianFaceVisionTest {
         registrationFaces.useManual(student.getId());
         assertThat(grants.findByStudentId(student.getId())).hasSize(1);
     }
+
+    @Autowired AuthService registration;
+    @Test void minorClaimOfAnEnrolledRecordKeepsFourBReviewRulesAndClassIdentity() {
+        enroll();
+        student=students.findById(student.getId()).orElseThrow();student.setLevel(StudentLevel.LEVEL_2);
+        student=students.saveAndFlush(student);String number=student.getStudentNumber();
+        linkRequests.request(student.getUniversityEmail(),AccountLinkPurpose.STUDENT_REGISTRATION);worker.deliverNext();
+        String proof=inbox.take(student.getUniversityEmail());
+        var input=new io.github.huijingmen.softeng789.classroommonitoring.dto.StudentProfileInput(
+                LocalDate.now(SessionClock.AUCKLAND).minusYears(12),"","","","",List.of(
+                new io.github.huijingmen.softeng789.classroommonitoring.dto.StudentProfileInput.GuardianInput(
+                        "Guardian","Parent",UUID.randomUUID()+"@guardian.test","0211234567")));
+        var request=new io.github.huijingmen.softeng789.classroommonitoring.dto.RegisterStudentRequest(
+                student.getUniversityEmail(),"Claimed Student","",List.of(),"testing-password",false,
+                StudentLevel.LEVEL_4,"MANUAL",false,null,proof,input,true,"registration-guardian-contact-v1");
+        var result=registration.registerStudent(request,null,List.of());
+        var claimed=students.findById(result.id()).orElseThrow();
+        assertThat(result.id()).isEqualTo(student.getId());assertThat(claimed.getApprovalStatus()).isEqualTo("PENDING");
+        assertThat(claimed.isSignupChecksRequired()).isTrue();assertThat(claimed.getStudentNumber()).isEqualTo(number);
+        assertThat(claimed.getLevel()).isEqualTo(StudentLevel.LEVEL_2);
+        assertThat(enrollments.findById(enrollment.getId()).orElseThrow().getStatus()).isEqualTo(CourseEnrollment.EnrollmentStatus.ACTIVE);
+        assertThat(service.profile(student.getId()).minor()).isTrue();
+        assertThat(service.profile(student.getId()).consentActive()).isFalse();
+        assertThat(profiles.findById(student.getId()).orElseThrow().encryptedTemplates).isNull();
+        assertThatThrownBy(() -> service.consent(student.getId(),new VisionService.Consent(true,true,service.notice())))
+                .isInstanceOf(ResponseStatusException.class);
+    }
 }

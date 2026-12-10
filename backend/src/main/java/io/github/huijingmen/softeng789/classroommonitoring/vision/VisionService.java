@@ -76,20 +76,20 @@ public class VisionService {
 
     /** Read-only facade for kiosk eligibility and revision checks; no biometric material is returned. */
     public boolean kioskProfileMatches(UUID studentId, String revision) {
-        return tx.execute(s -> em.createQuery("select p.revision, p.modelVersion, p.noticeVersion from FaceProfile p where p.studentId = :id and "
+        return tx.execute(s -> em.createQuery("select p.revision, p.modelVersion, p.noticeVersion, st.dateOfBirth from FaceProfile p, Student st where st.id=p.studentId and p.studentId = :id and "
                 + FaceProfile.READY_PREDICATE, Object[].class).setParameter("id", studentId).setParameter("now", Instant.now())
                 .getResultList().stream().anyMatch(row -> row[0].toString().equals(revision)
-                        && facePolicy.eligible(studentId,(String) row[2], (String) row[1])));
+                        && facePolicy.eligible(studentId,(java.time.LocalDate)row[3],(String) row[2], (String) row[1])));
     }
     /** The shared face-ready query returns identifiers only, never template material. */
     public Set<UUID> faceReadyStudentIds(Collection<UUID> studentIds) {
         if (studentIds.isEmpty()) return Set.of();
         return tx.execute(s -> {
             Set<UUID> result = new HashSet<>();
-            em.createQuery("select p.studentId, p.modelVersion, p.noticeVersion from FaceProfile p where p.studentId in :ids and "
+            em.createQuery("select p.studentId, p.modelVersion, p.noticeVersion, st.dateOfBirth from FaceProfile p, Student st where st.id=p.studentId and p.studentId in :ids and "
                     + FaceProfile.READY_PREDICATE, Object[].class)
                     .setParameter("ids", studentIds).setParameter("now", Instant.now()).getResultList()
-                    .stream().filter(row -> facePolicy.eligible((UUID)row[0],(String)row[2],(String)row[1]))
+                    .stream().filter(row -> facePolicy.eligible((UUID)row[0],(java.time.LocalDate)row[3],(String)row[2],(String)row[1]))
                     .forEach(row -> result.add((UUID) row[0]));
             return result;
         });

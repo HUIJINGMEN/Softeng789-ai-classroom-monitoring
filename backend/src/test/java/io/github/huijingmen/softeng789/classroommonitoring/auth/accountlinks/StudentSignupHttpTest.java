@@ -447,4 +447,26 @@ class StudentSignupHttpTest {
         assertThat(after.guardians()).isEqualTo(before.guardians());
         assertThat(students.findById(s.getId()).orElseThrow().isConsentGiven()).isTrue();
     }
+
+    @Test void adminResolutionCanCreateAndClaimDespiteAnOtherwiseMatchingStudent() {
+        var admin=staff("ADMIN");var offering=offering();var contacts=staffRequest(offering).guardians();
+        String first="Resolve",last=UUID.randomUUID().toString();
+        var original=staffRegistration.create(new StaffCreateStudentRequest(UUID.randomUUID()+"@student.test",
+                first,last,"",List.of(offering.getId()),false,StudentLevel.LEVEL_1,contacts),null,List.of(),admin.getId());
+        var existing=students.findById(original.studentId()).orElseThrow();
+        existing.setDateOfBirth(LocalDate.of(2015,1,1));students.saveAndFlush(existing);
+        var created=staffRegistration.create(new StaffCreateStudentRequest(UUID.randomUUID()+"@student.test",
+                first,last,"",List.of(offering.getId()),false,StudentLevel.LEVEL_1,contacts),null,List.of(),admin.getId());
+        var target=students.findById(created.studentId()).orElseThrow();
+        mailRequests.request(target.getUniversityEmail(),AccountLinkPurpose.STUDENT_REGISTRATION);worker.deliverNext();
+        var profile=new StudentProfileInput(existing.getDateOfBirth(),"","","","",contacts);
+        var claim=new RegisterStudentRequest(target.getUniversityEmail(),existing.getFullName(),"",List.of(),
+                "testing-password",false,StudentLevel.LEVEL_4,"MANUAL",false,null,inbox.take(target.getUniversityEmail()),
+                profile,true,"registration-guardian-contact-v1");
+        var claimed=registration.registerStudent(claim,null,List.of());
+        assertThat(claimed.id()).isEqualTo(target.getId());assertThat(claimed.approvalStatus()).isEqualTo("PENDING");
+        assertThat(students.findById(target.getId()).orElseThrow().getStudentNumber()).isEqualTo(created.studentNumber());
+        assertThat(students.findById(target.getId()).orElseThrow().isSignupChecksRequired()).isTrue();
+        assertThat(students.existsById(existing.getId())).isTrue();
+    }
 }

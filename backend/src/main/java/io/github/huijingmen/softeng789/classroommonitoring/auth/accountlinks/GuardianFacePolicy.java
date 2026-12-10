@@ -50,15 +50,21 @@ public class GuardianFacePolicy {
                 && (!provider.hasLocalBackup() || VisionProviderPolicy.CARES_VERSION.equals(model) || backup.equals(notice));
     }
     public boolean ownNoticeMatches(UUID id, String notice) {
-        if (minor(id)) return noticeMatches(notice,MINOR_LOCAL,MINOR_CARES,MINOR_BACKUP);
+        return ownNoticeMatches(minor(id),notice);
+    }
+    private boolean ownNoticeMatches(boolean minor,String notice) {
+        if (minor) return noticeMatches(notice,MINOR_LOCAL,MINOR_CARES,MINOR_BACKUP);
         if (notice!=null && (notice.startsWith("minor-face-") || notice.startsWith("guardian-face-"))) return false;
         // Keep upstream's legacy adult/local compatibility and CARES registration notices.
         return !provider.isCares() || VisionService.NOTICE.equals(notice) || RegistrationFaceService.NOTICE.equals(notice)
                 || provider.hasLocalBackup() && adultBackup(notice);
     }
     public boolean ownCovers(UUID id, String notice, String model) {
-        if (!ownNoticeMatches(id,notice)) return false;
-        if (minor(id)) return covers(model,notice,MINOR_BACKUP);
+        return ownCovers(minor(id),notice,model);
+    }
+    private boolean ownCovers(boolean minor,String notice,String model) {
+        if (!ownNoticeMatches(minor,notice)) return false;
+        if (minor) return covers(model,notice,MINOR_BACKUP);
         return model==null || provider.supports(model)
                 && (!provider.hasLocalBackup() || VisionProviderPolicy.CARES_VERSION.equals(model) || adultBackup(notice));
     }
@@ -87,7 +93,14 @@ public class GuardianFacePolicy {
                 .anyMatch(n -> noticeMatches(n,GUARDIAN_LOCAL,GUARDIAN_CARES,GUARDIAN_BACKUP) && covers(model,n,GUARDIAN_BACKUP));
     }
     public boolean eligible(UUID id,String notice,String model) {
-        return ownCovers(id,notice,model) && (!minor(id) || minorsEnabled && guardianActive(id,model));
+        return eligible(id,minor(id),notice,model);
+    }
+    /** Scalar roster/kiosk queries already have DOB; do not load a Student for each candidate. */
+    public boolean eligible(UUID id,LocalDate birth,String notice,String model) {
+        return eligible(id,minor(birth,LocalDate.now(SessionClock.AUCKLAND)),notice,model);
+    }
+    private boolean eligible(UUID id,boolean minor,String notice,String model) {
+        return ownCovers(minor,notice,model) && (!minor || minorsEnabled && guardianActive(id,model));
     }
     /** Called under the student lock, including a withdrawal before any consent/profile exists. */
     public void invalidateGrantLinks(UUID id) {
