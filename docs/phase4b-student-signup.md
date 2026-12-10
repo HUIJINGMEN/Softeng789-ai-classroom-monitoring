@@ -156,6 +156,7 @@ Records claimed before this change keep `signupChecksRequired=false`; there is n
 | `POST /api/students/{id}/guardian-confirmation` | Admin only; `revision`, `method`, `relationshipConfirmed: true` |
 | `POST /api/admin/students/{id}/approve` | Admin only; applies the approval checks above |
 | `POST /api/staff/students` | Admin only; the multipart `registration` JSON now includes `guardians` |
+| `POST /api/students` | Admin only; the Student ID is issued automatically, the request has no `studentNumber` |
 
 `StudentResponse` no longer exposes `parentContacts`. The reservation endpoint has no handler.
 

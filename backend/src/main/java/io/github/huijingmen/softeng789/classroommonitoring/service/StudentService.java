@@ -172,13 +172,12 @@ public class StudentService {
 
     @Transactional
     public StudentResponse createStudent(CreateStudentRequest request) {
-        studentNumbers.lock();
-        requireUniqueStudentNumber(request.studentNumber(), null);
+        String studentNumber = studentNumbers.issue();
         requireUniqueUniversityEmail(request.universityEmail(), null);
         List<String> courses = normaliseCourses(request.course(), request.courses());
 
         Student student = new Student();
-        apply(student, request.studentNumber(), request.universityEmail(), request.firstName(),
+        apply(student, studentNumber, request.universityEmail(), request.firstName(),
                 request.lastName(), courses.get(0), request.seat(), request.programme(),
                 request.consentGiven(), request.level());
         student = studentRepository.save(student);

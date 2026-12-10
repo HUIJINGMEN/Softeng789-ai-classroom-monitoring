@@ -7,7 +7,6 @@ import jakarta.validation.constraints.NotNull;
 import java.util.List;
 
 public record CreateStudentRequest(
-        @NotBlank String studentNumber,
         @NotBlank @Email String universityEmail,
         @NotBlank String firstName,
         @NotBlank String lastName,
