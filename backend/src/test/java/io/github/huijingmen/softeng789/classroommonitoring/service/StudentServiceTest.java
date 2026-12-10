@@ -75,7 +75,6 @@ class StudentServiceTest {
         // separately (see AdminClassService), so registering a student no longer mints Course rows
         // or enrolments on its own the way it used to.
         var created = studentService.createStudent(new CreateStudentRequest(
-                "UOA-MULTI-001",
                 "uoa-multi-001@aucklanduni.ac.nz",
                 "Multi",
                 "Course",
@@ -98,7 +97,6 @@ class StudentServiceTest {
     @Test
     void studentResponseReflectsRealClassEnrolments() {
         var created = studentService.createStudent(new CreateStudentRequest(
-                "UOA-CLASS-001",
                 "uoa-class-001@aucklanduni.ac.nz",
                 "Class",
                 "Assigned",
@@ -135,7 +133,7 @@ class StudentServiceTest {
     @Test
     void newStudentStartsActive() {
         var created = studentService.createStudent(new CreateStudentRequest(
-                "UOA-WD-001", "uoa-wd-001@aucklanduni.ac.nz", "With", "Draw",
+                "uoa-wd-001@aucklanduni.ac.nz", "With", "Draw",
                 "SOFTENG 789", List.of("SOFTENG 789"), "B-06", "Master of Engineering Studies", true,
                 StudentLevel.LEVEL_1
         ));
@@ -146,7 +144,7 @@ class StudentServiceTest {
     @Test
     void withdrawingAStudentWithdrawsAllActiveEnrolments() {
         var created = studentService.createStudent(new CreateStudentRequest(
-                "UOA-WD-002", "uoa-wd-002@aucklanduni.ac.nz", "With", "Draw",
+                "uoa-wd-002@aucklanduni.ac.nz", "With", "Draw",
                 "SOFTENG 789", List.of("SOFTENG 789"), "B-06", "Master of Engineering Studies", true,
                 StudentLevel.LEVEL_1
         ));
@@ -180,7 +178,7 @@ class StudentServiceTest {
     @Test
     void reactivatingAStudentDoesNotAutoRestoreEnrolments() {
         var created = studentService.createStudent(new CreateStudentRequest(
-                "UOA-WD-003", "uoa-wd-003@aucklanduni.ac.nz", "With", "Draw",
+                "uoa-wd-003@aucklanduni.ac.nz", "With", "Draw",
                 "SOFTENG 789", List.of("SOFTENG 789"), "B-06", "Master of Engineering Studies", true,
                 StudentLevel.LEVEL_1
         ));
@@ -227,12 +225,12 @@ class StudentServiceTest {
         teacherRepository.save(teacherB);
 
         var studentA = studentService.createStudent(new CreateStudentRequest(
-                "UOA-STU-A", "stu-a@aucklanduni.ac.nz", "Student", "A",
+                "stu-a@aucklanduni.ac.nz", "Student", "A",
                 "SOFTENG 101", List.of("SOFTENG 101"), "B-01", "Master of Engineering Studies", true,
                 StudentLevel.LEVEL_1
         ));
         var studentB = studentService.createStudent(new CreateStudentRequest(
-                "UOA-STU-B", "stu-b@aucklanduni.ac.nz", "Student", "B",
+                "stu-b@aucklanduni.ac.nz", "Student", "B",
                 "SOFTENG 102", List.of("SOFTENG 102"), "B-02", "Master of Engineering Studies", true,
                 StudentLevel.LEVEL_1
         ));
@@ -291,7 +289,7 @@ class StudentServiceTest {
         teacherRepository.save(admin);
 
         var student = studentService.createStudent(new CreateStudentRequest(
-                "UOA-STU-C", "stu-c@aucklanduni.ac.nz", "Student", "C",
+                "stu-c@aucklanduni.ac.nz", "Student", "C",
                 "SOFTENG 789", List.of("SOFTENG 789"), "B-03", "Master of Engineering Studies", true,
                 StudentLevel.LEVEL_1
         ));
@@ -310,17 +308,17 @@ class StudentServiceTest {
         teacherRepository.save(admin);
 
         studentService.createStudent(new CreateStudentRequest(
-                "UOA-PAGE-B", "page-b@aucklanduni.ac.nz", "Beta", "Young",
+                "page-b@aucklanduni.ac.nz", "Beta", "Young",
                 "SOFTENG 789", List.of("SOFTENG 789"), "B-02", "Engineering", true,
                 StudentLevel.LEVEL_2
         ));
         studentService.createStudent(new CreateStudentRequest(
-                "UOA-PAGE-A", "page-a@aucklanduni.ac.nz", "Alpha", "Able",
+                "page-a@aucklanduni.ac.nz", "Alpha", "Able",
                 "SOFTENG 789", List.of("SOFTENG 789"), "B-01", "Engineering", true,
                 StudentLevel.LEVEL_1
         ));
         studentService.createStudent(new CreateStudentRequest(
-                "UOA-PAGE-C", "page-c@aucklanduni.ac.nz", "Gamma", "Zed",
+                "page-c@aucklanduni.ac.nz", "Gamma", "Zed",
                 "SOFTENG 789", List.of("SOFTENG 789"), "B-03", "Engineering", true,
                 StudentLevel.LEVEL_3
         ));
@@ -341,7 +339,7 @@ class StudentServiceTest {
     @Test
     void updatingWithAnInvalidStudentStatusValueIsRejected() {
         var created = studentService.createStudent(new CreateStudentRequest(
-                "UOA-WD-004", "uoa-wd-004@aucklanduni.ac.nz", "With", "Draw",
+                "uoa-wd-004@aucklanduni.ac.nz", "With", "Draw",
                 "SOFTENG 789", List.of("SOFTENG 789"), "B-06", "Master of Engineering Studies", true,
                 StudentLevel.LEVEL_1
         ));

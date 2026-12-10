@@ -1,6 +1,5 @@
 package io.github.huijingmen.softeng789.classroommonitoring.service;
 
-import io.github.huijingmen.softeng789.classroommonitoring.dto.CreateStudentRequest;
 import io.github.huijingmen.softeng789.classroommonitoring.entity.AttendanceRecord;
 import io.github.huijingmen.softeng789.classroommonitoring.entity.AttendanceRecord.AttendanceStatus;
 import io.github.huijingmen.softeng789.classroommonitoring.entity.ClassroomSession;
@@ -40,9 +39,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 class StudentDirectoryServiceTest {
     @Autowired
     private StudentDirectoryService directoryService;
-
-    @Autowired
-    private StudentService studentService;
 
     @Autowired
     private AttendanceRecordRepository attendanceRecordRepository;
@@ -174,19 +170,18 @@ class StudentDirectoryServiceTest {
             String lastName,
             StudentLevel level
     ) {
-        var created = studentService.createStudent(new CreateStudentRequest(
-                studentNumber,
-                studentNumber.toLowerCase() + "@aucklanduni.ac.nz",
-                firstName,
-                lastName,
-                "COMPSCI 335",
-                List.of("COMPSCI 335"),
-                "A-01",
-                "Computer Science",
-                true,
-                level
-        ));
-        return studentRepository.findById(created.id()).orElseThrow();
+        // Directory search/sort fixtures deliberately use recognizable legacy numbers.
+        var student = new Student();
+        student.setStudentNumber(studentNumber);
+        student.setUniversityEmail(studentNumber.toLowerCase() + "@aucklanduni.ac.nz");
+        student.setFirstName(firstName);
+        student.setLastName(lastName);
+        student.setCourse("COMPSCI 335");
+        student.setSeat("A-01");
+        student.setProgramme("Computer Science");
+        student.setConsentGiven(true);
+        student.setLevel(level);
+        return studentRepository.saveAndFlush(student);
     }
 
     @Test
