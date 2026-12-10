@@ -150,6 +150,7 @@ V13이 복사한 주 보호자에는 리비전이 없습니다. 학생이 다음
 | `POST /api/students/{id}/guardian-confirmation` | 관리자만. `revision`, `method`, `relationshipConfirmed: true` |
 | `POST /api/admin/students/{id}/approve` | 관리자만. 위의 승인 조건 적용 |
 | `POST /api/staff/students` | 관리자만. multipart `registration` JSON에 `guardians` 추가 |
+| `POST /api/students` | 관리자만. 학생 ID는 자동 발급되며 요청에 `studentNumber`가 없음 |
 
 `StudentResponse`는 더 이상 `parentContacts`를 보내지 않습니다. 예약 엔드포인트에는 처리기가 없습니다.
 
