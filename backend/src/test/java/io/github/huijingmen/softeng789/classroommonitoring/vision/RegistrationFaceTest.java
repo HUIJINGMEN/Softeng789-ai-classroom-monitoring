@@ -427,4 +427,41 @@ class RegistrationFaceTest {
                 .hasMessageContaining("Guardian email, signup permission");
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"FACE", "MANUAL"})
+    void claimReplacesCompletedRegistrationWithoutReusingItsApproval(String mode) {
+        var original = face(); studentsService.approveStudent(original.id(), admin.getId(), true);
+        var student = students.findById(original.id()).orElseThrow();
+        String number = student.getStudentNumber();
+        student.setPasswordHash(null); student.setLevel(StudentLevel.LEVEL_2); students.saveAndFlush(student);
+        String proof = activation.issue(admin.getId(), AssistedAccountActivation.Kind.STUDENT, student.getId())
+                .link().split("account-link=")[1];
+        var input = request(mode, "FACE".equals(mode), "FACE".equals(mode),
+                "FACE".equals(mode) ? RegistrationFaceService.NOTICE : null);
+        var request = new RegisterStudentRequest(student.getUniversityEmail(), input.fullName(), input.course(),
+                input.classOfferingIds(), input.password(), input.consentGiven(), input.level(), input.attendanceMode(),
+                input.adultConfirmed(), input.noticeVersion(), proof, input.profile(), true, "registration-guardian-contact-v1");
+        var claimed = registration.registerStudent(request, "FACE".equals(mode) ? metadata() : null,
+                "FACE".equals(mode) ? captures() : List.of());
+        assertThat(claimed.id()).isEqualTo(original.id());
+        student = students.findById(claimed.id()).orElseThrow();
+        assertThat(student.getApprovalStatus()).isEqualTo("PENDING");
+        assertThat(student.isSignupChecksRequired()).isTrue();
+        assertThat(student.getStudentNumber()).isEqualTo(number);
+        assertThat(student.getLevel()).isEqualTo(StudentLevel.LEVEL_2);
+        var row = rows.findById(claimed.id()).orElseThrow();
+        assertThat(row.attendanceMode).isEqualTo(mode); assertThat(row.state).isEqualTo("PENDING");
+        assertThat(row.reviewedAt).isNull(); assertThat(row.reviewedBy).isNull();
+        assertThat(profiles.findById(claimed.id()).orElseThrow().encryptedTemplates).isNull();
+        assertThat(vision.profile(claimed.id()).consentActive()).isFalse();
+        clearDob(claimed.id());
+        if ("FACE".equals(mode)) {
+            assertThat(row.encryptedPayload).isNotNull();
+            assertThatThrownBy(() -> addMinorDob(claimed.id())).hasMessageContaining("Switch to manual attendance");
+            faces.useManual(claimed.id());
+        } else {
+            assertThat(row.encryptedPayload).isNull(); assertThat(row.noticeVersion).isNull();
+        }
+        assertThat(addMinorDob(claimed.id()).dateOfBirth()).isNotNull();
+    }
 }

@@ -86,7 +86,11 @@ public class RegistrationFaceService {
         // A claimed roster record may have an older profile. New consent requires fresh approval.
         boolean signupConsent=em.find(Student.class,studentId).isConsentGiven();
         vision.withdrawFace(studentId,"STUDENT",studentId);
-        RegistrationFace row = new RegistrationFace();
+        // Withdrawal holds the student lock. A claim may replace an earlier completed review:
+        // update that versioned row instead of persisting a second entity with the same ID.
+        RegistrationFace row = rows.findById(studentId).orElseGet(RegistrationFace::new);
+        row.reviewedAt = null; row.reviewedBy = null;
+        row.noticeVersion = null; row.encryptedPayload = null;
         row.studentId = studentId; row.attendanceMode = prepared.mode(); row.state = "PENDING";
         row.submittedAt = prepared.submittedAt(); row.expiresAt = prepared.submittedAt().plus(7, ChronoUnit.DAYS);
         if (prepared.payload() != null) {
