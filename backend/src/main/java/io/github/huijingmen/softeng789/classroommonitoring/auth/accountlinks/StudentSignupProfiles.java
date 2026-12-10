@@ -136,12 +136,18 @@ public class StudentSignupProfiles {
     }
     private void requireAdultFaceRegistration(Student student, LocalDate birth) {
         // The caller holds the same student row lock as registration-face approval/manual switching.
+        if (!minor(birth)) return;
+        var registration = registrationFaces.summary(student.getId());
+        // Only a completed approval is historical. Pending/expired applications (including
+        // inconsistent approved-student/pending-review rows) must still switch to MANUAL.
+        boolean completedApproval = "APPROVED".equals(student.getApprovalStatus())
+                && "APPROVED".equals(registration.faceReviewState());
         // Inspect metadata only; guardian permission never authorizes the adult-only face pilot.
-        if (minor(birth) && (student.isConsentGiven()
-                || "FACE".equals(registrationFaces.summary(student.getId()).attendanceMode())
+        if (student.isConsentGiven()
+                || ("FACE".equals(registration.attendanceMode()) && !completedApproval)
                 || !em.createQuery("select p.studentId from FaceProfile p where p.studentId=:id and "
                         +"(p.encryptedTemplates is not null or (p.consentAt is not null and p.revokedAt is null and p.expiresAt>:now))",UUID.class)
-                        .setParameter("id",student.getId()).setParameter("now",Instant.now()).getResultList().isEmpty()))
+                        .setParameter("id",student.getId()).setParameter("now",Instant.now()).getResultList().isEmpty())
             throw new ResponseStatusException(BAD_REQUEST,
                     "APPROVED".equals(student.getApprovalStatus())
                     ? "In Profile, choose 'Use manual attendance and withdraw face-data consent' before saving this date of birth."

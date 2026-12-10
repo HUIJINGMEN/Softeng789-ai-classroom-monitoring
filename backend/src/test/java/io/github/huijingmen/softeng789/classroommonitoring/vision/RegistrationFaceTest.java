@@ -361,4 +361,70 @@ class RegistrationFaceTest {
         var claimed = registration.registerStudent(verified, null, List.of());
         assertThat(claimed.approvalStatus()).isEqualTo("PENDING");
     }
+
+    @Autowired io.github.huijingmen.softeng789.classroommonitoring.auth.accountlinks.StudentSignupProfiles signupProfiles;
+
+    // Simulate a migrated account whose first DOB has not yet been recorded. No legacy API is invoked.
+    void clearDob(UUID id) {
+        var student = students.findById(id).orElseThrow();
+        student.setDateOfBirth(null); students.saveAndFlush(student);
+    }
+    StudentProfileResponse addMinorDob(UUID id) {
+        var student = students.findById(id).orElseThrow();
+        var input = io.github.huijingmen.softeng789.classroommonitoring.auth.accountlinks.SignupTestProfiles.adult();
+        return signupProfiles.update(id, new UpdateSelfProfileRequest(student.getVersion(),
+                new StudentProfileInput(LocalDate.now(SessionClock.AUCKLAND).minusYears(12), input.schoolName(),
+                        input.address(), input.phone(), input.contactEmail(), input.guardians()),
+                true, "registration-guardian-contact-v1"));
+    }
+
+    @Test void approvedFaceHistoryDoesNotBlockFirstMinorDobAfterSharedWithdrawal() {
+        var result = face();
+        studentsService.approveStudent(result.id(), admin.getId(), true);
+        clearDob(result.id());
+        assertThatThrownBy(() -> addMinorDob(result.id())).hasMessageContaining("withdraw face-data consent");
+        var before = rows.findById(result.id()).orElseThrow();
+        assertThat(before.attendanceMode).isEqualTo("FACE");
+        assertThat(before.state).isEqualTo("APPROVED");
+        assertThat(before.encryptedPayload).isNull();
+        assertThatThrownBy(() -> faces.useManual(result.id())).hasMessageContaining("no longer pending");
+        // Withdrawal works even with an obsolete notice, and does not rewrite the completed review.
+        vision.consent(result.id(), new VisionService.Consent(false, false, "obsolete-notice"));
+        vision.consent(result.id(), new VisionService.Consent(false, false, "obsolete-notice"));
+        faces.purge();
+        var after = rows.findById(result.id()).orElseThrow();
+        assertThat(after.attendanceMode).isEqualTo("FACE");
+        assertThat(after.state).isEqualTo("APPROVED");
+        assertThat(after.reviewedBy).isEqualTo(before.reviewedBy);
+        assertThat(after.reviewedAt).isEqualTo(before.reviewedAt);
+        assertThat(profiles.findById(result.id()).orElseThrow().encryptedTemplates).isNull();
+        assertThat(students.findById(result.id()).orElseThrow().isConsentGiven()).isFalse();
+        assertThat(addMinorDob(result.id()).dateOfBirth()).isEqualTo(LocalDate.now(SessionClock.AUCKLAND).minusYears(12));
+        assertThat(students.findById(result.id()).orElseThrow().getApprovalStatus()).isEqualTo("APPROVED");
+    }
+
+    @Test void expiryDoesNotTurnPendingFaceSignupIntoManualOrAllowMinorDob() {
+        var result = face(); clearDob(result.id());
+        var student = students.findById(result.id()).orElseThrow();
+        student.setConsentGiven(false); students.saveAndFlush(student); // Isolate the registration metadata guard.
+        var row = rows.findById(result.id()).orElseThrow();
+        row.expiresAt = Instant.now().minusSeconds(60); rows.saveAndFlush(row);
+        faces.purge();
+        assertThat(rows.findById(result.id()).orElseThrow().encryptedPayload).isNull();
+        assertThat(faces.summary(result.id()).attendanceMode()).isEqualTo("FACE");
+        assertThat(faces.summary(result.id()).faceReviewState()).isEqualTo("EXPIRED");
+        assertThatThrownBy(() -> addMinorDob(result.id())).hasMessageContaining("Switch to manual attendance");
+        // Approval also checks FACE, even with erased photos and no legacy consent flag.
+        student = students.findById(result.id()).orElseThrow();
+        student.setDateOfBirth(LocalDate.now(SessionClock.AUCKLAND).minusYears(12)); students.saveAndFlush(student);
+        assertThatThrownBy(() -> studentsService.approveStudent(result.id(), admin.getId(), true))
+                .hasMessageContaining("Switch to manual attendance");
+        clearDob(result.id()); faces.useManual(result.id());
+        assertThat(faces.summary(result.id()).attendanceMode()).isEqualTo("MANUAL");
+        assertThat(addMinorDob(result.id()).dateOfBirth()).isNotNull();
+        // Switching attendance mode must not bypass independent 4B guardian checks.
+        assertThatThrownBy(() -> studentsService.approveStudent(result.id(), admin.getId(), true))
+                .hasMessageContaining("Guardian email, signup permission");
+    }
+
 }
