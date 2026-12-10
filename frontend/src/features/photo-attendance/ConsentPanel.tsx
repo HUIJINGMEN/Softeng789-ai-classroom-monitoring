@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { apiMessage } from '../../lib/apiClient';
 import { getProfile, requestGuardianFaceConsent, setConsent } from './api';
 import {
-  WITHDRAW_LABEL, canGiveOwnConsent, consentRequest, consentStage, guardianStepMessage, hasFaceData, noticeKind,
-  withdrawalConsequence, withdrawnMessage, type NoticeKind,
+  WITHDRAW_HINT, WITHDRAW_LABEL, canGiveOwnConsent, consentRequest, consentStage, expiryMessage, guardianStepMessage,
+  hasActiveConsent, noticeKind, withdrawalConsequence, withdrawnMessage, type NoticeKind,
 } from './consentModel';
 import type { FaceProfile } from './types';
 import './photoAttendance.css';
@@ -43,6 +43,8 @@ export default function ConsentPanel({ studentId }: Readonly<{ studentId: string
   const [profile, setProfile] = useState<FaceProfile | null>(null);
   const [adult, setAdult] = useState(false); const [agreed, setAgreed] = useState(false);
   const [confirmingWithdrawal, setConfirmingWithdrawal] = useState(false);
+  // Hides the button only right after a withdrawal in this view; a reload offers it again (it is idempotent).
+  const [withdrawn, setWithdrawn] = useState(false);
   const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [message, setMessage] = useState('');
   const running = useRef(false);
   useEffect(() => {
@@ -58,11 +60,11 @@ export default function ConsentPanel({ studentId }: Readonly<{ studentId: string
   const giveConsent = (current: FaceProfile) => run(async () => {
     const choice = consentRequest(current, adult);
     setProfile(await setConsent(studentId, true, choice.adultConfirmed, choice.noticeVersion));
-    setAdult(false); setAgreed(false);
+    setAdult(false); setAgreed(false); setWithdrawn(false);
   });
   const withdraw = (current: FaceProfile) => run(async () => {
     setProfile(await setConsent(studentId, false, false, current.noticeVersion));
-    setConfirmingWithdrawal(false); setAdult(false); setAgreed(false);
+    setConfirmingWithdrawal(false); setAdult(false); setAgreed(false); setWithdrawn(true);
     setMessage(withdrawnMessage(current));
   });
   const askGuardian = () => run(async () => {
@@ -82,7 +84,7 @@ export default function ConsentPanel({ studentId }: Readonly<{ studentId: string
     {profile && stage === 'ACTIVE' && <p>{profile.enrolled ? 'Face enrollment is complete.'
       : profile.minor ? 'Your consent and your guardian’s face-data consent are active. Ask your teacher to complete supervised face enrollment.'
         : 'Consent recorded. Ask your teacher to complete supervised face enrollment.'}
-      {profile.expiresAt && <>{' '}Your consent and face data expire on {new Date(profile.expiresAt).toLocaleDateString()}.</>}</p>}
+      {profile.expiresAt && <>{' '}{expiryMessage(profile, new Date(profile.expiresAt).toLocaleDateString())}</>}</p>}
     {stage === 'UNAVAILABLE' && <p>Photo attendance is currently disabled. Your teacher can record attendance manually.</p>}
     {stage === 'MINOR_UNAVAILABLE' && <p>Face attendance is not available for students under 18 at the moment.
       Your teacher records your attendance manually.</p>}
@@ -103,13 +105,18 @@ export default function ConsentPanel({ studentId }: Readonly<{ studentId: string
         onClick={() => void askGuardian()}>Email my guardian a consent link</button>
       <button className="btn" type="button" disabled={busy} onClick={() => void refresh()}>Check consent status</button>
     </>}
-    {profile && hasFaceData(profile) && <div className="vision-withdrawal">
+    {/* Always offered: inactive flags do not prove that no earlier consent or face data remains. */}
+    {profile && !withdrawn && <div className="vision-withdrawal">
       {confirmingWithdrawal ? <>
         <p>{withdrawalConsequence(profile)}</p>
         <button className="btn" type="button" disabled={busy} onClick={() => void withdraw(profile)}>
           {busy ? 'Updating…' : 'Withdraw and use manual attendance'}</button>
-        <button className="btn" type="button" disabled={busy} onClick={() => setConfirmingWithdrawal(false)}>Keep face attendance</button>
-      </> : <button className="btn" type="button" disabled={busy} onClick={() => setConfirmingWithdrawal(true)}>{WITHDRAW_LABEL}</button>}
+        <button className="btn" type="button" disabled={busy} onClick={() => setConfirmingWithdrawal(false)}>
+          {hasActiveConsent(profile) ? 'Keep face attendance' : 'Cancel'}</button>
+      </> : <>
+        {!hasActiveConsent(profile) && <p>{WITHDRAW_HINT}</p>}
+        <button className="btn" type="button" disabled={busy} onClick={() => setConfirmingWithdrawal(true)}>{WITHDRAW_LABEL}</button>
+      </>}
     </div>}
   </section>;
 }

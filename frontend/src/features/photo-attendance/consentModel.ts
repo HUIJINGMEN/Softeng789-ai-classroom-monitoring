@@ -30,10 +30,36 @@ export function noticeKind(profile: Pick<FaceProfile, 'provider' | 'localBackup'
   return profile.localBackup ? 'cares-backup' : 'cares';
 }
 
-/** Withdrawal is offered whenever any consent or enrolment is recorded, including a guardian grant alone. */
-export function hasFaceData(profile: FaceProfile): boolean {
+/**
+ * Some consent or enrolment counts right now. False does not mean nothing is recorded: a consent that expired,
+ * stopped counting at 18 or no longer covers the current provider, or a guardian grant for older guardian details,
+ * can still leave records. So the panel offers withdrawal whatever this returns; it only picks the wording.
+ */
+export function hasActiveConsent(profile: FaceProfile): boolean {
   return profile.consentActive || profile.enrolled || profile.ownConsentActive === true
     || profile.guardianConsentActive === true;
+}
+
+/** Shown above the withdrawal button when nothing counts right now (see hasActiveConsent). */
+export const WITHDRAW_HINT = 'Use this if you gave face-data consent before, or if the school asks you to switch to '
+  + 'manual attendance, for example before saving your date of birth.';
+
+/**
+ * The 30-day date covers the student's own consent and what ClassLens keeps (templates, the CARES reference, the
+ * backup template). It never covers photos stored on the CARES laboratory server or the guardian's grant.
+ */
+export function expiryMessage(profile: FaceProfile, date: string): string {
+  const kind = noticeKind(profile);
+  const consent = profile.minor ? 'Your own consent' : 'Your consent';
+  const kept = kind === 'local' ? `${consent} and your ClassLens face templates`
+    : kind === 'cares-backup' ? `${consent}, the ClassLens face reference and the encrypted backup template`
+      : `${consent} and the ClassLens face reference`;
+  const laboratory = kind === 'local' ? ''
+    : ' Enrolment photos stored on the CARES laboratory server are not removed on that date.';
+  const guardian = profile.minor
+    ? ' Your guardian’s face-data consent has no end date: it lasts until it is withdrawn or your main guardian’s details change.'
+    : '';
+  return `${kept} expire on ${date}.${laboratory}${guardian}`;
 }
 
 /** A minor never asserts adulthood: the server refuses adultConfirmed=true with a minor date of birth. */
@@ -52,18 +78,23 @@ export function guardianStepMessage(profile: FaceProfile): string {
       + 'and the school must confirm the relationship.';
 }
 
-/** What withdrawal removes. CARES photos stored by the laboratory are never described as deleted. */
+/**
+ * What withdrawal removes. Worded for whatever is recorded, since it is offered even when no consent counts now.
+ * CARES photos stored by the laboratory are never described as deleted.
+ */
 export function withdrawalConsequence(profile: FaceProfile): string {
   const kind = noticeKind(profile);
-  const removed = kind === 'local' ? 'ClassLens deletes your face templates and pending matches'
-    : kind === 'cares-backup' ? 'ClassLens removes its face reference, deletes its encrypted backup template and pending matches'
-      : 'ClassLens removes its face reference and pending matches';
+  const consents = profile.minor ? 'every face-data consent recorded for you, including your guardian’s,'
+    : 'every face-data consent recorded for you';
+  const removed = kind === 'local' ? 'deletes any face templates and pending matches it holds for you'
+    : kind === 'cares-backup' ? 'removes any face reference, deletes any encrypted backup template and pending matches it holds for you'
+      : 'removes any face reference and pending matches it holds for you';
   const again = profile.minor
     ? 'fresh consent from you and your guardian and a new supervised enrollment'
     : 'fresh consent and a new supervised enrollment';
   const laboratory = kind === 'local' ? '' : ' Enrolment photos already stored on the CARES laboratory server are not deleted by this.';
-  return `Face matching stops now and ${removed}. Confirmed attendance and class access stay the same. `
-    + `Using face attendance again needs ${again}.${laboratory}`;
+  return `Face matching stops. ClassLens withdraws ${consents} and ${removed}. Confirmed attendance and class access `
+    + `stay the same. Using face attendance again needs ${again}.${laboratory}`;
 }
 
 export function withdrawnMessage(profile: FaceProfile): string {

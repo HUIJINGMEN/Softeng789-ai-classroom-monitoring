@@ -84,12 +84,27 @@ test('a minor never asserts adulthood, and an adult must tick the adult statemen
   assert.equal(consent.canGiveOwnConsent(adult, true, false), false);
 });
 
-test('withdrawal is offered whenever any consent or enrolment is recorded, a guardian grant included', () => {
-  assert.equal(consent.hasFaceData(adult), false);
-  assert.equal(consent.hasFaceData(minor), false);
+test('active consent covers own consent (adults too), enrolment and a guardian grant alone', () => {
+  assert.equal(consent.hasActiveConsent(adult), false);
+  assert.equal(consent.hasActiveConsent(minor), false);
+  // An adult's own consent can be active as well; only the guardian fields are always false for adults.
+  assert.equal(consent.hasActiveConsent({ ...adult, ownConsentActive: true }), true);
   for (const field of ['consentActive', 'enrolled', 'ownConsentActive', 'guardianConsentActive']) {
-    assert.equal(consent.hasFaceData({ ...minor, [field]: true }), true, field);
+    assert.equal(consent.hasActiveConsent({ ...minor, [field]: true }), true, field);
   }
+});
+
+test('the expiry line covers ClassLens data only, never CARES laboratory photos or the guardian grant', () => {
+  assert.equal(consent.expiryMessage(adult, '1/2/2027'), 'Your consent and your ClassLens face templates expire on 1/2/2027.');
+  const cares = consent.expiryMessage({ ...adult, provider: 'cares' }, 'D');
+  assert.match(cares, /^Your consent and the ClassLens face reference expire on D\./);
+  assert.match(cares, /laboratory server are not removed on that date/);
+  assert.match(consent.expiryMessage({ ...adult, provider: 'cares', localBackup: true }, 'D'),
+    /ClassLens face reference and the encrypted backup template expire on D/);
+  const young = consent.expiryMessage(minor, 'D');
+  assert.match(young, /^Your own consent and your ClassLens face templates expire on D\./);
+  assert.match(young, /guardian’s face-data consent has no end date/);
+  assert.doesNotMatch(consent.expiryMessage(adult, 'D'), /guardian|laboratory/);
 });
 
 test('CARES withdrawal text never claims laboratory photos were deleted', () => {
@@ -98,10 +113,12 @@ test('CARES withdrawal text never claims laboratory photos were deleted', () => 
     assert.match(consent.withdrawalConsequence(profile), /laboratory server are not deleted/);
     assert.match(consent.withdrawnMessage(profile), /were not deleted/);
   }
-  assert.match(consent.withdrawalConsequence({ ...cares, localBackup: true }), /deletes its encrypted backup template/);
+  assert.match(consent.withdrawalConsequence({ ...cares, localBackup: true }), /deletes any encrypted backup template/);
   assert.doesNotMatch(consent.withdrawalConsequence(minor), /laboratory/);
-  assert.match(consent.withdrawalConsequence(minor), /deletes your face templates/);
+  assert.match(consent.withdrawalConsequence(minor), /deletes any face templates/);
+  assert.match(consent.withdrawalConsequence(minor), /including your guardian’s/);
   assert.match(consent.withdrawalConsequence(minor), /you and your guardian/);
+  assert.doesNotMatch(consent.withdrawalConsequence(adult), /guardian/);
   assert.equal(consent.noticeKind({}), 'local');
 });
 
@@ -168,6 +185,36 @@ test('minor face attendance switched off still offers withdrawal of an earlier c
   assert.deepEqual(panel.calls.consent, [['student-1', false, false, 'minor-local']]);
   assert.match(text(panel.render()), /Photos stored on the laboratory server were not deleted/);
   assert.equal(byText(panel.render(), 'button', /withdraw face-data consent/), undefined);
+});
+
+test('withdrawal stays offered when no consent counts now, e.g. after turning 18 or a provider change', async () => {
+  // All 4C flags false: an earlier consent, a grant for older guardian details or a stored reference may remain.
+  const panel = consentPanel({ ...adult, provider: 'cares', expiresAt: '2026-11-01T00:00:00Z', noticeVersion: 'adult-cares' });
+  panel.render(); await flush();
+  const view = panel.render();
+  assert.match(text(view), /if you gave face-data consent before/);
+  byText(view, 'button', /^Use manual attendance and withdraw face-data consent$/).props.onClick();
+  const confirm = panel.render();
+  assert.match(text(confirm), /every face-data consent recorded for you/);
+  assert.match(text(confirm), /laboratory server are not deleted/);
+  assert.ok(byText(confirm, 'button', /^Cancel$/));
+  assert.equal(byText(confirm, 'button', /Keep face attendance/), undefined);
+  byText(confirm, 'button', /Withdraw and use manual attendance/).props.onClick();
+  await flush();
+  assert.deepEqual(panel.calls.consent, [['student-1', false, false, 'adult-cares']]);
+});
+
+test('an active CARES consent states its ClassLens expiry without promising laboratory deletion', async () => {
+  const panel = consentPanel({ ...adult, provider: 'cares', consentActive: true, ownConsentActive: true,
+    expiresAt: '2027-01-10T00:00:00Z' });
+  panel.render(); await flush();
+  const view = panel.render();
+  assert.match(text(view), /Your consent and the ClassLens face reference expire on /);
+  assert.match(text(view), /not removed on that date/);
+  assert.doesNotMatch(text(view), /face data expire/);
+  assert.doesNotMatch(text(view), /if you gave face-data consent before/);
+  byText(view, 'button', /^Use manual attendance and withdraw face-data consent$/).props.onClick();
+  assert.ok(byText(panel.render(), 'button', /Keep face attendance/));
 });
 
 test('an adult keeps the adult notice and statement', async () => {
