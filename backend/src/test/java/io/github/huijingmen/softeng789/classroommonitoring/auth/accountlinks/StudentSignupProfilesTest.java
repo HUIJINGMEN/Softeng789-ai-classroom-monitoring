@@ -391,7 +391,9 @@ class StudentSignupProfilesTest {
         }
     }
     @Test void approvedFaceStudentMayLeaveUnknownDobNullOrSetAdultDob() {
-        var s=approved();s.setConsentGiven(true);students.saveAndFlush(s);pendingFaceMetadata(s);
+        var s=approved();pendingFaceMetadata(s);
+        // AuthService applies request consent after saving registration metadata.
+        s.setConsentGiven(true);students.saveAndFlush(s);
         var contacts=input(false,null).guardians();
         var result=profiles.update(s.getId(),acceptedUpdate(s.getVersion(),approvedInput(null,contacts)));
         assertThat(result.dateOfBirth()).isNull();

@@ -26,6 +26,9 @@ public class VisionService {
     public static final String NOTICE = "adult-pilot-cares-v1";
     /** Also discloses the encrypted local backup template kept when `cv.fallback-provider=local`. */
     public static final String BACKUP_NOTICE = "adult-pilot-cares-backup-v1";
+    // Policy-only marker, never stored or sent to the gateway. A non-CARES model requires
+    // the guardian's backup notice before enrollment can produce local backup templates.
+    private static final String LOCAL_BACKUP_ENROLLMENT_MODEL = "local-enrollment";
     private final FaceProfileRepository profiles;
     private final PhotoReviewRepository reviews;
     private final CourseEnrollmentRepository enrollments;
@@ -151,7 +154,7 @@ public class VisionService {
             FaceProfile profile = activeProfile(studentId);
             requireEnrollmentNotice(studentId,profile.noticeVersion);
             if (facePolicy.minor(studentId) && !facePolicy.guardianActive(studentId,
-                    provider.hasLocalBackup() ? "local-enrollment" : null)) throw stale();
+                    provider.hasLocalBackup() ? LOCAL_BACKUP_ENROLLMENT_MODEL : null)) throw stale();
             return profile.revision;
         });
         JsonNode result = infer(() -> gateway.enroll(images));
@@ -176,12 +179,12 @@ public class VisionService {
             access.requireSessionAccess(teacher, sessionId);
             var roster = rosterStudents(sessionId);
             var ids = roster.stream().map(Student::getId).toList();
-            // Both predicates use one timestamp and return IDs only, never templates.
+            // Select scalar consent metadata, including DOB, without loading template payloads.
             Instant now = Instant.now();
             Set<UUID> active = new HashSet<>();
-            if (!ids.isEmpty()) em.createQuery("select p.studentId, p.noticeVersion, p.modelVersion from FaceProfile p where p.studentId in :ids and "
+            if (!ids.isEmpty()) em.createQuery("select p.studentId, p.noticeVersion, p.modelVersion, st.dateOfBirth from FaceProfile p, Student st where st.id=p.studentId and p.studentId in :ids and "
                     + FaceProfile.ACTIVE_PREDICATE, Object[].class).setParameter("ids", ids).setParameter("now", now)
-                    .getResultList().stream().filter(row -> facePolicy.eligible((UUID)row[0],(String)row[1],(String)row[2]))
+                    .getResultList().stream().filter(row -> facePolicy.eligible((UUID)row[0],(java.time.LocalDate)row[3],(String)row[1],(String)row[2]))
                     .forEach(row -> active.add((UUID) row[0]));
             Set<UUID> ready = faceReadyStudentIds(ids);
             return roster.stream().map(st -> Map.<String, Object>of(

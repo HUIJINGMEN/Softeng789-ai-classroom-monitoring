@@ -84,7 +84,7 @@ public class RegistrationFaceService {
     @Transactional(propagation = Propagation.MANDATORY)
     public void save(UUID studentId, Prepared prepared) {
         // A claimed roster record may have an older profile. New consent requires fresh approval.
-        boolean signupConsent=em.find(Student.class,studentId).isConsentGiven();
+        // AuthService records the new request consent after this withdrawal; do not restore old consent here.
         vision.withdrawFace(studentId,"STUDENT",studentId);
         // Withdrawal holds the student lock. A claim may replace an earlier completed review:
         // update that versioned row instead of persisting a second entity with the same ID.
@@ -98,7 +98,6 @@ public class RegistrationFaceService {
             row.encryptedPayload = crypto.encrypt("registration:" + studentId, prepared.payload());
         }
         rows.save(row);
-        if ("FACE".equals(prepared.mode())) em.find(Student.class,studentId).setConsentGiven(signupConsent);
     }
 
     @Transactional(readOnly = true)
