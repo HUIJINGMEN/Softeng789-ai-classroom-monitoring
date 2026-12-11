@@ -3,6 +3,14 @@ export interface FaceProfile {
   provider?: 'cares' | 'local';
   /** CARES with an encrypted local backup template, used while the laboratory is unavailable. */
   localBackup?: boolean;
+  /** The stored date of birth is under 18 on today's Auckland date (server rule). Missing means adult. */
+  minor?: boolean;
+  /** The student's own consent is active under the notice for their age group and the current provider. */
+  ownConsentActive?: boolean;
+  /** Minor only: the main guardian's separate face-data consent for the current guardian details. */
+  guardianConsentActive?: boolean;
+  /** Minor only: the main guardian's email is verified and the school confirmed the relationship. */
+  guardianLinkReady?: boolean;
 }
 export interface RosterStudent {
   studentId: string; name: string; studentNumber: string; consentActive: boolean; enrolled: boolean;
