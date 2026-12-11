@@ -4,33 +4,25 @@ import MultiSelectPickerModal, { MultiSelectSummary } from './MultiSelectPickerM
 import SelectMenu from './SelectMenu';
 import { listMyClassOptions } from '../lib/healthIncidentApi';
 import { apiMessage } from '../lib/apiClient';
-import { createStudentByStaff } from '../lib/studentApi';
+import { createStudentByStaff, type StaffCreateStudentResponse } from '../lib/studentApi';
 import { STUDENT_LEVEL_OPTIONS } from '../lib/studentLevels';
+import { GuardianListFields, emptyGuardian, guardianPayload, guardiansIssue, type GuardianDraft } from '../features/student-signup';
 import type { HealthClassOption, StudentLevel } from '../types';
 
 interface Props {
-  readonly isAdmin: boolean;
   readonly onClose: () => void;
-  readonly onCreated: (message: string) => void;
+  /** Called as soon as the server creates the student, so the directory can refresh behind the dialog. */
+  readonly onCreated: (student: StaffCreateStudentResponse) => void;
 }
 
-function createdStudentMessage(fullName: string, reviewRequired: boolean): string {
-  if (reviewRequired) return `${fullName} was sent to Admin for approval.`;
-  return `${fullName} was added and enrolled.`;
-}
-
-function submissionLabel(busy: boolean, isAdmin: boolean): string {
-  if (busy) return 'Submitting…';
-  return isAdmin ? 'Add student' : 'Submit for Admin review';
-}
-
-export default function AddStudentModal({ isAdmin, onClose, onCreated }: Props) {
+/** Administrators only. The server issues the Student ID and approves the account at creation. */
+export default function AddStudentModal({ onClose, onCreated }: Props) {
   const [classes, setClasses] = useState<HealthClassOption[]>([]);
   const [loadingClasses, setLoadingClasses] = useState(true);
   const [classesError, setClassesError] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [studentNumber, setStudentNumber] = useState('');
+  const [created, setCreated] = useState<StaffCreateStudentResponse | null>(null);
   const [universityEmail, setUniversityEmail] = useState('');
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
@@ -38,6 +30,7 @@ export default function AddStudentModal({ isAdmin, onClose, onCreated }: Props) 
   const [level, setLevel] = useState<StudentLevel>('LEVEL_1');
   const [selectedClassIds, setSelectedClassIds] = useState<string[]>([]);
   const [classPickerOpen, setClassPickerOpen] = useState(false);
+  const [guardians, setGuardians] = useState<GuardianDraft[]>(() => [emptyGuardian()]);
 
   const loadClasses = useCallback(async () => {
     setLoadingClasses(true);
@@ -58,17 +51,21 @@ export default function AddStudentModal({ isAdmin, onClose, onCreated }: Props) 
     [classes, selectedClassIds]
   );
   const detailsReady = Boolean(
-    studentNumber.trim() && universityEmail.trim() && firstName.trim() && lastName.trim() && selectedClassIds.length
+    universityEmail.trim() && firstName.trim() && lastName.trim() && selectedClassIds.length
   );
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (busy || !detailsReady || loadingClasses || classesError) return;
+    const guardianProblem = guardiansIssue(guardians, [universityEmail]);
+    if (guardianProblem) {
+      setError(guardianProblem.message);
+      return;
+    }
     setBusy(true);
     setError('');
     try {
       const result = await createStudentByStaff({
-        studentNumber: studentNumber.trim(),
         universityEmail: universityEmail.trim(),
         firstName: firstName.trim(),
         lastName: lastName.trim(),
@@ -76,15 +73,19 @@ export default function AddStudentModal({ isAdmin, onClose, onCreated }: Props) 
         classOfferingIds: selectedClassIds,
         consentGiven: false,
         level,
+        guardians: guardianPayload(guardians),
         captures: []
       });
-      onCreated(createdStudentMessage(result.fullName, result.reviewRequired));
+      setCreated(result);
+      onCreated(result);
     } catch (reason) {
       setError(apiMessage(reason));
     } finally {
       setBusy(false);
     }
   };
+
+  if (created) return <AddedStudent student={created} onDone={onClose} />;
 
   if (classPickerOpen) {
     return (
@@ -110,11 +111,11 @@ export default function AddStudentModal({ isAdmin, onClose, onCreated }: Props) 
       closeButton
       titleId="add-student-title"
       title="Add student"
-      subtitle="Create the student account and class enrollment. Optional face enrollment is available in the attendance session after the student gives consent."
+      subtitle="Create the student account, class enrollment and main parent or guardian. Optional face enrollment is available in the attendance session after the student gives consent."
       footer={<>
         <button type="button" className="btn" disabled={busy} onClick={onClose}>Cancel</button>
         <button type="submit" className="btn btn--primary" disabled={busy || !detailsReady || loadingClasses || Boolean(classesError)}>
-          {submissionLabel(busy, isAdmin)}
+          {busy ? 'Adding student…' : 'Add student'}
         </button>
       </>}
     >
@@ -126,10 +127,6 @@ export default function AddStudentModal({ isAdmin, onClose, onCreated }: Props) 
           <label className="field">
             <span>Last name</span>
             <input value={lastName} onChange={(event) => setLastName(event.target.value)} autoComplete="family-name" required />
-          </label>
-          <label className="field">
-            <span>Student ID</span>
-            <input value={studentNumber} onChange={(event) => setStudentNumber(event.target.value)} autoComplete="off" required />
           </label>
           <label className="field">
             <span>Email</span>
@@ -166,8 +163,32 @@ export default function AddStudentModal({ isAdmin, onClose, onCreated }: Props) 
               <div className="cell-sub">No classes are available.</div>
             )}
           </div>
+          <div className="field--wide staff-student-guardians">
+            <GuardianListFields guardians={guardians} onChange={setGuardians} />
+          </div>
         </div>
       {error && <div className="form-error staff-student-error" role="alert">{error}</div>}
+    </Modal>
+  );
+}
+
+/** The confirmation keeps the issued Student ID on screen until the administrator has noted it. */
+function AddedStudent({ student, onDone }: { readonly student: StaffCreateStudentResponse; readonly onDone: () => void }) {
+  return (
+    <Modal
+      size="narrow"
+      className="modal--staff-student"
+      onClose={onDone}
+      closeButton
+      titleId="add-student-title"
+      title="Student added"
+      subtitle={`${student.fullName} is approved and enrolled in the selected classes.`}
+      footer={<button type="button" className="btn btn--primary" onClick={onDone} autoFocus>Done</button>}
+    >
+      <dl className="staff-student-issued" role="status">
+        <dt>Student ID</dt>
+        <dd>{student.studentNumber}</dd>
+      </dl>
     </Modal>
   );
 }

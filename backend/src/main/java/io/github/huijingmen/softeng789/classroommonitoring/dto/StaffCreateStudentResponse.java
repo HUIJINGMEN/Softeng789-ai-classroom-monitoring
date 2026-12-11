@@ -6,8 +6,8 @@ import java.util.UUID;
 public record StaffCreateStudentResponse(
         UUID studentId,
         String fullName,
+        String studentNumber,
         String approvalStatus,
-        FaceEnrollmentStatus faceEnrollmentStatus,
-        boolean reviewRequired
+        FaceEnrollmentStatus faceEnrollmentStatus
 ) {
 }

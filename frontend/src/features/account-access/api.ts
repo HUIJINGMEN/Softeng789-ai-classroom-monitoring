@@ -1,8 +1,12 @@
 import { request } from '../../lib/apiClient';
 
-export type AccountLinkPurpose = 'STUDENT_REGISTRATION' | 'STAFF_ACTIVATION' | 'PASSWORD_RESET';
+export type AccountLinkPurpose = 'STUDENT_REGISTRATION' | 'STAFF_ACTIVATION' | 'PASSWORD_RESET'
+  | 'STUDENT_EMAIL' | 'GUARDIAN_VERIFICATION';
 export interface AccountLinkDetails {
-  email: string;
+  /** Set for guardian verification links only. */
+  studentName?: string | null;
+  /** Null for guardian verification links, which never reveal the student's login email. */
+  email: string | null;
   purpose: AccountLinkPurpose;
   role: 'STUDENT' | 'TEACHER' | 'ADMIN';
 }
@@ -33,4 +37,9 @@ export function createAssistedActivation(kind: 'STUDENT' | 'STAFF', accountId: s
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ kind, accountId, identityConfirmed: true }),
   });
+}
+
+/** Records a verified email; for the main guardian it also records explicit signup permission. */
+export function confirmContact(token: string, signupPermission: boolean, noticeVersion: string | null) {
+  return post<void>('/confirm-contact', { token, signupPermission, noticeVersion });
 }

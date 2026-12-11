@@ -49,22 +49,17 @@ function findStudentProfile(students: readonly Student[], profileId: string | nu
 
 interface AddStudentDialogProps {
   readonly open: boolean;
-  readonly isAdmin: boolean;
   readonly console: Console;
   readonly onClose: () => void;
 }
 
-function AddStudentDialog({ open, isAdmin, console: c, onClose }: AddStudentDialogProps) {
+/** Administrators only: the dialog keeps the issued Student ID on screen while the directory refreshes behind it. */
+function AddStudentDialog({ open, console: c, onClose }: AddStudentDialogProps) {
   if (!open) return null;
   return (
     <AddStudentModal
-      isAdmin={isAdmin}
       onClose={onClose}
-      onCreated={(message) => {
-        onClose();
-        c.showToast(message);
-        if (isAdmin) void c.refreshStudents();
-      }}
+      onCreated={() => { void c.refreshStudents(); }}
     />
   );
 }
@@ -75,7 +70,8 @@ function StudentDirectoryEmpty({
   onClear
 }: {
   readonly emptyRoster: boolean;
-  readonly onAdd: () => void;
+  /** Present for administrators only. */
+  readonly onAdd?: () => void;
   readonly onClear: () => void;
 }) {
   if (emptyRoster) {
@@ -83,8 +79,9 @@ function StudentDirectoryEmpty({
       <DirectoryState
         icon={<IconUsers />}
         title="No students yet"
-        description="Add a student to start building the institution roster."
-        action={(
+        description={onAdd ? 'Add a student to start building the institution roster.'
+          : 'Students appear here once an administrator adds them to your classes.'}
+        action={onAdd && (
           <button type="button" className="btn btn--primary btn--with-icon" onClick={onAdd}>
             <IconUserPlus /> Add student
           </button>
@@ -106,6 +103,8 @@ export default function Students({ console: c, isAdmin }: { readonly console: Co
   const isMobile = useMediaQuery('(max-width: 760px)');
   const [page, setPage] = useState(0);
   const [addingStudent, setAddingStudent] = useState(false);
+  // Only administrators add students (the server returns 403 to teachers), so teachers get no Add action anywhere.
+  const addStudent = isAdmin ? () => setAddingStudent(true) : undefined;
   const [reloadToken, setReloadToken] = useState(0);
   const [levelFilter, setLevelFilter] = useState<'All' | StudentLevel>('All');
   const [workspace, setWorkspace] = useState<StudentWorkspace>(isAdmin ? 'status' : 'directory');
@@ -212,7 +211,7 @@ export default function Students({ console: c, isAdmin }: { readonly console: Co
           onQueryChange={(value) => { c.setQuery(value); setPage(0); }}
           onCourseChange={(value) => { c.setCourse(value); setPage(0); }}
           onLevelChange={(value) => { setLevelFilter(value); setPage(0); }}
-          onAdd={() => setAddingStudent(true)}
+          onAdd={addStudent}
           onOpen={openStudent}
           onRetry={() => setReloadToken((current) => current + 1)}
           onClear={() => { c.setQuery(''); c.setCourse('All courses'); setLevelFilter('All'); setPage(0); }}
@@ -221,8 +220,7 @@ export default function Students({ console: c, isAdmin }: { readonly console: Co
           onGoToPage={pagination.goToPage}
         />
         <AddStudentDialog
-          open={addingStudent}
-          isAdmin={isAdmin}
+          open={isAdmin && addingStudent}
           console={c}
           onClose={() => setAddingStudent(false)}
         />
@@ -250,15 +248,15 @@ export default function Students({ console: c, isAdmin }: { readonly console: Co
             <span className="directory-count" aria-live="polite">
               {directory.totalItems} matching student{directory.totalItems === 1 ? '' : 's'}
             </span>
-            <button
+            {addStudent && <button
               type="button"
               className="btn btn--primary btn--with-icon"
               aria-haspopup="dialog"
-              onClick={() => setAddingStudent(true)}
+              onClick={addStudent}
             >
               <IconUserPlus />
               <span>Add student</span>
-            </button>
+            </button>}
           </div>
         </div>
 
@@ -404,7 +402,7 @@ export default function Students({ console: c, isAdmin }: { readonly console: Co
         {!directory.loading && !directory.error && rows.length === 0 && (
           <StudentDirectoryEmpty
             emptyRoster={directory.totalItems === 0 && !c.query && c.course === 'All courses' && levelFilter === 'All'}
-            onAdd={() => setAddingStudent(true)}
+            onAdd={addStudent}
             onClear={() => {
               c.setQuery('');
               c.setCourse('All courses');
@@ -429,8 +427,7 @@ export default function Students({ console: c, isAdmin }: { readonly console: Co
       </section>
 
       <AddStudentDialog
-        open={addingStudent}
-        isAdmin={isAdmin}
+        open={isAdmin && addingStudent}
         console={c}
         onClose={() => setAddingStudent(false)}
       />

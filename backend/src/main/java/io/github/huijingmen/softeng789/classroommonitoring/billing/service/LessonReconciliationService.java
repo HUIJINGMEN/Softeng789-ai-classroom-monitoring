@@ -415,7 +415,7 @@ public class LessonReconciliationService {
 
     private boolean matches(Student student, String query) {
         if (query.isBlank()) return true;
-        return (student.getFullName() + " " + student.getStudentNumber()).toLowerCase(Locale.ROOT).contains(query);
+        return (student.getFullName() + " " + java.util.Objects.toString(student.getStudentNumber(), "")).toLowerCase(Locale.ROOT).contains(query);
     }
 
     private boolean used(LessonCredit credit) {

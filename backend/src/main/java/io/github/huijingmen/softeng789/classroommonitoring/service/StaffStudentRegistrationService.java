@@ -1,6 +1,8 @@
 package io.github.huijingmen.softeng789.classroommonitoring.service;
 
 import io.github.huijingmen.softeng789.classroommonitoring.studentnumber.StudentNumberService;
+import io.github.huijingmen.softeng789.classroommonitoring.auth.accountlinks.StudentSignupProfiles;
+import io.github.huijingmen.softeng789.classroommonitoring.dto.StudentProfileInput;
 
 import io.github.huijingmen.softeng789.classroommonitoring.dto.StaffCreateStudentRequest;
 import io.github.huijingmen.softeng789.classroommonitoring.dto.StaffCreateStudentResponse;
@@ -30,6 +32,7 @@ public class StaffStudentRegistrationService {
     private final FaceEnrollmentService faceEnrollmentService;
     private final TeacherScopeSupport access;
     private final StudentNumberService studentNumbers;
+    private final StudentSignupProfiles profiles;
 
     public StaffStudentRegistrationService(
             StudentRepository studentRepository,
@@ -37,9 +40,11 @@ public class StaffStudentRegistrationService {
             CourseEnrollmentRepository enrollmentRepository,
             FaceEnrollmentService faceEnrollmentService,
             TeacherScopeSupport access,
-            StudentNumberService studentNumbers
+            StudentNumberService studentNumbers,
+            StudentSignupProfiles profiles
     ) {
         this.studentNumbers = studentNumbers;
+        this.profiles = profiles;
         this.studentRepository = studentRepository;
         this.courseOfferingRepository = courseOfferingRepository;
         this.enrollmentRepository = enrollmentRepository;
@@ -55,18 +60,14 @@ public class StaffStudentRegistrationService {
             UUID callerId
     ) {
         Teacher caller = access.requireCaller(callerId);
-        String number = request.studentNumber().trim();
+        if (!access.isAdmin(caller)) throw new ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN, "Administrator access is required.");
         String email = request.universityEmail().trim();
-        if (studentRepository.findByStudentNumberIgnoreCase(number).isPresent()) {
-            throw new ResponseStatusException(CONFLICT, "That student ID already exists.");
-        }
-        if (studentNumbers.isReserved(number)) {
-            throw new ResponseStatusException(CONFLICT, "That student ID is reserved for a registration in progress. Use a different ID.");
-        }
         if (studentRepository.findByUniversityEmailIgnoreCase(email).isPresent()) {
             throw new ResponseStatusException(CONFLICT, "That email already exists.");
         }
 
+        profiles.validateContacts(new StudentProfileInput(
+                null,null,null,null,null,request.guardians()), email);
         Set<UUID> requestedIds = Set.copyOf(request.classOfferingIds());
         List<CourseOffering> offerings = courseOfferingRepository.findAllById(requestedIds);
         boolean valid = offerings.size() == requestedIds.size()
@@ -76,7 +77,7 @@ public class StaffStudentRegistrationService {
         }
         offerings.forEach(offering -> access.assertCanAccessOffering(offering, caller));
 
-        boolean reviewRequired = !access.isAdmin(caller);
+        String number = studentNumbers.issue();
         Student student = new Student();
         student.setStudentNumber(number);
         student.setUniversityEmail(email);
@@ -87,12 +88,11 @@ public class StaffStudentRegistrationService {
         student.setProgramme(request.programme() == null ? "" : request.programme().trim());
         student.setConsentGiven(request.consentGiven());
         student.setLevel(request.level());
-        student.setApprovalStatus(reviewRequired ? "PENDING" : "APPROVED");
+        student.setApprovalStatus("APPROVED");
         student = studentRepository.save(student);
+        profiles.createStaffGuardians(student,request.guardians());
 
-        CourseEnrollment.EnrollmentStatus enrollmentStatus = reviewRequired
-                ? CourseEnrollment.EnrollmentStatus.PENDING
-                : CourseEnrollment.EnrollmentStatus.ACTIVE;
+        CourseEnrollment.EnrollmentStatus enrollmentStatus = CourseEnrollment.EnrollmentStatus.ACTIVE;
         for (CourseOffering offering : offerings) {
             CourseEnrollment enrollment = new CourseEnrollment();
             enrollment.setStudent(student);
@@ -104,6 +104,6 @@ public class StaffStudentRegistrationService {
         var faceStatus = student.getFaceEnrollmentStatus();
         if (request.consentGiven()) faceStatus = faceEnrollmentService.enrolFaceCaptures(student.getId(), captureMetadata, captureImages).status();
         return new StaffCreateStudentResponse(
-                student.getId(), student.getFullName(), student.getApprovalStatus(), faceStatus, reviewRequired);
+                student.getId(), student.getFullName(), student.getStudentNumber(), student.getApprovalStatus(), faceStatus);
     }
 }

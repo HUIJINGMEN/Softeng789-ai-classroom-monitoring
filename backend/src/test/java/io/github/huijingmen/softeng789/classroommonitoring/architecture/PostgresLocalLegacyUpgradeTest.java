@@ -14,7 +14,7 @@ class PostgresLocalLegacyUpgradeTest {
     @Test void historicalV7RemainsValidatedAndKioskMigrationsPreserveEveryExistingRow() throws Exception {
         String url = System.getProperty("schemaCheck.url");
         Path overlay = Path.of(System.getProperty("schemaCheck.localMigrationDir")).toRealPath();
-        assertThat(overlay.toString()).startsWith("/private/tmp/classlens-local-flyway-");
+        assertThat(overlay.getFileName().toString()).startsWith("classlens-local-flyway-");
         assertThat(Files.isRegularFile(overlay.resolve("V7__live_camera_attendance.sql"))).isTrue();
         var flyway = Flyway.configure().dataSource(url, "postgres", "schema-test-only")
                 .locations("filesystem:" + overlay).validateOnMigrate(true).baselineOnMigrate(false)
@@ -23,14 +23,15 @@ class PostgresLocalLegacyUpgradeTest {
             Map<String, String> before = fingerprints(connection);
             assertThat(before).containsKeys("students", "attendance_records", "cv_face_profiles");
             int installed = Integer.parseInt(flyway.info().current().getVersion().getVersion());
-            assertThat(installed).isBetween(9, 12);
-            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(13 - installed);
+            assertThat(installed).isBetween(9, 13);
+            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(14 - installed);
             assertThat(flyway.migrate().migrationsExecuted).isZero();
             flyway.validate();
-            assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("13");
+            assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("14");
             var after = fingerprints(connection);
+            before.remove("student_number_reservations"); // Explicitly retired by V13.
             before.forEach((table, digest) -> assertThat(after.get(table)).as(table).isEqualTo(digest));
-            assertThat(after).containsKeys("kiosk_sessions", "kiosk_attempts", "kiosk_evidence", "kiosk_review_items", "student_parent_contacts", "student_number_reservations");
+            assertThat(after).containsKeys("kiosk_sessions", "kiosk_attempts", "kiosk_evidence", "kiosk_review_items", "student_parent_contacts", "student_guardians", "student_number_issuer");
             try (var sql = connection.createStatement(); var row = sql.executeQuery(
                     "SELECT script, checksum FROM flyway_schema_history WHERE version = '7'")) {
                 assertThat(row.next()).isTrue();
@@ -51,8 +52,8 @@ class PostgresLocalLegacyUpgradeTest {
             if (!name.matches("[a-z_]+")) throw new IllegalStateException("Unexpected table identifier");
             // Newly added nullable registration metadata is not part of a historical student's data.
             String value = name.equals("students")
-                    ? "(to_jsonb(t) - 'registration_contact_policy_version' - 'registration_contact_policy_accepted_at')"
-                    : "to_jsonb(t)";
+                    ? "(to_jsonb(t) - 'registration_contact_policy_version' - 'registration_contact_policy_accepted_at' - 'date_of_birth' - 'school_name' - 'address' - 'phone' - 'contact_email' - 'signup_checks_required' - 'email_verified_at' - 'profile_revision')"
+                    : name.equals("account_links") ? "(to_jsonb(t) - 'subject_id' - 'subject_revision')" : "to_jsonb(t)";
             try (var sql = connection.createStatement(); var row = sql.executeQuery(
                     "SELECT count(*) || ':' || md5(coalesce(string_agg(md5(" + value + "::text), '' "
                     + "ORDER BY md5(" + value + "::text)), '')) FROM public.\"" + name + "\" t")) {

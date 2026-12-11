@@ -1,0 +1,199 @@
+package io.github.huijingmen.softeng789.classroommonitoring.auth.accountlinks;
+
+import io.github.huijingmen.softeng789.classroommonitoring.dto.*;
+import io.github.huijingmen.softeng789.classroommonitoring.entity.*;
+import io.github.huijingmen.softeng789.classroommonitoring.repository.*;
+import io.github.huijingmen.softeng789.classroommonitoring.vision.RegistrationFaceService;
+import io.github.huijingmen.softeng789.classroommonitoring.service.RegistrationContactPolicy;
+import io.github.huijingmen.softeng789.classroommonitoring.service.SessionClock;
+import org.springframework.beans.factory.annotation.Autowired;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
+import java.time.*;
+import java.util.*;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+import static org.springframework.http.HttpStatus.*;
+
+@Service
+public class StudentSignupProfiles {
+    public static final String GUARDIAN_NOTICE = "guardian-signup-v1";
+    private final StudentRepository students;
+    private final StudentGuardianRepository guardians;
+    private final EntityManager em;
+    private final RegistrationFaceService registrationFaces;
+    private final Clock clock;
+    @Autowired
+    public StudentSignupProfiles(StudentRepository students, StudentGuardianRepository guardians, EntityManager em, RegistrationFaceService registrationFaces) {
+        this(students, guardians, em, registrationFaces, Clock.systemUTC());
+    }
+    StudentSignupProfiles(StudentRepository students, StudentGuardianRepository guardians, EntityManager em,
+            RegistrationFaceService registrationFaces, Clock clock) {
+        this.students=students; this.guardians=guardians; this.em=em; this.registrationFaces=registrationFaces;
+        this.clock=clock;
+    }
+    public boolean minor(LocalDate birth) {
+        return birth != null && birth.plusYears(18).isAfter(LocalDate.now(clock.withZone(SessionClock.AUCKLAND)));
+    }
+    public void validateRegistration(StudentProfileInput input, String attendanceMode, boolean faceConsent) {
+        if (input == null || input.dateOfBirth() == null
+                || !input.dateOfBirth().isBefore(LocalDate.now(clock.withZone(SessionClock.AUCKLAND))))
+            throw new ResponseStatusException(BAD_REQUEST, "Enter a date of birth in the past.");
+        if (minor(input.dateOfBirth()) && (!"MANUAL".equals(attendanceMode) || faceConsent))
+            throw new ResponseStatusException(BAD_REQUEST, "Face registration remains an adult volunteer pilot. Choose manual attendance.");
+    }
+    public void validateContacts(StudentProfileInput input, String loginEmail) {
+        if (input == null || input.guardians() == null || input.guardians().isEmpty() || input.guardians().size()>3)
+            throw new ResponseStatusException(BAD_REQUEST, "Provide between one and three guardians.");
+        for (var g : input.guardians()) {
+            if (g == null || clean(g.name()).isEmpty() || clean(g.name()).length()>160
+                    || clean(g.relationship()).isEmpty() || clean(g.relationship()).length()>80
+                    || clean(g.email()).length()>254 || !clean(g.email()).matches("[^\\s@]+@[^\\s@]+\\.[^\\s@]+")
+                    || clean(g.phone()).length()>32 || !clean(g.phone()).matches("\\+?[0-9 () .-]+")
+                    || clean(g.phone()).replaceAll("[^0-9]", "").length()<7
+                    || clean(g.phone()).replaceAll("[^0-9]", "").length()>15)
+                throw new ResponseStatusException(BAD_REQUEST, "Each guardian needs a name, relationship, valid email and phone number.");
+            if (clean(g.email()).equalsIgnoreCase(clean(loginEmail)) || clean(g.email()).equalsIgnoreCase(clean(input.contactEmail())))
+                throw new ResponseStatusException(BAD_REQUEST, "Guardian email must differ from the student's login and contact emails.");
+        }
+    }
+
+    public void register(Student student, StudentProfileInput input, boolean emailVerified, boolean selfSignup) {
+        student.setSignupChecksRequired(selfSignup);
+        if (emailVerified) student.setEmailVerifiedAt(Instant.now());
+        if (input != null) apply(student, input, true);
+    }
+    @Transactional(readOnly=true)
+    public StudentProfileResponse read(UUID id) { return response(find(id)); }
+
+    @Transactional
+    public StudentProfileResponse update(UUID id, UpdateSelfProfileRequest request) {
+        Student student=lock(id);
+        if (!Objects.equals(request.version(), student.getVersion()))
+            throw new ResponseStatusException(CONFLICT, "Your profile changed. Reload it before saving.");
+        if (student.getDateOfBirth()!=null && !Objects.equals(student.getDateOfBirth(), request.profile().dateOfBirth()))
+            throw new ResponseStatusException(BAD_REQUEST, "Contact an administrator to correct your date of birth.");
+        boolean firstBirth = student.getDateOfBirth()==null && request.profile().dateOfBirth()!=null;
+        if ("PENDING".equals(student.getApprovalStatus()) || firstBirth)
+            requireAdultFaceRegistration(student, request.profile().dateOfBirth());
+        var current=guardians.findByStudentIdOrderByPosition(id);
+        validateContacts(request.profile(), student.getUniversityEmail());
+        if (requiresPolicy(current, request.profile().guardians())) {
+            RegistrationContactPolicy.require(request.contactPolicyAccepted(), request.contactPolicyVersion());
+            RegistrationContactPolicy.record(student);
+        }
+        apply(student, request.profile(), false);
+        student.touchProfile();
+        students.saveAndFlush(student);
+        return response(student);
+    }
+    private void apply(Student student, StudentProfileInput input, boolean registration) {
+        if (registration || !"APPROVED".equals(student.getApprovalStatus()))
+            validateRegistration(input, "MANUAL", false);
+        else if (input.dateOfBirth()!=null && !input.dateOfBirth().isBefore(LocalDate.now(clock.withZone(SessionClock.AUCKLAND))))
+            throw new ResponseStatusException(BAD_REQUEST, "Enter a date of birth in the past.");
+        validateContacts(input, student.getUniversityEmail());
+        var current=guardians.findByStudentIdOrderByPosition(student.getId());
+        var incoming=input.guardians();
+        student.setDateOfBirth(input.dateOfBirth());
+        student.setSchoolName(clean(input.schoolName())); student.setAddress(clean(input.address()));
+        student.setPhone(clean(input.phone())); student.setContactEmail(clean(input.contactEmail()));
+        for (int i=0; i<incoming.size(); i++) {
+            int position=i+1;
+            var row=current.stream().filter(g -> g.getPosition()==position).findFirst()
+                    .orElseGet(() -> new StudentGuardian(student.getId(),position));
+            var next=incoming.get(i);
+            // Also repair contacts completed before null-revision initialization was supported.
+            if (!same(row,next) || (position==1 && row.getRevision()==null)) {
+                row.replace(clean(next.name()),clean(next.relationship()),
+                        clean(next.email()).toLowerCase(Locale.ROOT),clean(next.phone()));
+                guardians.save(row);
+            }
+        }
+        current.stream().filter(g -> g.getPosition()>incoming.size()).forEach(guardians::delete);
+    }
+    private boolean requiresPolicy(List<StudentGuardian> current, List<StudentProfileInput.GuardianInput> incoming) {
+        var main=current.stream().filter(g -> g.getPosition()==1).findFirst().orElse(null);
+        if (main==null || !clean(main.getEmail()).equalsIgnoreCase(clean(incoming.getFirst().email()))) return true;
+        // Removing/reordering secondary contacts does not change their email or add a contact.
+        var remaining=new ArrayList<>(current.stream().filter(g -> g.getPosition()>1)
+                .map(g -> clean(g.getEmail()).toLowerCase(Locale.ROOT)).toList());
+        for (int i=1; i<incoming.size(); i++)
+            if (!remaining.remove(clean(incoming.get(i).email()).toLowerCase(Locale.ROOT))) return true;
+        return false;
+    }
+    /** Staff creation has no DOB and does not opt into self-signup approval checks. */
+    public void createStaffGuardians(Student student, List<StudentProfileInput.GuardianInput> contacts) {
+        apply(student,new StudentProfileInput(null,null,null,null,null,contacts),false);
+        student.setSignupChecksRequired(false);
+    }
+    private boolean same(StudentGuardian current, StudentProfileInput.GuardianInput incoming) {
+        return Objects.equals(current.getName(),clean(incoming.name()))
+                && Objects.equals(current.getRelationship(),clean(incoming.relationship()))
+                && clean(current.getEmail()).equalsIgnoreCase(clean(incoming.email()))
+                && Objects.equals(current.getPhone(),clean(incoming.phone()));
+    }
+    private void requireAdultFaceRegistration(Student student, LocalDate birth) {
+        // The caller holds the same student row lock as registration-face approval/manual switching.
+        // Inspect metadata only; guardian permission never authorizes the adult-only face pilot.
+        if (minor(birth) && (student.isConsentGiven()
+                || "FACE".equals(registrationFaces.summary(student.getId()).attendanceMode())))
+            throw new ResponseStatusException(BAD_REQUEST,
+                    "Students under 18 cannot use the adult face registration pilot. Switch to manual attendance before saving this date of birth or approving the registration.");
+    }
+    public void requireApproval(Student student) {
+        requireAdultFaceRegistration(student, student.getDateOfBirth());
+        if (!student.isSignupChecksRequired()) return;
+        if (student.getDateOfBirth()==null) throw new ResponseStatusException(BAD_REQUEST, "Date of birth is required before approval.");
+        if (!minor(student.getDateOfBirth())) return;
+        var guardian=guardians.findByStudentIdAndPosition(student.getId(), (short) 1).orElse(null);
+        if (guardian==null) throw new ResponseStatusException(BAD_REQUEST, "Guardian details are required before approval.");
+        if (guardian.getEmail().equalsIgnoreCase(student.getUniversityEmail())
+                || guardian.getEmail().equalsIgnoreCase(clean(student.getContactEmail())))
+            throw new ResponseStatusException(BAD_REQUEST, "Guardian email must differ from the student's emails before approval.");
+        if (guardian.getEmailVerifiedAt()==null || guardian.getSignupConsentedAt()==null
+                || guardian.getRelationshipConfirmedAt()==null)
+            throw new ResponseStatusException(BAD_REQUEST, "Guardian email, signup permission and independent relationship confirmation are required before approval.");
+    }
+    @Transactional
+    public StudentProfileResponse confirmGuardian(UUID id, UUID admin, UUID revision, String method) {
+        Student student=lock(id);
+        var guardian=guardians.findByStudentIdAndPosition(id, (short) 1).orElseThrow(() -> new ResponseStatusException(BAD_REQUEST,"No guardian is recorded."));
+        if (guardian.getRevision()==null || !guardian.getRevision().equals(revision)) throw new ResponseStatusException(CONFLICT,"Guardian details changed. Reload before confirming.");
+        if (!Set.of("ENROLMENT_RECORD","IN_PERSON").contains(method))
+            throw new ResponseStatusException(BAD_REQUEST,"Choose an independent relationship verification method.");
+        if (guardian.getEmailVerifiedAt()==null || guardian.getSignupConsentedAt()==null)
+            throw new ResponseStatusException(CONFLICT,"The guardian must first verify their email and give signup permission.");
+        guardian.confirmRelationship(admin,method); student.touchProfile(); em.flush();
+        return response(student);
+    }
+    Student lock(UUID id) {
+        Student student=em.find(Student.class,id,LockModeType.PESSIMISTIC_WRITE);
+        if (student==null) throw new ResponseStatusException(NOT_FOUND,"Student not found.");
+        em.refresh(student,LockModeType.PESSIMISTIC_WRITE);
+        guardians.findByStudentIdOrderByPosition(id).forEach(em::refresh);
+        requireActive(student); return student;
+    }
+    private Student find(UUID id) {
+        Student student=students.findById(id).orElseThrow(() -> new ResponseStatusException(NOT_FOUND,"Student not found."));
+        guardians.findByStudentIdOrderByPosition(id).forEach(em::refresh);
+        requireActive(student); return student;
+    }
+    private void requireActive(Student student) {
+        if (!"ACTIVE".equals(student.getStatus()) || "REJECTED".equals(student.getApprovalStatus()))
+            throw new ResponseStatusException(FORBIDDEN,"This account cannot change its registration.");
+    }
+    private StudentProfileResponse response(Student s) {
+        var views=guardians.findByStudentIdOrderByPosition(s.getId()).stream().map(g -> {
+            boolean main=g.getPosition()==1;
+            return new StudentProfileResponse.Guardian(g.getPosition(),g.getName(),g.getRelationship(),g.getEmail(),g.getPhone(),
+                    g.needsCompletion(),main?g.getEmailVerifiedAt():null,main?g.getSignupConsentedAt():null,
+                    main?g.getRelationshipConfirmedAt():null,main?g.getRevision():null);
+        }).toList();
+        return new StudentProfileResponse(s.getId(),s.getStudentNumber(),s.getFullName(),s.getUniversityEmail(),
+            s.getDateOfBirth(),s.getSchoolName(),s.getAddress(),s.getPhone(),s.getContactEmail(),s.getVersion(),
+            s.isSignupChecksRequired(),s.getEmailVerifiedAt(),views);
+    }
+    private static String clean(String value) { return value==null?"":value.trim(); }
+}

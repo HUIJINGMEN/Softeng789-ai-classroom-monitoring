@@ -24,7 +24,6 @@ public record StudentResponse(
         Instant createdAt,
         Instant updatedAt,
         String status,
-        StudentLevel level,
-        List<ParentContactRequest> parentContacts
+        StudentLevel level
 ) {
 }

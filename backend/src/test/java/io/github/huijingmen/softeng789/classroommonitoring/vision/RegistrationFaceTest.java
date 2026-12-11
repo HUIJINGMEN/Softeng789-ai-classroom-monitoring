@@ -99,12 +99,20 @@ class RegistrationFaceTest {
     }
     RegisterStudentRequest request(String mode, boolean consent, boolean adult, String notice) {
         String suffix = UUID.randomUUID().toString().replace("-", "");
-        var reserved = studentNumbers.reserve();
-        return new RegisterStudentRequest(reserved.studentNumber(), suffix + "@student.test", "Registration Student", offering.getCourse().getCode(),
-                List.of(offering.getId()), "testing-password", consent, StudentLevel.LEVEL_4, mode, adult, notice, null,
-                List.of(new io.github.huijingmen.softeng789.classroommonitoring.dto.ParentContactRequest("+64 21 123 4567", "parent@example.test"),
-                        new io.github.huijingmen.softeng789.classroommonitoring.dto.ParentContactRequest("+64 22 765 4321", "guardian@example.test")),
-                true, "registration-parent-contact-v1", reserved.reservationToken());
+        return new RegisterStudentRequest(suffix + "@student.test",
+                "Registration Student",
+                offering.getCourse().getCode(),
+                List.of(offering.getId()),
+                "testing-password",
+                consent,
+                StudentLevel.LEVEL_4,
+                mode,
+                adult,
+                notice,
+                null,
+                io.github.huijingmen.softeng789.classroommonitoring.auth.accountlinks.SignupTestProfiles.adult(),
+                true,
+                "registration-guardian-contact-v1");
     }
     RegisterStudentRequest faceRequest() { return request("FACE", true, true, RegistrationFaceService.NOTICE); }
     String metadata() { return "[" + String.join(",", poses.stream().map(p -> "{\"pose\":\"" + p + "\"}").toList()) + "]"; }
@@ -223,24 +231,24 @@ class RegistrationFaceTest {
         for (var r : List.of(request("FACE", false, true, RegistrationFaceService.NOTICE),
                 request("FACE", true, false, RegistrationFaceService.NOTICE), request("FACE", true, true, "old-notice"))) {
             assertThatThrownBy(() -> registration.registerStudent(r, metadata(), captures())).isInstanceOf(ResponseStatusException.class);
-            assertThat(students.findByStudentNumberIgnoreCase(r.studentNumber())).isEmpty();
+            assertThat(students.findByUniversityEmailIgnoreCase(r.universityEmail())).isEmpty();
         }
         var r = faceRequest();
         assertThatThrownBy(() -> registration.registerStudent(r, metadata(), captures().subList(0, 6))).isInstanceOf(ResponseStatusException.class);
         assertThatThrownBy(() -> registration.registerStudent(r, metadata().replace("chin_down", "front"), captures())).isInstanceOf(ResponseStatusException.class);
-        assertThat(students.findByStudentNumberIgnoreCase(r.studentNumber())).isEmpty();
+        assertThat(students.findByUniversityEmailIgnoreCase(r.universityEmail())).isEmpty();
         verify(gateway, never()).enroll(anyList());
     }
     @Test void failedInferenceCreatesNoAccountOrClassRequest() {
         var r = faceRequest();
         when(gateway.enroll(anyList())).thenThrow(new ResponseStatusException(org.springframework.http.HttpStatus.UNPROCESSABLE_ENTITY, "Each capture must contain exactly one face."));
         assertThatThrownBy(() -> registration.registerStudent(r, metadata(), captures())).isInstanceOf(ResponseStatusException.class);
-        assertThat(students.findByStudentNumberIgnoreCase(r.studentNumber())).isEmpty();
+        assertThat(students.findByUniversityEmailIgnoreCase(r.universityEmail())).isEmpty();
     }
     @Test void invalidModelResponseRollsBackRegistration() {
         var r = faceRequest(); when(gateway.enroll(anyList())).thenReturn(json.createObjectNode());
         assertThatThrownBy(() -> registration.registerStudent(r, metadata(), captures())).isInstanceOf(ResponseStatusException.class);
-        assertThat(students.findByStudentNumberIgnoreCase(r.studentNumber())).isEmpty();
+        assertThat(students.findByUniversityEmailIgnoreCase(r.universityEmail())).isEmpty();
     }
     @Test void rejectedRegistrationErasesPhotosAndNeverActivatesTemplates() {
         var result = face(); studentsService.rejectStudent(result.id());
@@ -275,7 +283,7 @@ class RegistrationFaceTest {
         assertThatThrownBy(() -> registration.registerStudent(r, metadata(), captures())).isInstanceOf(ResponseStatusException.class);
         when(gateway.enabled()).thenReturn(false);
         var face = faceRequest(); assertThatThrownBy(() -> registration.registerStudent(face, metadata(), captures())).isInstanceOf(ResponseStatusException.class);
-        assertThat(students.findByStudentNumberIgnoreCase(face.studentNumber())).isEmpty();
+        assertThat(students.findByUniversityEmailIgnoreCase(face.universityEmail())).isEmpty();
     }
     @Test void registrationOptionsArePublic() throws Exception {
         mvc.perform(get("/api/auth/registration-options"))
@@ -287,10 +295,10 @@ class RegistrationFaceTest {
         var saved = students.findById(result.id()).orElseThrow();
         assertThat(saved.getLevel()).isEqualTo(StudentLevel.UNSET);
         assertThat(saved.getCourse()).isEmpty();
-        assertThat(saved.getRegistrationContactPolicyVersion()).isEqualTo("registration-parent-contact-v1");
+        assertThat(saved.getRegistrationContactPolicyVersion()).isEqualTo("registration-guardian-contact-v1");
         assertThat(saved.getRegistrationContactPolicyAcceptedAt()).isNotNull();
         assertThat(enrollments.findByStudent_IdAndStatus(result.id(), CourseEnrollment.EnrollmentStatus.PENDING)).isEmpty();
-        assertThat(studentsService.getStudent(result.id()).parentContacts()).containsExactlyElementsOf(request.parentContacts());
+        assertThat(saved.getStudentNumber()).isNull();
     }
     @Test void browserMultipartRegistrationCreatesPendingFaceReview() throws Exception {
         var r = faceRequest(); var call = multipart("/api/auth/register/student")
@@ -298,35 +306,57 @@ class RegistrationFaceTest {
                 .file(new MockMultipartFile("metadata", "", "text/plain", metadata().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         for (MultipartFile capture : captures()) call.file((MockMultipartFile)capture);
         mvc.perform(call.with(csrf().asHeader())).andExpect(status().isCreated()).andExpect(jsonPath("$.approvalStatus").value("PENDING"));
-        var student = students.findByStudentNumberIgnoreCase(r.studentNumber()).orElseThrow();
+        var student = students.findByUniversityEmailIgnoreCase(r.universityEmail()).orElseThrow();
         assertThat(faces.review(student.getId()).photos()).hasSize(7);
     }
     @Test void claimingPreprovisionedStudentStillRequiresApprovalAndCannotClaimTwice() {
         var r = request("MANUAL", false, false, null);
-        var student = new Student(); student.setStudentNumber(r.studentNumber()); student.setUniversityEmail(r.universityEmail());
+        var student = new Student(); student.setStudentNumber("STAFF-"+UUID.randomUUID()); student.setUniversityEmail(r.universityEmail());
         student.setFirstName("Invited"); student.setLastName("Student"); student.setCourse("Test"); student.setSeat("Unassigned"); student.setProgramme("");
         student = students.save(student);
         assertThatThrownBy(() -> registration.registerStudent(r, null, List.of()))
                 .isInstanceOf(ResponseStatusException.class);
         String proof = activation.issue(admin.getId(), AssistedAccountActivation.Kind.STUDENT, student.getId()).link().split("account-link=")[1];
-        var verified = new RegisterStudentRequest(r.studentNumber(), r.universityEmail(), r.fullName(), r.course(),
-                r.classOfferingIds(), r.password(), r.consentGiven(), r.level(), r.attendanceMode(), r.adultConfirmed(), r.noticeVersion(), proof,
-                r.parentContacts(), r.contactPolicyAccepted(), r.contactPolicyVersion(), r.studentNumberReservation());
+        var verified = new RegisterStudentRequest(r.universityEmail(),
+                r.fullName(),
+                r.course(),
+                r.classOfferingIds(),
+                r.password(),
+                r.consentGiven(),
+                r.level(),
+                r.attendanceMode(),
+                r.adultConfirmed(),
+                r.noticeVersion(),
+                proof,
+                r.profile(),
+                r.contactPolicyAccepted(),
+                "registration-guardian-contact-v1");
         var claimed = registration.registerStudent(verified, null, List.of());
         assertThat(claimed.id()).isEqualTo(student.getId()); assertThat(claimed.approvalStatus()).isEqualTo("PENDING");
         assertThatThrownBy(() -> registration.registerStudent(r, null, List.of())).isInstanceOf(ResponseStatusException.class);
     }
     @Test void omittingAttendanceModeCannotBypassReviewOfClaimedAccount() {
         var r = request(null, false, false, null);
-        var student = new Student(); student.setStudentNumber(r.studentNumber()); student.setUniversityEmail(r.universityEmail());
+        var student = new Student(); student.setStudentNumber("STAFF-"+UUID.randomUUID()); student.setUniversityEmail(r.universityEmail());
         student.setFirstName("Invited"); student.setLastName("Student"); student.setCourse("Test"); student.setSeat("Unassigned"); student.setProgramme("");
         student = students.save(student);
         assertThatThrownBy(() -> registration.registerStudent(r, null, List.of()))
                 .isInstanceOf(ResponseStatusException.class);
         String proof = activation.issue(admin.getId(), AssistedAccountActivation.Kind.STUDENT, student.getId()).link().split("account-link=")[1];
-        var verified = new RegisterStudentRequest(r.studentNumber(), r.universityEmail(), r.fullName(), r.course(),
-                r.classOfferingIds(), r.password(), r.consentGiven(), r.level(), r.attendanceMode(), r.adultConfirmed(), r.noticeVersion(), proof,
-                r.parentContacts(), r.contactPolicyAccepted(), r.contactPolicyVersion(), r.studentNumberReservation());
+        var verified = new RegisterStudentRequest(r.universityEmail(),
+                r.fullName(),
+                r.course(),
+                r.classOfferingIds(),
+                r.password(),
+                r.consentGiven(),
+                r.level(),
+                r.attendanceMode(),
+                r.adultConfirmed(),
+                r.noticeVersion(),
+                proof,
+                r.profile(),
+                r.contactPolicyAccepted(),
+                "registration-guardian-contact-v1");
         var claimed = registration.registerStudent(verified, null, List.of());
         assertThat(claimed.approvalStatus()).isEqualTo("PENDING");
     }

@@ -1,9 +1,11 @@
-export type RegistrationStep = 1 | 2 | 3;
+export type RegistrationStep = 1 | 2 | 3 | 4;
 
-const STEPS = ['Account', 'Parent or guardian', 'Face photos'] as const;
+const STEPS = ['Account', 'About you', 'Parent or guardian', 'Face photos'] as const;
 
 interface Props {
   readonly currentStep: RegistrationStep;
+  /** Students under 18 use manual attendance, so their registration has no face step. */
+  readonly includeFace?: boolean;
 }
 
 function CheckMark() {
@@ -17,13 +19,14 @@ function CheckMark() {
 
 /**
  * A segmented progress bar: one track per step, lit up to the current step, with the step name beneath.
- * Narrow screens keep the tracks and swap the names for a single "Step n of 3" caption.
+ * Narrow screens keep the tracks and swap the names for a single "Step n of N" caption.
  */
-export default function StudentRegistrationProgress({ currentStep }: Props) {
+export default function StudentRegistrationProgress({ currentStep, includeFace = true }: Props) {
+  const steps = includeFace ? STEPS : STEPS.slice(0, -1);
   return (
     <nav className="registration-steps" aria-label="Student registration progress">
       <ol className="registration-steps__list">
-        {STEPS.map((title, index) => {
+        {steps.map((title, index) => {
           const step = index + 1;
           const state = step < currentStep ? 'complete' : step === currentStep ? 'current' : 'upcoming';
           return (
@@ -33,13 +36,13 @@ export default function StudentRegistrationProgress({ currentStep }: Props) {
                 {state === 'complete' ? <CheckMark /> : step}
               </span>
               <span className="registration-steps__label">{title}</span>
-              <span className="sr-only">, step {step} of {STEPS.length}{state === 'complete' ? ' (complete)' : state === 'current' ? ' (current step)' : ''}</span>
+              <span className="sr-only">, step {step} of {steps.length}{state === 'complete' ? ' (complete)' : state === 'current' ? ' (current step)' : ''}</span>
             </li>
           );
         })}
       </ol>
       <p className="registration-steps__caption" aria-hidden="true">
-        <span>Step {currentStep} of {STEPS.length}</span>{STEPS[currentStep - 1]}
+        <span>Step {currentStep} of {steps.length}</span>{steps[currentStep - 1]}
       </p>
     </nav>
   );

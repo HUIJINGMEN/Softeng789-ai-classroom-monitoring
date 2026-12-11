@@ -1,10 +1,6 @@
 package io.github.huijingmen.softeng789.classroommonitoring.entity;
 
 import jakarta.persistence.Column;
-import jakarta.persistence.CollectionTable;
-import jakarta.persistence.ElementCollection;
-import jakarta.persistence.JoinColumn;
-import jakarta.persistence.OrderColumn;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
@@ -16,8 +12,6 @@ import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
 import jakarta.persistence.Version;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.UUID;
 
 @Entity
@@ -27,7 +21,7 @@ public class Student {
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
-    @Column(nullable = false, unique = true)
+    @Column(unique = true)
     private String studentNumber;
 
     @Column(nullable = false, unique = true)
@@ -60,11 +54,6 @@ public class Student {
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private StudentLevel level = StudentLevel.UNSET;
-
-    @ElementCollection
-    @CollectionTable(name = "student_parent_contacts", joinColumns = @JoinColumn(name = "student_id"))
-    @OrderColumn(name = "contact_order")
-    private List<StudentParentContact> parentContacts = new ArrayList<>();
 
     @Column(name = "registration_contact_policy_version", length = 64)
     private String registrationContactPolicyVersion;
@@ -99,6 +88,32 @@ public class Student {
     @Column(nullable = false)
     private Instant updatedAt;
 
+    @Column(nullable=false) private long profileRevision;
+    public void touchProfile() { profileRevision++; }
+    public Long getVersion() { return version; }
+    private java.time.LocalDate dateOfBirth;
+    @Column(length = 160) private String schoolName;
+    @Column(length = 500) private String address;
+    @Column(length = 40) private String phone;
+    @Column(length = 255) private String contactEmail;
+    @Column(nullable = false) private boolean signupChecksRequired;
+    private Instant emailVerifiedAt;
+
+    public java.time.LocalDate getDateOfBirth() { return dateOfBirth; }
+    public void setDateOfBirth(java.time.LocalDate value) { dateOfBirth = value; }
+    public String getSchoolName() { return schoolName; }
+    public void setSchoolName(String value) { schoolName = value; }
+    public String getAddress() { return address; }
+    public void setAddress(String value) { address = value; }
+    public String getPhone() { return phone; }
+    public void setPhone(String value) { phone = value; }
+    public String getContactEmail() { return contactEmail; }
+    public void setContactEmail(String value) { contactEmail = value; }
+    public boolean isSignupChecksRequired() { return signupChecksRequired; }
+    public void setSignupChecksRequired(boolean value) { signupChecksRequired = value; }
+    public Instant getEmailVerifiedAt() { return emailVerifiedAt; }
+    public void setEmailVerifiedAt(Instant value) { emailVerifiedAt = value; }
+
     @PrePersist
     void prePersist() {
         Instant now = Instant.now();
@@ -128,6 +143,7 @@ public class Student {
     }
 
     public void setUniversityEmail(String universityEmail) {
+        if (this.universityEmail != null && !this.universityEmail.equalsIgnoreCase(universityEmail)) emailVerifiedAt = null;
         this.universityEmail = universityEmail;
     }
 
@@ -199,7 +215,6 @@ public class Student {
         this.level = level;
     }
 
-    public List<StudentParentContact> getParentContacts() { return parentContacts; }
     public String getRegistrationContactPolicyVersion() { return registrationContactPolicyVersion; }
     public void setRegistrationContactPolicyVersion(String value) { registrationContactPolicyVersion = value; }
     public Instant getRegistrationContactPolicyAcceptedAt() { return registrationContactPolicyAcceptedAt; }
