@@ -130,7 +130,7 @@ def validate_versioned_migrations(db, databases):
         print("Validating versioned migrations:", database, flush=True)
         maven_test("PostgresMigrationTest", db.port, database)
         print("Validating PostgreSQL ORM contract:", database, flush=True)
-        maven_test("PostgresSchemaContractTest,PostgresSessionRestartTest,PostgresStaffAuthorizationTest", db.port, database)
+        maven_test("PostgresSchemaContractTest,PostgresSessionRestartTest,PostgresStaffAuthorizationTest,GuardianFacePostgresTest", db.port, database)
 
 
 def main():

@@ -20,6 +20,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest(properties={
+    "app.vision.minor-face-enabled=false",
     "spring.datasource.url=jdbc:h2:mem:signup-http-test;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE",
     "spring.datasource.driver-class-name=org.h2.Driver","spring.datasource.username=sa",
     "spring.datasource.password=","spring.jpa.hibernate.ddl-auto=create-drop"})
@@ -148,7 +149,7 @@ class StudentSignupHttpTest {
     }
     RegisterStudentRequest registrationRequest(String number, String email, String proof, CourseOffering offering) {
         return new RegisterStudentRequest(email,
-                "Sample Student",
+                "Sample Student "+email,
                 offering.getCourse().getCode(),
                 List.of(offering.getId()),
                 "correct-password",
@@ -439,11 +440,33 @@ class StudentSignupHttpTest {
         mvc.perform(put("/api/auth/signup/profile").cookie(session(s),proof.cookie()).header("X-CSRF-TOKEN",proof.token())
                 .contentType("application/json").content(json.writeValueAsString(new UpdateSelfProfileRequest(before.version(),input))))
                 .andExpect(status().isBadRequest()).andExpect(content().contentTypeCompatibleWith("application/problem+json"))
-                .andExpect(jsonPath("$.detail").value("Students under 18 cannot use the adult face registration pilot. Switch to manual attendance before saving this date of birth or approving the registration."));
+                .andExpect(jsonPath("$.detail").value("In Profile, choose 'Use manual attendance and withdraw face-data consent' before saving this date of birth."));
         var after=profiles.read(s.getId());
         assertThat(after.dateOfBirth()).isNull();assertThat(after.version()).isEqualTo(before.version());
         assertThat(after.schoolName()).isEqualTo(before.schoolName());
         assertThat(after.guardians()).isEqualTo(before.guardians());
         assertThat(students.findById(s.getId()).orElseThrow().isConsentGiven()).isTrue();
+    }
+
+    @Test void adminResolutionCanCreateAndClaimDespiteAnOtherwiseMatchingStudent() {
+        var admin=staff("ADMIN");var offering=offering();var contacts=staffRequest(offering).guardians();
+        String first="Resolve",last=UUID.randomUUID().toString();
+        var original=staffRegistration.create(new StaffCreateStudentRequest(UUID.randomUUID()+"@student.test",
+                first,last,"",List.of(offering.getId()),false,StudentLevel.LEVEL_1,contacts),null,List.of(),admin.getId());
+        var existing=students.findById(original.studentId()).orElseThrow();
+        existing.setDateOfBirth(LocalDate.of(2015,1,1));students.saveAndFlush(existing);
+        var created=staffRegistration.create(new StaffCreateStudentRequest(UUID.randomUUID()+"@student.test",
+                first,last,"",List.of(offering.getId()),false,StudentLevel.LEVEL_1,contacts),null,List.of(),admin.getId());
+        var target=students.findById(created.studentId()).orElseThrow();
+        mailRequests.request(target.getUniversityEmail(),AccountLinkPurpose.STUDENT_REGISTRATION);worker.deliverNext();
+        var profile=new StudentProfileInput(existing.getDateOfBirth(),"","","","",contacts);
+        var claim=new RegisterStudentRequest(target.getUniversityEmail(),existing.getFullName(),"",List.of(),
+                "testing-password",false,StudentLevel.LEVEL_4,"MANUAL",false,null,inbox.take(target.getUniversityEmail()),
+                profile,true,"registration-guardian-contact-v1");
+        var claimed=registration.registerStudent(claim,null,List.of());
+        assertThat(claimed.id()).isEqualTo(target.getId());assertThat(claimed.approvalStatus()).isEqualTo("PENDING");
+        assertThat(students.findById(target.getId()).orElseThrow().getStudentNumber()).isEqualTo(created.studentNumber());
+        assertThat(students.findById(target.getId()).orElseThrow().isSignupChecksRequired()).isTrue();
+        assertThat(students.existsById(existing.getId())).isTrue();
     }
 }

@@ -12,11 +12,12 @@ import org.springframework.stereotype.Component;
 @Component
 public class AccountLinkTargets {
     private final StudentRepository students;
+    private final GuardianFacePolicy face;
     private final TeacherRepository staff;
     private final io.github.huijingmen.softeng789.classroommonitoring.repository.StudentGuardianRepository guardians;
     public AccountLinkTargets(StudentRepository students, TeacherRepository staff,
-            io.github.huijingmen.softeng789.classroommonitoring.repository.StudentGuardianRepository guardians) {
-        this.students=students; this.staff=staff; this.guardians=guardians;
+            io.github.huijingmen.softeng789.classroommonitoring.repository.StudentGuardianRepository guardians, GuardianFacePolicy face) {
+        this.face=face; this.students=students; this.staff=staff; this.guardians=guardians;
     }
     record Target(UUID id, String role, String passwordHash) {
         @Override public String toString() { return "AccountLinkTarget[redacted]"; }
@@ -28,7 +29,7 @@ public class AccountLinkTargets {
         // Cross-role email collisions must be corrected by staff, never arbitrarily selected.
         if (student.isPresent() && teacher.isPresent()) return null;
         return switch (purpose) {
-            case STUDENT_EMAIL, GUARDIAN_VERIFICATION -> null;
+            case STUDENT_EMAIL, GUARDIAN_VERIFICATION, GUARDIAN_FACE_CONSENT, GUARDIAN_FACE_WITHDRAWAL -> null;
             case STUDENT_REGISTRATION -> teacher.isPresent() ? null : studentRegistration(student.orElse(null));
             case STAFF_ACTIVATION -> staffTarget(teacher.orElse(null), true);
             case PASSWORD_RESET -> teacher.isPresent() ? staffTarget(teacher.get(), false)
@@ -56,6 +57,23 @@ public class AccountLinkTargets {
     }
 
     Target resolve(AccountLink row) {
+        if(row.getPurpose()==AccountLinkPurpose.GUARDIAN_FACE_WITHDRAWAL) {
+            String binding=face.mailboxBinding(row.getEmail());
+            // Capture the set at dispatch, then require it to stay identical for inspection/redemption.
+            if(binding==null) return null;
+            if("REQUESTED".equals(row.getState())) row.bindSubject(null,binding);
+            return binding.equals(row.getSubjectRevision()) ? new Target(null,"GUARDIAN",null) : null;
+        }
+        if(row.getPurpose()==AccountLinkPurpose.GUARDIAN_FACE_CONSENT) {
+            UUID id=row.getSubjectId();
+            if(id==null || !face.minorsEnabled() || !face.linkReady(id)) return null;
+            var student=students.findById(id).orElse(null);
+            var g=face.mainGuardian(id);
+            if(student==null || !"ACTIVE".equals(student.getStatus()) || !"APPROVED".equals(student.getApprovalStatus())
+                    || !g.getEmail().equalsIgnoreCase(row.getEmail())
+                    || !face.binding(id,g.getRevision()).equals(row.getSubjectRevision())) return null;
+            return new Target(id,"STUDENT",student.getPasswordHash());
+        }
         if (row.getPurpose()!=AccountLinkPurpose.STUDENT_EMAIL && row.getPurpose()!=AccountLinkPurpose.GUARDIAN_VERIFICATION)
             return resolve(row.getEmail(),row.getPurpose());
         if (row.getSubjectId()==null) return null;
