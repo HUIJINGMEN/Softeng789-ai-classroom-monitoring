@@ -108,7 +108,8 @@ Date of birth rules:
 - An approved student without a date may leave it empty or set it once.
 - The student cannot change a stored date.
 - A first date under 18 is refused while the account has signup face consent or face registration
-  data. Photo attendance consent is not checked here (see "Known limits").
+  data. Since Phase 4C, an active photo attendance consent or stored face templates also refuse it
+  (see "Known limits").
 
 ## Admin-created students and claims
 
@@ -199,23 +200,23 @@ backfill.
 
 ## Known limits
 
-- Some approved students cannot save a date of birth under 18:
-  - It happens when the account has face consent and no stored date.
-  - The error says to switch to manual attendance, but approved accounts have no such switch. It
-    exists only for pending registrations.
-  - The student can still save other details with the date left empty.
+- Before Phase 4C, some approved students could not save a date of birth under 18: the account
+  had face consent and no stored date, and the error pointed to a manual-attendance switch that
+  approved accounts do not have. Phase 4C closes this. The profile always offers "Use manual
+  attendance and withdraw face-data consent", and after it the same save succeeds (see
+  [Phase 4C](phase4c-identity-consent.md#date-of-birth-guard)).
 - The per-student and per-recipient guardian mail limits interact as described above.
 - Same-day Student ID reuse is possible, as described above.
 - Guardians after the third stay only in `student_parent_contacts`.
 - Guardian checks matter for minors only. An adult's guardian details are recorded but never
   verified.
-- Until Phase 4C, photo attendance consent (`PUT /api/vision/students/{id}/consent`) trusts the
-  student's own "I am 18 or older" tick and does not read the stored date of birth. The UI check
-  showed that an approved minor can record consent there. A teacher must still run supervised
-  enrollment before a face template exists. Phase 4C adds the minor gate (the `MINOR_FACE_ENABLED`
-  flag, a notice for minors and guardian face consent); the earlier 4C build already had it. The
-  same gap means a stored minor date of birth does not block that consent, and that consent does
-  not block a first minor date of birth.
+- Phase 4B alone lets photo attendance consent (`PUT /api/vision/students/{id}/consent`) trust the
+  student's own "I am 18 or older" tick without reading the stored date of birth; the Phase 4B UI
+  check showed an approved minor recording consent there. Phase 4C closes this gap in both
+  directions. A stored minor date of birth needs the minor notice, the main guardian's separate
+  face-data consent and `MINOR_FACE_ENABLED`. An active photo attendance consent or stored templates
+  block a first minor date of birth until withdrawal. See
+  [Phase 4C](phase4c-identity-consent.md).
 
 ## Validation
 
@@ -301,4 +302,5 @@ Seen during the check, already present in upstream `836b1d7` and not changed by 
 - A student without classes shows a blank "1 class" in the directory (`StudentService.java`).
 - For a claimed record, the registration queue shows the record's creation time as Submitted and
   "No classes requested", although the admin-assigned classes are kept.
-- Photo attendance consent accepts a minor's "18 or older" tick (see "Known limits").
+- Photo attendance consent accepts a minor's "18 or older" tick (see "Known limits"; Phase 4C
+  closes this).
