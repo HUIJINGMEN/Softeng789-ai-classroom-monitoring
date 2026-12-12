@@ -308,4 +308,70 @@ Automated checks on the integration branch `dojun-feat/identity-consent` (`940cf
 
 ## Integration check
 
-To be recorded after the runtime check.
+Claude ran it on 2026-12-12 with real mail, without a camera.
+
+| Item | Value |
+| --- | --- |
+| Stack | Main checkout `D:\UOA2\2026\Softeng789-ai-classroom-monitoring`, branch `dojun-feat/identity-consent` |
+| Commit | `4538a81` (code as in `940cf32`; the later commit adds only these guides) |
+| Uncommitted changes | None in tracked files |
+| Database | The Phase 4B check database. Flyway applied V14 on first start (13 to 14) |
+| Settings | `CV_PROVIDER=local`; `MINOR_FACE_ENABLED` unset, so the code default `true` applies, except in check 9 |
+| Mail | Real SMTP to the tester's own mailbox. The tester passed the one guardian consent link to the agent; no other link or token passed through the agent |
+| Browser | The desktop app's built-in browser with size emulation |
+| Sizes | Flows at 1440×1000 and 390×844. Overflow on each changed screen at 1180×820, 820×1180, 440×956, 402×874 and 360×780 as well |
+
+Passed:
+
+1. An approved minor (date of birth 2012) opens Face attendance: the minor notice, no "18 or
+   older" tick, and a statement that the student's and the main guardian's consents are both
+   needed. "Give my consent" stays disabled until the box is ticked. After consent the panel says
+   attendance stays manual until the guardian consents and enrollment is done.
+2. "Email my guardian a consent link" sends the `GUARDIAN_FACE_CONSENT` link. The first link
+   expired after 30 minutes before use; a resend worked.
+3. The guardian page from the real email shows the student's name and the notice, and removes the
+   token from the address bar. Consent at 390×844 records it. The same link in a new tab shows
+   "Link unavailable" (`inspect` 400).
+4. The student panel then reads that both consents are active, asks for supervised enrollment,
+   shows the 30-day expiry and says the guardian consent has no end date.
+5. In the session photo panel, "Face enrollment and consent status" shows the minor with both
+   consents as "Ready to enroll" with Enroll face enabled. Students without consent show "No
+   active consent" with the button disabled.
+6. The sign-in page link "Parent or guardian? Withdraw face-data consent" opens the request form.
+   An unlisted address gets the generic reply, which does not say whether the address is listed.
+7. Admin guardian withdrawal: lookup by Student ID finds the approved minor, and lookup by login
+   email finds a pending student. "Record withdrawal" stays disabled until a request method and
+   the confirmation are chosen. Recording it for the pending student returns 204 and says the
+   student uses manual attendance. An unknown ID shows "Student not found."
+8. Duplicate self-signup: the minor's full name, date of birth and main guardian phone with a new
+   login email are refused with 409 and the generic message. A sibling with another name, the same
+   date of birth and the same guardian is accepted (201).
+9. With `MINOR_FACE_ENABLED=false` (restart), the minor's panel says face attendance is not
+   available for students under 18 and offers no consent or guardian link, but keeps the
+   withdrawal button. The session panel shows the same minor as "No active consent" with Enroll
+   face disabled; the stored consents are unchanged. The stack was then restarted with the default.
+10. Every screen above has no element outside the viewport at all seven sizes.
+
+Not run:
+
+- Camera steps: supervised enrollment of the minor, the adult signup and claim with seven captures,
+  and the three withdrawals removing a real template. The built-in browser has no camera, and
+  Phase 4C does not change any capture screen. They move to the Phase 4D check, which changes the
+  capture screens. Backend tests cover enrollment eligibility and withdrawal.
+- The student and guardian-mailbox withdrawals in the UI (backend tests cover them).
+- The date of birth guard: no approved student without a date of birth exists locally, because a
+  claim requires one. Backend tests cover it.
+- The CARES provider.
+- Real phones, real tablets and Safari.
+
+Seen during the check, not changed in this pull request:
+
+- The expiry date in the consent panel follows the browser locale (a Korean browser shows
+  "2027. 1. 11.."), while other screens use `en-NZ`. The base had the same call.
+- The staff photo panel still says "Enroll consenting adult students"; a minor with both consents
+  can now be enrolled too.
+- The signup guardian step still says "Students under 18 use manual attendance, so no face photos
+  are needed." That holds at signup, but a minor can opt in later.
+- Staff see "No active consent" when the flag is off; only the student's panel names the reason.
+- Local start-up notes: the default local settings pointed at an older database, and Windows had
+  reserved ports 8000 and 8080 until WinNAT was restarted.
