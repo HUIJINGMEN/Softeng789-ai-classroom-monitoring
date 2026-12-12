@@ -24,26 +24,32 @@ public class VisionPayloadRetention {
     private final StudentCheckInRepository checkins;
     private final EntityManager em;
     private final TransactionTemplate tx;
+    private final io.github.huijingmen.softeng789.classroommonitoring.auth.accountlinks.GuardianFacePolicy policy;
 
     public VisionPayloadRetention(FaceProfileRepository profiles, PhotoReviewRepository reviews,
-            StudentCheckInRepository checkins, EntityManager em, PlatformTransactionManager manager) {
-        this.profiles = profiles; this.reviews = reviews; this.checkins = checkins; this.em = em;
+            StudentCheckInRepository checkins, EntityManager em, PlatformTransactionManager manager,
+            io.github.huijingmen.softeng789.classroommonitoring.auth.accountlinks.GuardianFacePolicy policy) {
+        this.policy=policy; this.profiles = profiles; this.reviews = reviews; this.checkins = checkins; this.em = em;
         this.tx = new TransactionTemplate(manager);
     }
 
     /** Joins the consent/enrollment transaction: revocation and erasure must commit atomically. */
     @Transactional(propagation = Propagation.MANDATORY)
-    public void invalidate(UUID studentId) { invalidateRows(studentId); }
+    public boolean invalidate(UUID studentId) { return invalidateRows(studentId); }
 
-    private void invalidateRows(UUID studentId) {
+    private boolean invalidateRows(UUID studentId) {
+        boolean changed=false;
         for (StudentCheckIn row : checkins.findByStudentIdOrderById(studentId)) {
             em.refresh(row, LockModeType.PESSIMISTIC_WRITE);
+            changed |= row.encryptedResult!=null;
             row.erasePayload(); checkins.save(row);
         }
         for (PhotoReview row : reviews.findContainingStudent(studentId)) {
             em.refresh(row, LockModeType.PESSIMISTIC_WRITE);
+            changed |= row.encryptedResult!=null || row.encryptedDecision!=null;
             row.erasePayload(); row.expiresAt = Instant.now(); reviews.save(row);
         }
+        return changed;
     }
 
     @Scheduled(fixedDelay = 60000)
@@ -56,7 +62,7 @@ public class VisionPayloadRetention {
                 em.refresh(student);
                 FaceProfile profile = profiles.findById(id).orElse(null);
                 if (profile == null) return;
-                if (!profile.active() && profile.encryptedTemplates != null) {
+                if ((!profile.active() || !policy.eligible(id,profile.noticeVersion,profile.modelVersion)) && profile.encryptedTemplates != null) {
                     profile.eraseTemplate(); profile.revision = UUID.randomUUID(); profiles.save(profile);
                     invalidateRows(profile.studentId);
                 }

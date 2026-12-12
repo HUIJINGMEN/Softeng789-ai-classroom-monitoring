@@ -84,8 +84,13 @@ public class RegistrationFaceService {
     @Transactional(propagation = Propagation.MANDATORY)
     public void save(UUID studentId, Prepared prepared) {
         // A claimed roster record may have an older profile. New consent requires fresh approval.
-        vision.consent(studentId, new VisionService.Consent(false, false, null));
-        RegistrationFace row = new RegistrationFace();
+        // AuthService records the new request consent after this withdrawal; do not restore old consent here.
+        vision.withdrawFace(studentId,"STUDENT",studentId);
+        // Withdrawal holds the student lock. A claim may replace an earlier completed review:
+        // update that versioned row instead of persisting a second entity with the same ID.
+        RegistrationFace row = rows.findById(studentId).orElseGet(RegistrationFace::new);
+        row.reviewedAt = null; row.reviewedBy = null;
+        row.noticeVersion = null; row.encryptedPayload = null;
         row.studentId = studentId; row.attendanceMode = prepared.mode(); row.state = "PENDING";
         row.submittedAt = prepared.submittedAt(); row.expiresAt = prepared.submittedAt().plus(7, ChronoUnit.DAYS);
         if (prepared.payload() != null) {
@@ -156,8 +161,7 @@ public class RegistrationFaceService {
     public void useManual(UUID id) {
         Student student = lockStudent(id);
         if (!"PENDING".equals(student.getApprovalStatus())) throw new ResponseStatusException(CONFLICT, "Registration is no longer pending.");
-        rows.findById(id).ifPresent(row -> { row.attendanceMode = "MANUAL"; row.encryptedPayload = null; row.noticeVersion = null; row.state = "PENDING"; rows.save(row); });
-        student.setConsentGiven(false);
+        vision.withdrawFace(id,"STUDENT",id);
     }
 
     @Scheduled(fixedDelay = 60000)

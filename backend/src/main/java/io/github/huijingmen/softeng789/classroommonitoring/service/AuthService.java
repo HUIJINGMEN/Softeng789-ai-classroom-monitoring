@@ -48,6 +48,7 @@ public class AuthService {
     private final SessionAuthService sessionAuthService;
     private final AccountLinkProofs accountLinks;
     private final StudentSignupProfiles signupProfiles;
+    private final io.github.huijingmen.softeng789.classroommonitoring.auth.accountlinks.StudentIdentityGuard identities;
 
     public AuthService(
             StudentRepository studentRepository,
@@ -58,10 +59,11 @@ public class AuthService {
             PasswordEncoder passwordEncoder,
             RegistrationFaceService registrationFaces,
             AccountLinkProofs accountLinks,
-            StudentSignupProfiles signupProfiles
+            StudentSignupProfiles signupProfiles,
+            io.github.huijingmen.softeng789.classroommonitoring.auth.accountlinks.StudentIdentityGuard identities
     ) {
         this.registrationFaces = registrationFaces;
-        this.signupProfiles = signupProfiles;
+        this.signupProfiles = signupProfiles; this.identities = identities;
         this.studentRepository = studentRepository;
         this.teacherRepository = teacherRepository;
         this.faceRegistrationVerifier = faceRegistrationVerifier;
@@ -119,7 +121,7 @@ public class AuthService {
             existing.setUniversityEmail(email);
             existing.setFirstName(names[0]);
             existing.setLastName(names[1]);
-            existing.setConsentGiven(request.consentGiven());
+            if (request.attendanceMode()==null) existing.setConsentGiven(request.consentGiven());
             // Keep any level and course assignments already made by an administrator.
             RegistrationContactPolicy.record(existing, request);
             existing.setPasswordHash(passwordEncoder.encode(request.password()));
@@ -133,7 +135,7 @@ public class AuthService {
             signupProfiles.register(saved, request.profile(), true, true);
             studentRepository.flush();
             if (verifiedCaptures != null) faceEnrollmentService.persistVerifiedCaptures(saved.getId(), verifiedCaptures);
-            if (prepared != null) registrationFaces.save(saved.getId(), prepared);
+            if (prepared != null) { registrationFaces.save(saved.getId(), prepared); saved.setConsentGiven(request.consentGiven()); }
             return sessionAuthService.issueToken(SessionAuthService.ROLE_STUDENT, saved.getId(), saved.getFullName(),
                     saved.getUniversityEmail(), saved.getApprovalStatus());
         }
@@ -148,6 +150,7 @@ public class AuthService {
                 request.attendanceMode() == null && request.consentGiven() ? faceRegistrationVerifier.verify(studentNumber, captureMetadata, captureImages) : null;
 
         var prepared = request.attendanceMode() == null ? null : registrationFaces.prepare(request, captureMetadata, captureImages);
+        identities.requireNewIdentity(request.fullName(), request.profile());
         Student student = new Student();
         student.setUniversityEmail(email);
         student.setFirstName(names[0]);
@@ -158,7 +161,8 @@ public class AuthService {
         // programme name here, unlike a seat assignment where the word actually fits. Left blank;
         // the frontend shows "Not provided" for an empty value instead of the raw empty string.
         student.setProgramme("");
-        student.setConsentGiven(request.consentGiven());
+        // Explicit FACE consent is recorded when its prepared payload is saved, after old-state withdrawal.
+        student.setConsentGiven(request.attendanceMode()==null && request.consentGiven());
         student.setLevel(StudentLevel.UNSET);
         RegistrationContactPolicy.record(student, request);
         student.setPasswordHash(passwordEncoder.encode(request.password()));
@@ -171,7 +175,7 @@ public class AuthService {
         // Enrollment material joins the account transaction. Pending CV material remains
         // separate from active profiles until Admin approval; any storage failure rolls back all.
         if (verifiedCaptures != null) faceEnrollmentService.persistVerifiedCaptures(student.getId(), verifiedCaptures);
-        if (prepared != null) registrationFaces.save(student.getId(), prepared);
+        if (prepared != null) { registrationFaces.save(student.getId(), prepared); student.setConsentGiven(request.consentGiven()); }
 
         return sessionAuthService.issueToken(SessionAuthService.ROLE_STUDENT, student.getId(), student.getFullName(),
                 student.getUniversityEmail(), student.getApprovalStatus());

@@ -121,6 +121,7 @@ STUDENT_OVERVIEW_MODEL_PATH="$TEST_BUILD_DIR/features/student-overview/studentOv
         "$FRONTEND_ROOT/tests/authSession.test.cjs" \
         "$FRONTEND_ROOT/tests/authContrast.test.cjs" \
         "$FRONTEND_ROOT/tests/accountAccess.test.cjs" \
+        "$FRONTEND_ROOT/tests/identityConsent.test.cjs" \
         "$FRONTEND_ROOT/tests/studentRegistration.test.cjs" \
         "$FRONTEND_ROOT/tests/studentSignup.test.cjs" \
         "$FRONTEND_ROOT/tests/addStudent.test.cjs" \

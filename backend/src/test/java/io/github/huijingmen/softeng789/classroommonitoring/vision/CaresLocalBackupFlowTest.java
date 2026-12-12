@@ -26,6 +26,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /** CARES with the default local backup (no `cv.fallback-provider` set). */
 @SpringBootTest(properties = {
+    "app.vision.minor-face-enabled=false",
     "spring.datasource.url=jdbc:h2:mem:cares-backup-test;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE",
     "spring.datasource.driver-class-name=org.h2.Driver", "spring.datasource.username=sa",
     "spring.datasource.password=", "spring.jpa.hibernate.ddl-auto=create-drop", "cv.provider=cares",

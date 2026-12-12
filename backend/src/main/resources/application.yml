@@ -34,6 +34,8 @@ management:
         include: health,info
 
 app:
+  vision:
+    minor-face-enabled: ${MINOR_FACE_ENABLED:true}
   public-origin: ${PUBLIC_APP_ORIGIN:http://localhost:5173}
   auth:
     account-email:

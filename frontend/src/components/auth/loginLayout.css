@@ -76,3 +76,5 @@
   .auth-card--login.auth-controls .login-recovery { min-height: 44px; }
   .auth-card--login.auth-controls .auth-card__title { font-size: 30px; }
 }
+/* Phase 4C: guardians have no account, so their face-data withdrawal entry sits under the account switch. */
+.auth-card--login.auth-controls .login-guardian { margin-top: 10px; }

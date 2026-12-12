@@ -13,7 +13,7 @@ spec.loader.exec_module(overlay)
 class LocalLegacyMigrationTests(unittest.TestCase):
     def test_old_checksum_and_version_mapping(self):
         plan = overlay.migration_plan()
-        self.assertEqual(len(plan), 14)
+        self.assertEqual(len(plan), 15)
         self.assertEqual(overlay.flyway_checksum(plan['V7__live_camera_attendance.sql']), -368779965)
         self.assertEqual(plan['V8__voluntary_webcam_observations.sql'].name, 'V7__voluntary_webcam_observations.sql')
         self.assertEqual(plan['V9__webcam_pause_and_optional_review.sql'].name, 'V8__webcam_pause_and_optional_review.sql')
@@ -23,6 +23,8 @@ class LocalLegacyMigrationTests(unittest.TestCase):
         self.assertEqual(plan['V13__student_number_reservations.sql'].name, 'V12__student_number_reservations.sql')
 
         self.assertEqual(plan['V14__student_signup_guardians.sql'].name, 'V13__student_signup_guardians.sql')
+
+        self.assertEqual(plan['V15__identity_and_guardian_face_consent.sql'].name, 'V14__identity_and_guardian_face_consent.sql')
 
     def test_prepare_uses_platform_temp_directory_and_copies_exact_sources(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -39,7 +41,7 @@ class LocalLegacyMigrationTests(unittest.TestCase):
             canonical = Path(directory)
             for source in overlay.CANONICAL.glob('V*.sql'):
                 (canonical / source.name).touch()
-            (canonical / 'V14__future.sql').touch()
+            (canonical / 'V15__future.sql').touch()
             with self.assertRaisesRegex(ValueError, 'versions changed'):
                 overlay.migration_plan(canonical=canonical)
 

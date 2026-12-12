@@ -25,8 +25,8 @@ def migration_plan(canonical=CANONICAL, legacy=LEGACY):
     if flyway_checksum(legacy) != -368779965:
         raise ValueError('Historical V7 checksum changed; refusing the local overlay.')
     files = {path.name: path for path in canonical.glob('V*.sql')}
-    expected = {f'V{version}' for version in range(1, 14)}
-    if {name.split('__', 1)[0] for name in files} != expected or len(files) != 13:
+    expected = {f'V{version}' for version in range(1, 15)}
+    if {name.split('__', 1)[0] for name in files} != expected or len(files) != 14:
         raise ValueError('Canonical migration versions changed; review the local overlay mapping before restarting.')
     plan = {name: path for name, path in files.items() if int(name[1:].split('__', 1)[0]) <= 6}
     plan['V7__live_camera_attendance.sql'] = legacy
@@ -37,6 +37,7 @@ def migration_plan(canonical=CANONICAL, legacy=LEGACY):
     plan['V12__student_registration_contacts.sql'] = files['V11__student_registration_contacts.sql']
     plan['V13__student_number_reservations.sql'] = files['V12__student_number_reservations.sql']
     plan['V14__student_signup_guardians.sql'] = files['V13__student_signup_guardians.sql']
+    plan['V15__identity_and_guardian_face_consent.sql'] = files['V14__identity_and_guardian_face_consent.sql']
     return plan
 
 
