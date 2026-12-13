@@ -607,6 +607,151 @@ class SignupConsentFlowTest {
         assertThat(profiles.findById(s.id())).isEmpty();
     }
 
+    private UpdateSelfProfileRequest changeGuardian(StudentProfileResponse before, String field) {
+        var main=before.guardians().getFirst();
+        var contacts=new ArrayList<StudentProfileInput.GuardianInput>();
+        contacts.add(new StudentProfileInput.GuardianInput(
+            "name".equals(field) ? "Corrected guardian" : main.name(),
+            "relationship".equals(field) ? "Mother" : main.relationship(),
+            "email".equals(field) ? UUID.randomUUID()+"@guardian.test" : main.email(),main.phone()));
+        if ("secondary".equals(field))
+            contacts.add(new StudentProfileInput.GuardianInput("Other guardian","Parent",
+                UUID.randomUUID()+"@guardian.test","0211234568"));
+        return new UpdateSelfProfileRequest(before.version(),new StudentProfileInput(before.dateOfBirth(),
+            before.schoolName(),before.address(),before.phone(),before.contactEmail(),contacts),
+            true,RegistrationContactPolicy.VERSION);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings={"email","name","relationship"})
+    void beforeGuardianActionCorrectionKeepsStudentConsentButInvalidatesOldProof(String field) throws Exception {
+        var id=signup().id();
+        var old=token(id);
+        var before=signupProfiles.read(id);
+        var consent=signupConsents.findById(id).orElseThrow();
+        var after=signupProfiles.update(id,changeGuardian(before,field));
+        assertThat(after.guardians().getFirst().revision()).isNotEqualTo(before.guardians().getFirst().revision());
+        var kept=signupConsents.findById(id).orElseThrow();
+        assertThat(kept.ownFaceActive()).isTrue();
+        assertThat(kept.getFaceConsentedAt()).isEqualTo(consent.getFaceConsentedAt());
+        assertThat(kept.getFaceNoticeVersion()).isEqualTo(consent.getFaceNoticeVersion());
+        assertThat(faces.summary(id)).isEqualTo(
+            new RegistrationFaceService.Summary("FACE_LATER","PENDING",false,"AWAITING_GUARDIAN"));
+        assertThat(grants.findByStudentId(id)).isEmpty();
+        fails(400,() -> proofs.inspect(old));
+        mvc.perform(post("/api/auth/account-links/confirm-contact").with(csrf()).contentType("application/json")
+            .content(json.writeValueAsBytes(confirmation(old,true)))).andExpect(status().isBadRequest());
+        fails(409,() -> capture(id));
+        guardian(id);
+        assertThat(faces.summary(id).faceSetup()).isEqualTo("READY_TO_CAPTURE");
+        assertThat(grants.findByStudentId(id)).singleElement().satisfies(grant ->
+            assertThat(grant.getGuardianRevision()).isEqualTo(after.guardians().getFirst().revision()));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings={"verified","attested","grant","photos","confirmed","captured"})
+    void anyCurrentGuardianEvidenceOrPendingPhotosPreventsException(String evidence) {
+        var id=signup().id();
+        var main=guardians.findByStudentIdAndPosition(id,(short)1).orElseThrow();
+        switch (evidence) {
+            case "verified" -> {
+                main.verify(StudentSignupProfiles.GUARDIAN_NOTICE);
+                guardians.saveAndFlush(main);
+            }
+            case "attested" -> {
+                var consent=signupConsents.findById(id).orElseThrow();
+                consent.attest(main.getRevision());
+                signupConsents.saveAndFlush(consent);
+            }
+            case "grant" -> grants.saveAndFlush(GuardianFaceConsent.grant(id,main.getRevision(),GuardianFacePolicy.GUARDIAN_LOCAL));
+            case "photos" -> {
+                var row=rows.findById(id).orElseThrow();
+                row.encryptedPayload="test-payload";
+                rows.saveAndFlush(row);
+            }
+            case "confirmed" -> guardian(id);
+            case "captured" -> { guardian(id); capture(id); }
+            default -> throw new AssertionError();
+        }
+        signupProfiles.update(id,changeGuardian(signupProfiles.read(id),"email"));
+        assertThat(signupConsents.findById(id).orElseThrow().ownFaceActive()).isFalse();
+        assertThat(faces.summary(id).attendanceMode()).isEqualTo("MANUAL");
+        assertThat(rows.findById(id).orElseThrow().encryptedPayload).isNull();
+        assertThat(grants.findByStudentIdAndWithdrawnAtIsNull(id)).isEmpty();
+        assertThat(grants.findByStudentId(id)).filteredOn(g -> g.getGrantedAt()==null).hasSize(1);
+        signupProfiles.update(id,changeGuardian(signupProfiles.read(id),"relationship"));
+        assertThat(grants.findByStudentId(id)).filteredOn(g -> g.getGrantedAt()==null).hasSize(1);
+        assertThat(signupConsents.findById(id).orElseThrow().ownFaceActive()).isFalse();
+        assertThat(faces.summary(id).attendanceMode()).isEqualTo("MANUAL");
+    }
+
+    @Test void changingSecondaryGuardianKeepsMainRevisionGrantAndPhotos() {
+        var id=signup().id();
+        signupProfiles.update(id,changeGuardian(signupProfiles.read(id),"secondary"));
+        guardian(id);
+        capture(id);
+        var before=signupProfiles.read(id);
+        var revision=faces.review(id).photoRevision();
+        var grant=grants.findByStudentId(id).getFirst().getId();
+        var after=signupProfiles.update(id,changeGuardian(before,"secondary"));
+        assertThat(after.guardians().get(1).email()).isNotEqualTo(before.guardians().get(1).email());
+        assertThat(after.guardians().getFirst()).isEqualTo(before.guardians().getFirst());
+        assertThat(faces.review(id).photoRevision()).isEqualTo(revision);
+        assertThat(grants.findByStudentId(id)).extracting(GuardianFaceConsent::getId).containsExactly(grant);
+        assertThat(signupConsents.findById(id).orElseThrow().ownFaceActive()).isTrue();
+        assertThat(faces.summary(id).captureAllowed()).isTrue();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans={true,false})
+    void correctionAndGuardianVisitRespectFirstCommit(boolean correctionFirst) throws Exception {
+        var id=signup().id();
+        var link=token(id);
+        var before=signupProfiles.read(id);
+        var edit=changeGuardian(before,"name");
+        var tx=new TransactionTemplate(manager);
+        var firstHasLock=new CountDownLatch(1);
+        var secondReadOldRevision=new CountDownLatch(1);
+        try (var pool=Executors.newFixedThreadPool(2)) {
+            var first=pool.submit(() -> tx.executeWithoutResult(status -> {
+                if (correctionFirst) signupProfiles.update(id,edit);
+                else contacts.confirm(confirmation(link,true));
+                em.flush();
+                firstHasLock.countDown();
+                await(secondReadOldRevision);
+            }));
+            var second=pool.submit(() -> {
+                await(firstHasLock);
+                fails(correctionFirst ? 400 : 409, () -> tx.executeWithoutResult(status -> {
+                    // Both transactions see the original link before the first writer commits.
+                    try { assertThat(proofs.inspect(link).faceConsentOffered()).isTrue(); }
+                    finally { secondReadOldRevision.countDown(); }
+                    if (correctionFirst) contacts.confirm(confirmation(link,true));
+                    else signupProfiles.update(id,edit);
+                }));
+            });
+            first.get(20,TimeUnit.SECONDS);
+            second.get(20,TimeUnit.SECONDS);
+        }
+        var after=signupProfiles.read(id);
+        assertThat(signupConsents.findById(id).orElseThrow().ownFaceActive()).isTrue();
+        fails(400,() -> proofs.inspect(link));
+        if (correctionFirst) {
+            assertThat(after.guardians().getFirst().revision()).isNotEqualTo(before.guardians().getFirst().revision());
+            assertThat(after.guardians().getFirst().emailVerifiedAt()).isNull();
+            assertThat(grants.findByStudentId(id)).isEmpty();
+            assertThat(faces.summary(id).faceSetup()).isEqualTo("AWAITING_GUARDIAN");
+        } else {
+            assertThat(after.guardians().getFirst().revision()).isEqualTo(before.guardians().getFirst().revision());
+            assertThat(faces.summary(id).captureAllowed()).isTrue();
+            // Reloading after the version conflict makes the edit a post-confirmation change.
+            signupProfiles.update(id,changeGuardian(after,"name"));
+            assertThat(faces.summary(id).attendanceMode()).isEqualTo("MANUAL");
+            assertThat(signupConsents.findById(id).orElseThrow().ownFaceActive()).isFalse();
+            assertThat(grants.findByStudentIdAndWithdrawnAtIsNull(id)).isEmpty();
+        }
+    }
+
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings={"GUARDIAN","ADMIN","STUDENT","MANUAL","GUARDIAN_CHANGED"})
     void everyWithdrawalPermanentlyInvalidatesSignupConsentAndRepeatedWithdrawalIsNoop(String method) {

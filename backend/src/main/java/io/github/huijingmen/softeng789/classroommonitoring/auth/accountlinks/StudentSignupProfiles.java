@@ -114,10 +114,13 @@ public class StudentSignupProfiles {
             // Also repair contacts completed before null-revision initialization was supported.
             if (!same(row,next) || (position==1 && row.getRevision()==null)) {
                 UUID previousRevision=row.getRevision();
+                boolean editingMain=!registration && position==1 && previousRevision!=null;
+                boolean keepDeferred=editingMain && "PENDING".equals(student.getApprovalStatus())
+                        && minor(student.getDateOfBirth()) && signup.canKeepDeferredConsent(row);
                 row.replace(clean(next.name()),clean(next.relationship()),
                         clean(next.email()).toLowerCase(Locale.ROOT),clean(next.phone()));
                 guardians.save(row);
-                if (!registration && position==1 && previousRevision!=null && !previousRevision.equals(row.getRevision())
+                if (editingMain && !previousRevision.equals(row.getRevision()) && !keepDeferred
                         && (minor(student.getDateOfBirth()) || signup.ownFace(student.getId()))) {
                     em.flush();
                     registrationFaces.guardianChanged(student.getId());

@@ -1,5 +1,6 @@
 package io.github.huijingmen.softeng789.classroommonitoring.auth.accountlinks;
 
+import io.github.huijingmen.softeng789.classroommonitoring.entity.StudentGuardian;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
@@ -20,6 +21,25 @@ public class SignupConsentPolicy {
                 "select r.studentId from RegistrationFace r where r.studentId=:id and r.attendanceMode='FACE_LATER' and r.state='PENDING'",UUID.class)
                 .setParameter("id",id).getResultList().isEmpty();
     }
+    // The caller holds the student lock. Read the outgoing revision before replace() clears evidence.
+    // Even a closed grant counts as a guardian action. Never fetch the encrypted photo payload here.
+    boolean canKeepDeferredConsent(StudentGuardian main) {
+        if (main.getEmailVerifiedAt()!=null || main.getSignupConsentedAt()!=null) return false;
+        return !em.createQuery("""
+                select a.studentId from SignupConsent a, RegistrationFace r
+                where a.studentId=:id and a.faceConsentedAt is not null and a.faceWithdrawnAt is null
+                  and r.studentId=a.studentId and r.attendanceMode='FACE_LATER'
+                  and r.state='PENDING' and r.encryptedPayload is null
+                  and (a.guardianRevision is null or a.guardianRevision<>:revision
+                       or (a.guardianAttestedAt is null and a.guardianAcceptedAt is null))
+                  and not exists (select c.id from GuardianFaceConsent c
+                                  where c.studentId=a.studentId and c.guardianRevision=:revision
+                                    and c.grantedAt is not null)
+                """, UUID.class)
+                .setParameter("id",main.getStudentId()).setParameter("revision",main.getRevision())
+                .getResultList().isEmpty();
+    }
+
     // Claims may retain a verified main guardian, but never inherit a signup face grant.
     public boolean needsFaceVisit(UUID id) {
         return offered(id) && !captureConsented(id);
