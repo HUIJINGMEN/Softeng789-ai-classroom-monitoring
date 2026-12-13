@@ -170,7 +170,7 @@ class StudentSignupHttpTest {
     }
     @Test void realMinorSignupRetainsProfileThroughFaceFlowAndNeedsIndependentAdminConfirmation() throws Exception {
         var offering=offering();
-        var request=registrationRequest("TEST-"+UUID.randomUUID(),UUID.randomUUID()+"@student.test",null,offering());
+        var request=registrationRequest("TEST-"+UUID.randomUUID(),UUID.randomUUID()+"@student.test",null,offering);
         var auth=registration.registerStudent(request,null,List.of());
         var s=students.findById(auth.id()).orElseThrow();
         assertThat(s.getDateOfBirth()).isEqualTo(LocalDate.of(2015,1,1));

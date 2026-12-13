@@ -34,7 +34,9 @@ public class StudentSignupController {
         @JsonProperty @Size(max=80) private String termsVersion;
         @JsonProperty @Size(max=80) private String privacyVersion;
         @JsonProperty @Size(max=80) private String faceNoticeVersion;
+        @JsonCreator
         public Confirmation() {}
+        @JsonCreator(mode=JsonCreator.Mode.DISABLED)
         public Confirmation(String token, boolean signupPermission, String noticeVersion, Boolean faceConsent,
                 boolean withdrawalConfirmed, boolean guardianAttested, String termsVersion, String privacyVersion,
                 String faceNoticeVersion) {

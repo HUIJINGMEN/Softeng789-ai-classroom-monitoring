@@ -148,6 +148,7 @@ public class StudentService {
         }).toList();
         signupProfiles.confirmAtApproval(student,admin,request.guardianConfirmation());
         registrationFaces.approveReviewed(id,admin,request.facePhotosApproved(),request.photoRevision());
+        signupProfiles.requireApproval(student);
         student.setLevel(request.level()); student.setCourse(selected.getFirst().getCourse().getCode());
         // A claim can already have active classes. Preserve history and replace the active set.
         var now=Instant.now();

@@ -30,7 +30,9 @@ public final class RegisterStudentRequest {
     @JsonProperty @NotBlank @Pattern(regexp = "registration-guardian-contact-v1") private String contactPolicyVersion;
     @JsonProperty @Size(max=80) private String termsVersion;
     @JsonProperty @Size(max=80) private String privacyVersion;
+    @JsonCreator
     public RegisterStudentRequest() {}
+    @JsonCreator(mode=JsonCreator.Mode.DISABLED)
     public RegisterStudentRequest(String universityEmail, String fullName, String course,
             List<UUID> classOfferingIds, String password, boolean consentGiven, StudentLevel level,
             String attendanceMode, Boolean adultConfirmed, String noticeVersion, String emailProof,

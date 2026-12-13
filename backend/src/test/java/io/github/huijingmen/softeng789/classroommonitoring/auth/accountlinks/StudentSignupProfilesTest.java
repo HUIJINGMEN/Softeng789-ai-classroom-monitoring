@@ -108,7 +108,7 @@ class StudentSignupProfilesTest {
     }
     @Test void minorCannotUseGuardianPermissionToEnterAdultFacePilot() {
         assertThatThrownBy(() -> profiles.validateRegistration(input(true,"guardian@example.test"),"FACE",true))
-                .hasMessageContaining("adult volunteer pilot");
+                .hasMessageContaining("Students under 18");
         assertThatThrownBy(() -> profiles.validateRegistration(null,"MANUAL",false))
                 .hasMessageContaining("date of birth");
     }
@@ -192,7 +192,6 @@ class StudentSignupProfilesTest {
         var g=guardians.findByStudentIdAndPosition(s.getId(), (short) 1).orElseThrow();
         g.verify(StudentSignupProfiles.GUARDIAN_NOTICE);
         g.confirmRelationship(admin.getId(),"IN_PERSON"); em.flush();
-        UUID adminId=admin.getId();
         assertThatThrownBy(() -> profiles.requireApproval(s))
                 .hasMessageContaining("Switch to manual attendance");
         em.clear();
@@ -372,8 +371,8 @@ class StudentSignupProfilesTest {
                 .hasMessageContaining("date of birth");
         assertThatThrownBy(() -> profiles.validateRegistration(new StudentProfileInput(LocalDate.now().plusDays(2),"","","","",base.guardians()),"MANUAL",false))
                 .hasMessageContaining("date of birth");
-        assertThatThrownBy(() -> profiles.validateRegistration(base,"MANUAL",true)).hasMessageContaining("adult volunteer");
-        assertThatThrownBy(() -> profiles.validateRegistration(base,null,false)).hasMessageContaining("adult volunteer");
+        assertThatThrownBy(() -> profiles.validateRegistration(base,"MANUAL",true)).hasMessageContaining("Students under 18");
+        assertThatThrownBy(() -> profiles.validateRegistration(base,null,false)).hasMessageContaining("Students under 18");
     }
     @Test void approvedFirstMinorDobIsBlockedByEitherFaceMetadataOrExistingFaceConsent() {
         for(boolean consentOnly:List.of(false,true)) {

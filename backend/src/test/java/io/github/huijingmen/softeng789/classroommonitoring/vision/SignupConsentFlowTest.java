@@ -234,6 +234,20 @@ class SignupConsentFlowTest {
         verify(gateway,never()).enroll(anyList());
     }
 
+    @Test void pendingConsentIsBoundToTheProviderAndReleaseFlag() {
+        var s=signup();
+        guardian(s.id());
+        assertThat(faces.summary(s.id()).captureAllowed()).isTrue();
+        for (var provider : List.of(new VisionProviderPolicy("cares","none"),new VisionProviderPolicy("cares","local"),
+                new VisionProviderPolicy("local"))) {
+            boolean enabled=provider.isCares();
+            var policy=new GuardianFacePolicy(em,provider,enabled);
+            var signupPolicy=new SignupConsentPolicy(signupConsents,policy,em);
+            assertThat(signupPolicy.offered(s.id())).isFalse();
+            assertThat(signupPolicy.captureConsented(s.id())).isFalse();
+        }
+    }
+
     @Test void expiredAdultCanRecaptureOnlyWithCurrentAdultConsent() {
         var s=registration.registerStudent(request(false,true),metadata(),captures());
         assertThat(faces.summary(s.id()).captureAllowed()).isFalse();
@@ -340,6 +354,18 @@ class SignupConsentFlowTest {
                 null,false,true,"terms-v1","privacy-v1",null));
         assertThat(faces.summary(s.id()).captureAllowed()).isFalse();
         assertThat(signupConsents.findById(s.id()).orElseThrow().ownFaceActive()).isFalse();
+    }
+
+    @Test void aNullFaceChoiceIsNotAnOmittedChoiceAndDoesNotConsumeTheLink() throws Exception {
+        var s=signup(); faces.useManual(s.id());
+        var link=token(s.id());
+        var body=(tools.jackson.databind.node.ObjectNode)json.valueToTree(confirmation(link,false));
+        body.putNull("faceConsent");
+        mvc.perform(post("/api/auth/account-links/confirm-contact").with(csrf()).contentType("application/json")
+                .content(json.writeValueAsBytes(body))).andExpect(status().isBadRequest());
+        body.remove("faceConsent");
+        mvc.perform(post("/api/auth/account-links/confirm-contact").with(csrf()).contentType("application/json")
+                .content(json.writeValueAsBytes(body))).andExpect(status().isNoContent());
     }
 
     @Test void captureRoutesRequireSelfAndBothConsentsBeforeInference() throws Exception {

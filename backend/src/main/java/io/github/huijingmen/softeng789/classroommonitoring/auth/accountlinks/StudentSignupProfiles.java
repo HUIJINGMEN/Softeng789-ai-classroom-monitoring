@@ -48,7 +48,7 @@ public class StudentSignupProfiles {
                 || !input.dateOfBirth().isBefore(LocalDate.now(clock.withZone(SessionClock.AUCKLAND))))
             throw new ResponseStatusException(BAD_REQUEST, "Enter a date of birth in the past.");
         if (minor(input.dateOfBirth()) && !"FACE_LATER".equals(attendanceMode) && (!"MANUAL".equals(attendanceMode) || faceConsent))
-            throw new ResponseStatusException(BAD_REQUEST, "Face registration remains an adult volunteer pilot. Choose manual attendance.");
+            throw new ResponseStatusException(BAD_REQUEST, "Students under 18 cannot submit adult face consent or photos at signup.");
     }
     public void validateContacts(StudentProfileInput input, String loginEmail) {
         if (input == null || input.guardians() == null || input.guardians().isEmpty() || input.guardians().size()>3)
@@ -167,6 +167,7 @@ public class StudentSignupProfiles {
                     ? "In Profile, choose 'Use manual attendance and withdraw face-data consent' before saving this date of birth."
                     : "Switch to manual attendance on the pending registration before saving this date of birth or approving the registration.");
     }
+    /** Final consistency check after the photo decision and any required relationship confirmation. */
     public void requireApproval(Student student) {
         requireAdultFaceRegistration(student, student.getDateOfBirth());
         if (student.isSignupChecksRequired() && student.getDateOfBirth()==null)
