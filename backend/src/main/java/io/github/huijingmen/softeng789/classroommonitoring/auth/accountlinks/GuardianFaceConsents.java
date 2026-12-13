@@ -74,9 +74,9 @@ public class GuardianFaceConsents {
         }
     }
     private void lock(UUID id) {
-        var student=em.find(Student.class,id,LockModeType.PESSIMISTIC_WRITE);
+        var student=em.find(Student.class,id);
         if(student==null) throw AccountLinkProofs.invalid();
-        em.refresh(student);
+        em.refresh(student,LockModeType.PESSIMISTIC_WRITE);
         guardians.findByStudentIdAndPosition(id,(short)1).ifPresent(em::refresh);
     }
     @Transactional

@@ -19,6 +19,9 @@ import io.github.huijingmen.softeng789.classroommonitoring.repository.FaceEnroll
 import io.github.huijingmen.softeng789.classroommonitoring.repository.StudentRepository;
 import io.github.huijingmen.softeng789.classroommonitoring.vision.RegistrationFaceService;
 import java.time.Instant;
+import io.github.huijingmen.softeng789.classroommonitoring.auth.accountlinks.SignupApproval;
+import io.github.huijingmen.softeng789.classroommonitoring.auth.accountlinks.GuardianApprovalNotice;
+import io.github.huijingmen.softeng789.classroommonitoring.repository.CourseOfferingRepository;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -48,6 +51,8 @@ public class StudentService {
     private final SessionAuthService sessionAuthService;
     private final TeacherScopeSupport teacherScopeSupport;
     private final RegistrationFaceService registrationFaces;
+    private final CourseOfferingRepository offerings;
+    private final GuardianApprovalNotice approvalNotice;
     private final StudentNumberService studentNumbers;
     private final io.github.huijingmen.softeng789.classroommonitoring.auth.accountlinks.StudentSignupProfiles signupProfiles;
 
@@ -61,10 +66,12 @@ public class StudentService {
             TeacherScopeSupport teacherScopeSupport,
             RegistrationFaceService registrationFaces,
             StudentNumberService studentNumbers,
-            io.github.huijingmen.softeng789.classroommonitoring.auth.accountlinks.StudentSignupProfiles signupProfiles
+            io.github.huijingmen.softeng789.classroommonitoring.auth.accountlinks.StudentSignupProfiles signupProfiles,
+            CourseOfferingRepository offerings, GuardianApprovalNotice approvalNotice
     ) {
         this.registrationFaces = registrationFaces;
         this.studentNumbers = studentNumbers;
+        this.offerings=offerings; this.approvalNotice=approvalNotice;
         this.signupProfiles = signupProfiles;
         this.studentRepository = studentRepository;
         this.faceEnrollmentRepository = faceEnrollmentRepository;
@@ -119,33 +126,54 @@ public class StudentService {
                 .toList();
     }
 
-    // Approving is the one action a student's pending registration needs: it activates the
-    // account AND turns every class they picked at registration into a real (ACTIVE) enrolment in
-    // the same step, rather than making an Admin separately open Classes and add them by hand.
     @Transactional
-    public StudentResponse approveStudent(UUID id) {
-        return approveStudent(id, null, false);
-    }
-
-    @Transactional
-    public StudentResponse approveStudent(UUID id, UUID admin, boolean identityConfirmed) {
+    public StudentResponse approveStudent(UUID id,UUID admin,SignupApproval request) {
+        if(admin==null || request==null || !request.identityConfirmed() || request.level()==null || request.level()==StudentLevel.UNSET
+                || request.facePhotosApproved()==null
+                || request.classOfferingIds()==null || request.classOfferingIds().isEmpty()
+                || request.classOfferingIds().stream().anyMatch(java.util.Objects::isNull)
+                || new java.util.HashSet<>(request.classOfferingIds()).size()!=request.classOfferingIds().size())
+            throw new ResponseStatusException(BAD_REQUEST,"Confirm identity, level, classes and the photo decision.");
+        if (request.facePhotosApproved() && (request.photoRevision()==null || request.photoRevision().isBlank()))
+            throw new ResponseStatusException(BAD_REQUEST,"The reviewed photo revision is required for face approval.");
         studentNumbers.lock();
-        Student student = registrationFaces.lockStudent(id);
-        if (!"PENDING".equals(student.getApprovalStatus())) {
-            throw new ResponseStatusException(BAD_REQUEST, "Student is not pending approval.");
+        Student student=registrationFaces.lockStudent(id);
+        if(!"PENDING".equals(student.getApprovalStatus()) || !"ACTIVE".equals(student.getStatus()))
+            throw new ResponseStatusException(BAD_REQUEST,"Student is not active and pending approval.");
+        var selected=request.classOfferingIds().stream().sorted().map(classId -> {
+            var offering=offerings.findForReportPreparation(classId).orElseThrow(() ->
+                    new ResponseStatusException(CONFLICT,"A selected class is not open."));
+            if(!"ACTIVE".equals(offering.getStatus())) throw new ResponseStatusException(CONFLICT,"A selected class is not open.");
+            return offering;
+        }).toList();
+        signupProfiles.confirmAtApproval(student,admin,request.guardianConfirmation());
+        registrationFaces.approveReviewed(id,admin,request.facePhotosApproved(),request.photoRevision());
+        student.setLevel(request.level()); student.setCourse(selected.getFirst().getCourse().getCode());
+        // A claim can already have active classes. Preserve history and replace the active set.
+        var now=Instant.now();
+        for (var previous : courseEnrollmentRepository.findByStudent_IdOrderByCourseOffering_Course_CodeAsc(id)) {
+            if (request.classOfferingIds().contains(previous.getCourseOffering().getId())) continue;
+            if (previous.getStatus()==CourseEnrollment.EnrollmentStatus.PENDING)
+                courseEnrollmentRepository.delete(previous);
+            else if (previous.getStatus()==CourseEnrollment.EnrollmentStatus.ACTIVE) {
+                previous.setStatus(CourseEnrollment.EnrollmentStatus.WITHDRAWN);
+                previous.setWithdrawnAt(now);
+            }
         }
-        signupProfiles.requireApproval(student);
-        registrationFaces.approve(id, admin, identityConfirmed);
-        if (student.getStudentNumber() == null) student.setStudentNumber(studentNumbers.issue());
-        student.setApprovalStatus("APPROVED");
-        student = studentRepository.save(student);
-
-        for (CourseEnrollment enrollment : courseEnrollmentRepository
-                .findByStudent_IdAndStatus(id, CourseEnrollment.EnrollmentStatus.PENDING)) {
+        for (var offering:selected) {
+            var enrollment=courseEnrollmentRepository.findByStudent_IdAndCourseOffering_Id(id,offering.getId()).orElseGet(CourseEnrollment::new);
+            if (enrollment.getId()!=null && enrollment.getStatus()==CourseEnrollment.EnrollmentStatus.ACTIVE) continue;
+            enrollment.setStudent(student);
+            enrollment.setCourseOffering(offering);
             enrollment.setStatus(CourseEnrollment.EnrollmentStatus.ACTIVE);
-            enrollment.setEnrolledAt(Instant.now());
+            enrollment.setEnrolledAt(now);
+            enrollment.setWithdrawnAt(null);
             courseEnrollmentRepository.save(enrollment);
         }
+        if (student.getStudentNumber()==null) student.setStudentNumber(studentNumbers.issue());
+        student.setApprovalStatus("APPROVED");
+        studentRepository.saveAndFlush(student);
+        approvalNotice.approved(student,request.facePhotosApproved());
         return toResponse(student);
     }
 
@@ -398,21 +426,16 @@ public class StudentService {
     }
 
     private PendingStudentResponse toPendingResponse(Student student) {
-        List<String> requestedClasses = courseEnrollmentRepository
-                .findByStudent_IdAndStatus(student.getId(), CourseEnrollment.EnrollmentStatus.PENDING)
-                .stream()
-                .map(enrollment -> enrollment.getCourseOffering().getCourse().getCode())
-                .toList();
         var faceReview = registrationFaces.summary(student.getId());
         return new PendingStudentResponse(
                 student.getId(),
                 student.getStudentNumber(),
                 student.getUniversityEmail(),
                 student.getFullName(),
-                requestedClasses,
                 student.getFaceEnrollmentStatus(),
                 student.isConsentGiven(),
-                student.getCreatedAt(), faceReview.attendanceMode(), faceReview.faceReviewState()
+                student.getCreatedAt(), faceReview.attendanceMode(), faceReview.faceReviewState(),
+                faceReview.faceSetup(), signupProfiles.guardianCheck(student)
         );
     }
 

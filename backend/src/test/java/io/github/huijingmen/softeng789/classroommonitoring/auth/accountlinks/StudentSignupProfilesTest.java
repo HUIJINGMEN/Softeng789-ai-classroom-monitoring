@@ -34,6 +34,13 @@ class StudentSignupProfilesTest {
     @Autowired io.github.huijingmen.softeng789.classroommonitoring.service.AuthService authService;
     @Autowired io.github.huijingmen.softeng789.classroommonitoring.repository.TeacherRepository teachers;
 
+    SignupApproval decision() {
+        String code=UUID.randomUUID().toString();
+        var course=new Course(); course.setCode(code); course.setName("Sample"); em.persist(course);
+        var offering=new CourseOffering(); offering.setCourse(course); offering.setOfferingCode(code);
+        offering.setAcademicTerm("2026"); em.persist(offering); em.flush();
+        return new SignupApproval(true,StudentLevel.LEVEL_1,List.of(offering.getId()),"PHONE",false);
+    }
     Student student() {
         var s=new Student();
         s.setStudentNumber("TEST-"+UUID.randomUUID());
@@ -61,7 +68,7 @@ class StudentSignupProfilesTest {
         String token=deliver(s,AccountLinkPurpose.GUARDIAN_VERIFICATION,email);
         assertThat(proofs.inspect(token).studentName()).isEqualTo("Sample Student");
         assertThat(guardians.findByStudentIdAndPosition(s.getId(), (short) 1).orElseThrow().getEmailVerifiedAt()).isNull();
-        contacts.confirm(token,true,StudentSignupProfiles.GUARDIAN_NOTICE); em.flush();
+        contacts.confirm(new StudentSignupController.Confirmation(token,true,StudentSignupProfiles.GUARDIAN_NOTICE,null,false,true,"terms-v1","privacy-v1",null)); em.flush();
         var guardian=guardians.findByStudentIdAndPosition(s.getId(), (short) 1).orElseThrow();
         assertThat(guardian.getEmailVerifiedAt()).isNotNull();
         assertThat(guardian.getRelationshipConfirmedAt()).isNull();
@@ -73,7 +80,7 @@ class StudentSignupProfilesTest {
         var one=student(); var two=student(); String email=UUID.randomUUID()+"@guardian.test";
         profiles.register(one,input(true,email),true,true); profiles.register(two,input(true,email),true,true); em.flush();
         String token=deliver(one,AccountLinkPurpose.GUARDIAN_VERIFICATION,email);
-        contacts.confirm(token,true,StudentSignupProfiles.GUARDIAN_NOTICE); em.flush();
+        contacts.confirm(new StudentSignupController.Confirmation(token,true,StudentSignupProfiles.GUARDIAN_NOTICE,null,false,true,"terms-v1","privacy-v1",null)); em.flush();
         assertThat(guardians.findByStudentIdAndPosition(one.getId(), (short) 1).orElseThrow().getEmailVerifiedAt()).isNotNull();
         assertThat(guardians.findByStudentIdAndPosition(two.getId(), (short) 1).orElseThrow().getEmailVerifiedAt()).isNull();
     }
@@ -112,19 +119,19 @@ class StudentSignupProfilesTest {
 
     @Test void existingStudentWithGuardianStillUsesExistingApprovalContract() {
         var s=student(); profiles.register(s,input(true,UUID.randomUUID()+"@guardian.test"),false,false); em.flush();
-        studentService.approveStudent(s.getId());
+        studentService.approveStudent(s.getId(),UUID.randomUUID(),decision());
         assertThat(students.findById(s.getId()).orElseThrow().getApprovalStatus()).isEqualTo("APPROVED");
     }
     @Test void adultSelfSignupWithoutGuardianCanStillBeApprovedWithoutEmailVerification() {
         var s=student(); profiles.register(s,input(false,null),false,true); em.flush();
-        studentService.approveStudent(s.getId());
+        studentService.approveStudent(s.getId(),UUID.randomUUID(),decision());
         assertThat(students.findById(s.getId()).orElseThrow().getApprovalStatus()).isEqualTo("APPROVED");
     }
-    @Test void unverifiedGuardianBlocksApprovalWithBadRequest() {
+    @Test void unverifiedGuardianBlocksApprovalWithConflict() {
         var s=student(); profiles.register(s,input(true,UUID.randomUUID()+"@guardian.test"),false,true); em.flush();
-        assertThatThrownBy(() -> studentService.approveStudent(s.getId()))
+        assertThatThrownBy(() -> studentService.approveStudent(s.getId(),UUID.randomUUID(),decision()))
                 .isInstanceOfSatisfying(org.springframework.web.server.ResponseStatusException.class,
-                    error -> assertThat(error.getStatusCode().value()).isEqualTo(400));
+                    error -> assertThat(error.getStatusCode().value()).isEqualTo(409));
     }
     @Test void sameStudentAndGuardianEmailIsRejectedCaseInsensitively() {
         var s=student();
@@ -186,7 +193,7 @@ class StudentSignupProfilesTest {
         g.verify(StudentSignupProfiles.GUARDIAN_NOTICE);
         g.confirmRelationship(admin.getId(),"IN_PERSON"); em.flush();
         UUID adminId=admin.getId();
-        assertThatThrownBy(() -> studentService.approveStudent(s.getId(),adminId,true))
+        assertThatThrownBy(() -> profiles.requireApproval(s))
                 .hasMessageContaining("Switch to manual attendance");
         em.clear();
         assertThat(students.findById(s.getId()).orElseThrow().getApprovalStatus()).isEqualTo("PENDING");
@@ -445,7 +452,7 @@ class StudentSignupProfilesTest {
             var revision=saved.guardians().getFirst().revision();
             String token=deliver(s,AccountLinkPurpose.GUARDIAN_VERIFICATION,email);
             assertThat(proofs.inspect(token).studentName()).isEqualTo("Sample Student");
-            contacts.confirm(token,true,StudentSignupProfiles.GUARDIAN_NOTICE);em.flush();
+            contacts.confirm(new StudentSignupController.Confirmation(token,true,StudentSignupProfiles.GUARDIAN_NOTICE,null,false,true,"terms-v1","privacy-v1",null));em.flush();
             var admin=guardianAdmin();
             profiles.confirmGuardian(s.getId(),admin.getId(),revision,"IN_PERSON");
             // Compare persisted audit timestamps at the database's precision.

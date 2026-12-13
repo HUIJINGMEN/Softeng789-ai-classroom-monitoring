@@ -368,7 +368,9 @@ class VisionServiceTest {
 
     @Test void enrollmentIsOptionalForAccountApproval() {
         student.setApprovalStatus("PENDING"); students.save(student);
-        studentService.approveStudent(student.getId());
+        studentService.approveStudent(student.getId(),teacher.getId(),
+                new io.github.huijingmen.softeng789.classroommonitoring.auth.accountlinks.SignupApproval(true,
+                        StudentLevel.LEVEL_1,List.of(enrollment.getCourseOffering().getId()),null,false));
         assertThat(students.findById(student.getId()).orElseThrow().getApprovalStatus()).isEqualTo("APPROVED");
         verifyNoInteractions(gateway);
     }

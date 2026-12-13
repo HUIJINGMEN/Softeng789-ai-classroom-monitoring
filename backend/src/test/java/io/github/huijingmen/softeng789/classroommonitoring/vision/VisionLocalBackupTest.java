@@ -119,7 +119,7 @@ class VisionLocalBackupTest {
     }
 
     private static RegistrationFaceService registrationService(VisionProviderPolicy policy) {
-        return new RegistrationFaceService(null, null, null, null, null, null, null, null, null, policy);
+        return new RegistrationFaceService(null, null, null, null, null, null, null, null, null, policy,null,null,null);
     }
 
     private ObjectNode combinedEnrollment() {

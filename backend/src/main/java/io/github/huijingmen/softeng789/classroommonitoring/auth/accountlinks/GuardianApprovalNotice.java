@@ -1,6 +1,8 @@
 package io.github.huijingmen.softeng789.classroommonitoring.auth.accountlinks;
 import io.github.huijingmen.softeng789.classroommonitoring.entity.Student;
 import io.github.huijingmen.softeng789.classroommonitoring.repository.StudentGuardianRepository;
+import java.time.LocalDate;
+import io.github.huijingmen.softeng789.classroommonitoring.service.SessionClock;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
@@ -27,7 +29,7 @@ public class GuardianApprovalNotice {
         this.guardians=guardians;this.events=events;this.senders=senders;this.provider=provider;this.from=from;
     }
     public void approved(Student student,boolean face) {
-        if(!GuardianFacePolicy.minor(student.getDateOfBirth(), java.time.LocalDate.now(io.github.huijingmen.softeng789.classroommonitoring.service.SessionClock.AUCKLAND))) return;
+        if(!GuardianFacePolicy.minor(student.getDateOfBirth(), LocalDate.now(SessionClock.AUCKLAND))) return;
         guardians.findByStudentIdAndPosition(student.getId(), (short) 1).filter(g -> g.getEmailVerifiedAt()!=null)
             .ifPresent(g -> events.publishEvent(new Notice(g.getEmail(),student.getFullName(),face)));
     }
@@ -38,7 +40,7 @@ public class GuardianApprovalNotice {
         var message=new SimpleMailMessage(); message.setFrom(from);message.setTo(notice.email());
         message.setSubject("ClassLens — student registration approved");
         message.setText(notice.name()+" has been approved.\nFace attendance is "+(notice.face()?"on.":"off; manual attendance is available.")
-            +"\nTo withdraw face-data consent, use 'Guardian: withdraw face-data consent' on the sign-in page, "
+            +"\nTo withdraw face-data consent, use 'Parent or guardian? Withdraw face-data consent' on the sign-in page, "
             +"or contact the school and ask an administrator to record your withdrawal. No email link is needed for the school route.");
         try { sender.send(message); } catch(RuntimeException uncertain) {
             // Never log provider exceptions (which can include contacts) or automatically resend.

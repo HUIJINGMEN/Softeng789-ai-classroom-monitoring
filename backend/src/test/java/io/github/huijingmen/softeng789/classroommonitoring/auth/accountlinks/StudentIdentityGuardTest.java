@@ -24,14 +24,14 @@ class StudentIdentityGuardTest {
     @Autowired AuthService auth;
     @Autowired StudentRepository students;
     @Autowired StudentGuardianRepository guardians;
-    static final LocalDate BIRTH=LocalDate.of(2000,1,1);
+    static final LocalDate BIRTH=LocalDate.now().minusYears(12);
     StudentProfileInput.GuardianInput contact(String email,String phone) {
         return new StudentProfileInput.GuardianInput("Guardian","Parent",email,phone);
     }
     RegisterStudentRequest request(String name,LocalDate birth,List<StudentProfileInput.GuardianInput> contacts) {
-        return new RegisterStudentRequest(UUID.randomUUID()+"@student.test",name,"",List.of(),"testing-password",
-                false,StudentLevel.UNSET,"MANUAL",false,null,null,
-                new StudentProfileInput(birth,"","","","",contacts),true,"registration-guardian-contact-v1");
+        return new RegisterStudentRequest(UUID.randomUUID()+"@student.test",name,"",null,"testing-password",
+                false,null,"MANUAL",false,null,null,
+                new StudentProfileInput(birth,"","","","",contacts),true,"registration-guardian-contact-v1","terms-v1","privacy-v1");
     }
     UUID signup(RegisterStudentRequest r) { return auth.registerStudent(r,null,List.of()).id(); }
     String rejected(RegisterStudentRequest r) {

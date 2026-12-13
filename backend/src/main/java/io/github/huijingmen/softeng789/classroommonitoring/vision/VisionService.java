@@ -390,6 +390,8 @@ public class VisionService {
         tx.executeWithoutResult(status -> {
             Student student=student(id);
             boolean changed=student.isConsentGiven();
+            var signup=em.find(SignupConsent.class,id);
+            if (signup!=null) changed |= signup.withdraw();
             FaceProfile p=profiles.findById(id).orElse(null);
             if(p!=null && (p.revokedAt==null || p.encryptedTemplates!=null)) {
                 changed=true; p.revokedAt=Instant.now(); p.eraseTemplate(); p.revision=UUID.randomUUID(); profiles.save(p);
@@ -398,7 +400,7 @@ public class VisionService {
             for(var grant:grants) { grant.withdraw(method,actor); changed=true; }
             var registration=registrations.findById(id).orElse(null);
             if(registration!=null && "PENDING".equals(student.getApprovalStatus())) {
-                changed |= registration.encryptedPayload!=null || "FACE".equals(registration.attendanceMode);
+                changed |= registration.encryptedPayload!=null || !"MANUAL".equals(registration.attendanceMode);
                 registration.attendanceMode="MANUAL"; registration.encryptedPayload=null;
                 registration.noticeVersion=null; registration.state="PENDING"; registrations.save(registration);
             }
