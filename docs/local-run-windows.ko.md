@@ -90,7 +90,7 @@ Spring과 Python의 환경 변수는 `run-service.ps1`이 `settings.json`에서 
 2. <http://localhost:5173/?page=session-detail>에 접속합니다. 이 테스트 계정에는 하나의 출석 세션이 준비되어 있습니다. **FACE TEST** 세션인지 확인합니다.
 3. **Photo attendance · teacher review** 영역에서 **Face enrollment and consent status**를 펼칩니다.
 4. **Refresh consent status**를 누르고 `DoJun Face Test` 옆의 **Enroll face**를 누릅니다.
-5. 카메라 권한을 허용합니다. 밝은 곳에서 한 사람만 보이게 하고, 안내에 따라 **Capture pose**를 일곱 번 누릅니다. 옆으로 돌릴 때도 두 눈이 보이도록 조금만 돌리세요.
+5. 카메라 권한을 허용합니다. 밝은 곳에서 한 사람만 보이게 하고, 안내에 따라 일곱 자세를 촬영합니다. local provider에서는 맞는 자세로 1초 멈추면 자동으로 찍히고, 자동 촬영이 멈추면 **Retry automatic capture** 또는 **Capture photo**를 씁니다. 옆으로 돌릴 때도 두 눈이 보이도록 조금만 돌리세요.
 6. 촬영 결과를 확인하고 교사 확인 체크박스와 **Check and save face enrollment**로 저장합니다. 다시 찍으려면 **Retake all**을 사용합니다.
 
 혼자 두 역할을 사용하는 과정은 본인 얼굴로 로컬 기능을 확인하기 위한 것입니다. 실제 학생 등록에서는 담당 교사가 대면으로 신원을 확인해야 합니다.
