@@ -190,7 +190,7 @@ class RegistrationFaceTest {
         assertThat(result.approvalStatus()).isEqualTo("PENDING");
         assertThat(enrollments.findByStudent_IdAndStatus(result.id(), CourseEnrollment.EnrollmentStatus.PENDING)).isEmpty();
         mvc.perform(post("/api/admin/students/" + result.id() + "/approve").with(browserSession(teacherToken))
-                .contentType("application/json").content("{\"identityConfirmed\":true}")).andExpect(status().isForbidden());
+                .contentType("application/json").content(json.writeValueAsString(decision(result.id())))).andExpect(status().isForbidden());
         mvc.perform(post("/api/admin/students/" + result.id() + "/approve").with(browserSession(adminToken))
                 .contentType("application/json").content("{\"identityConfirmed\":false}")).andExpect(status().isBadRequest());
         mvc.perform(post("/api/admin/students/" + result.id() + "/approve").with(browserSession(adminToken))

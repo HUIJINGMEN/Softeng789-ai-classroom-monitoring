@@ -42,7 +42,7 @@ public class AdminStudentController {
     public StudentResponse approveStudent(
             @PathVariable UUID id,
             @RequestHeader(value = "Authorization", required = false) String authorization,
-            @RequestBody(required = false) SignupApproval request
+            @Valid @RequestBody SignupApproval request
     ) {
         UUID admin = sessionAuthService.requireAdmin(authorization);
         return studentService.approveStudent(id, admin, request);

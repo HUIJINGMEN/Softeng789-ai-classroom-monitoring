@@ -149,7 +149,9 @@ public class StudentService {
         signupProfiles.confirmAtApproval(student,admin,request.guardianConfirmation());
         registrationFaces.approveReviewed(id,admin,request.facePhotosApproved(),request.photoRevision());
         signupProfiles.requireApproval(student);
-        student.setLevel(request.level()); student.setCourse(selected.getFirst().getCourse().getCode());
+        student.setLevel(request.level());
+        // Acquire locks by UUID, but display the first course by code as in activeEnrollmentSnapshot.
+        student.setCourse(selected.stream().map(o -> o.getCourse().getCode()).min(String::compareTo).orElseThrow());
         // A claim can already have active classes. Preserve history and replace the active set.
         var now=Instant.now();
         for (var previous : courseEnrollmentRepository.findByStudent_IdOrderByCourseOffering_Course_CodeAsc(id)) {

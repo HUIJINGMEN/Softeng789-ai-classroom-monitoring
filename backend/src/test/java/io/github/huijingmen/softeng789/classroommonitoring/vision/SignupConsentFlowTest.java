@@ -488,6 +488,40 @@ class SignupConsentFlowTest {
         assertThat(guardians.findByStudentIdAndPosition(s.id(),(short)1).orElseThrow().getRelationshipConfirmedAt()).isNull();
     }
 
+    @Test void invalidApprovalIsRejectedByRequestValidation() throws Exception {
+        var s=signup();
+        var incomplete=new SignupApproval(false,null,List.of(),null,null);
+        var result=mvc.perform(post("/api/admin/students/"+s.id()+"/approve").with(browserSession(adminToken))
+            .contentType("application/json").content(json.writeValueAsBytes(incomplete)))
+            .andExpect(status().isBadRequest()).andReturn();
+        assertThat(result.getResolvedException())
+            .isInstanceOfSatisfying(org.springframework.web.bind.MethodArgumentNotValidException.class, error ->
+                assertThat(error.getBindingResult().getFieldErrors())
+                    .extracting(org.springframework.validation.FieldError::getField)
+                    .contains("identityConfirmed","level","classOfferingIds","facePhotosApproved"));
+        assertThat(students.findById(s.id()).orElseThrow().getApprovalStatus()).isEqualTo("PENDING");
+    }
+
+    @Test void primaryCourseFollowsCourseCodeInsteadOfLockOrder() {
+        var s=signup();guardian(s.id());
+        var other=new CourseOffering();
+        other.setCourse(offering.getCourse());
+        other.setOfferingCode(UUID.randomUUID().toString());
+        other.setAcademicTerm("2027");
+        other=offerings.saveAndFlush(other);
+        // Deliberately give the smaller UUID the later code.
+        var earlierId=other.getId().compareTo(offering.getId())<0 ? other : offering;
+        String firstCode=offering.getCourse().getCode();
+        var last=new Course();
+        last.setName("Second course");last.setCode("Z-"+firstCode);
+        earlierId.setCourse(courses.save(last));offerings.saveAndFlush(earlierId);
+        var approval=new SignupApproval(true,StudentLevel.LEVEL_2,List.of(other.getId(),offering.getId()),
+            "EMAIL_ATTESTATION",false);
+        var result=studentsService.approveStudent(s.id(),admin.getId(),approval);
+        assertThat(result.course()).isEqualTo(firstCode);
+        assertThat(result.courses()).containsExactly(firstCode,last.getCode());
+    }
+
     @Test void manualApprovalWithoutRevisionErasesPendingPhotos() throws Exception {
         var s=signup();guardian(s.id());capture(s.id());
         var body=(tools.jackson.databind.node.ObjectNode)json.valueToTree(decision(s.id(),false));
