@@ -122,8 +122,11 @@ revision이 그대로라 아래 내용이 적용되지 않습니다.
 
 승인 대기 화면의 프로필 편집기는 등록 상태를 읽어서 저장 전에 어느 경우인지 알려 줍니다. 얼굴 출석이 끝나는
 변경이거나 상태를 읽지 못했으면 "I understand that saving ends face attendance for this signup and deletes any
-face photos waiting for the school"을 체크해야 저장할 수 있습니다. 저장한 뒤에는 대기 화면이 등록 상태를 다시
-읽고, 더 이상 촬영할 수 없으면 열려 있던 카메라를 닫습니다.
+face photos waiting for the school"을 체크해야 저장할 수 있습니다. 저장으로 주 보호자의 revision이 바뀌면,
+미성년자의 열린 카메라는 등록 상태를 다시 읽기 전에 바로 닫히고 찍은 사진도 버립니다. revision이 그대로인
+저장(전화번호, 보조 보호자)은 카메라를 닫지 않습니다. 저장할 때마다 대기 화면이 등록 상태를 다시 읽고, 더 이상
+촬영할 수 없으면 열려 있던 카메라를 닫습니다. 보호자 메일을 요청하면 "Email requested"라고 알립니다. 서버는
+요청을 접수(202)만 하기 때문입니다.
 
 ## 철회
 
@@ -156,7 +159,9 @@ DETAILS_REQUIRED | EMAIL_PENDING | SIGNUP_PERMISSION_PENDING | READY}`가 추가
 
 승인 화면은 학생의 현재 Level과 수업(계정 활성화는 학교가 정한 값)을 불러오고, 이 값과 열린 수업을 불러오기
 전에는 승인을 막습니다. 관리자 확인 체크는 고른 Level, 수업, 보호자 확인 방법, 사진 결정, 사진 버전에 묶여서
-하나라도 바뀌면 풀립니다. 대기 목록은 승인이나 거절보다 먼저 시작한 새로고침 결과를 버립니다.
+하나라도 바뀌면 풀립니다. 대기 목록은 승인이나 거절보다 먼저 시작한 새로고침 결과를 버립니다. 기다리는
+사진이 7장이 아니거나 화면이 모르는 얼굴 등록 상태면 "Face setup needs checking"으로 보고 승인을 막은 채
+"Reload photos"를 보여 줍니다. 그래서 아무도 확인하지 않은 사진이 수동 출석 승인으로 지워지는 일이 없습니다.
 
 ## 승인 알림 메일
 
@@ -214,8 +219,8 @@ legacy-webcam overlay에서는 같은 마이그레이션이 V16입니다.
 | 검사 | 결과 |
 | --- | --- |
 | `cd backend && mvn -q test` | 통과(Codex, `6ea422e`): 936건 중 927건 통과, 실패 0, 생략 9(PostgreSQL 필요 8, `CV_TEST_SERVICE_URL` 필요 1) |
-| `cd frontend && npm test` | 통과(`a2393c2`): 596건, 실패 0, 모듈 경계 검사 포함 |
-| `cd frontend && npm run build`, `npx tsc --noEmit` | 통과(`a2393c2`) |
+| `cd frontend && npm test` | 통과(`a06c028`): 599건, 실패 0, 모듈 경계 검사 포함 |
+| `cd frontend && npm run build`, `npx tsc --noEmit` | 통과(`a06c028`) |
 | 스크립트 테스트 | Codex: 13건 통과, 알려진 Windows 오류 7건(`os.O_DIRECTORY`, 심볼릭 링크 권한) |
 | `scripts/test-local-legacy-webcam-migrations.py` | 통과(Codex): 4건 |
 | AI 서비스 테스트 | 실행 안 함: Phase 4D는 AI 서비스를 바꾸지 않음 |

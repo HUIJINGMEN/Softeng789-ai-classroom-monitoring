@@ -127,8 +127,11 @@ returns 400 after the save, and a stale profile save returns 409 after the confi
 The pending profile editor reads the registration status and says before saving which row applies.
 When the change would end face attendance, or the status cannot be read, saving needs the tick "I
 understand that saving ends face attendance for this signup and deletes any face photos waiting for the
-school". After a save the pending page reads the registration again and closes an open camera when
-capture is no longer allowed.
+school". When a save gives the main guardian a new revision, a minor's open camera closes at once and
+its photos are discarded, before the registration is read again; a save that keeps the revision (a
+phone number, or a secondary guardian) leaves the camera open. After every save the pending page reads
+the registration again and closes an open camera when capture is no longer allowed. Asking for the
+guardian email reports "Email requested", because the server only accepts the request (202).
 
 ## Withdrawal
 
@@ -164,7 +167,10 @@ currentStep: DETAILS_REQUIRED | EMAIL_PENDING | SIGNUP_PERMISSION_PENDING | READ
 The approval form loads the student's current Level and classes (a claim keeps the school's) and blocks
 approval until they and the open classes have loaded. The admin's confirmation tick is tied to the
 chosen Level, classes, guardian method, photo decision and photo revision; changing any of them clears
-it. The queue ignores a refresh that started before an approval or rejection.
+it. The queue ignores a refresh that started before an approval or rejection. A pending photo set
+without all seven photos, or a face row state the form does not know, reads as "Face setup needs
+checking": approval stays blocked and "Reload photos" is offered, so photos nobody checked are never
+deleted by a manual approval.
 
 ## Approval notice
 
@@ -227,8 +233,8 @@ legacy-webcam overlay the same migration is V16.
 | Check | Result |
 | --- | --- |
 | `cd backend && mvn -q test` | Passed (Codex, `6ea422e`): 936 run, 927 passed, 0 failed, 9 skipped (8 need PostgreSQL, 1 needs `CV_TEST_SERVICE_URL`) |
-| `cd frontend && npm test` | Passed (`a2393c2`): 596 run, 0 failed, including the module boundary check |
-| `cd frontend && npm run build`, `npx tsc --noEmit` | Passed (`a2393c2`) |
+| `cd frontend && npm test` | Passed (`a06c028`): 599 run, 0 failed, including the module boundary check |
+| `cd frontend && npm run build`, `npx tsc --noEmit` | Passed (`a06c028`) |
 | Script tests | Codex: 13 passed; 7 known Windows errors (`os.O_DIRECTORY`, symlink privilege) |
 | `scripts/test-local-legacy-webcam-migrations.py` | Passed (Codex): 4 |
 | AI service tests | Not run: Phase 4D does not change the AI service |
