@@ -163,9 +163,10 @@ test('automatic hold alone does not establish a baseline before server acceptanc
   assert.match(h.render(true, 'chin_down').message, /front pose/); h.unmount();
 });
 
-function cameraHarness() {
-  const state = [], effects = [], timers = [];
-  let cursor = 0, tree, resolveCheck, prepareCount = 0, acceptCount = 0, resetCount = 0;
+function cameraHarness(visionProvider = 'local') {
+  const state = [], effects = [], timers = new Map(), pending = [];
+  let cursor = 0, tree, enabled, onReady, prepareCount = 0, acceptCount = 0, resetCount = 0, retryCount = 0;
+  const doc = { hidden: false };
   const react = { ...require('react'),
     useState(initial) { const i = cursor++; if (!(i in state)) state[i] = initial;
       return [state[i], value => state[i] = typeof value === 'function' ? value(state[i]) : value]; },
@@ -175,52 +176,215 @@ function cameraHarness() {
     } }
   };
   const guide = { available: true, progress: 0, message: '',
+    retry() { retryCount++; guide.available = true; },
     prepareFrontCapture() { prepareCount++; return () => { acceptCount++; }; },
     resetFrontBaseline() { resetCount++; } };
-  const props = { captures: [], busy: false, retakeIndex: null, noticeVersion: 'registration-adult-pilot-v1', visionProvider: 'local',
+  const camera = { videoRef: {}, canvasRef: {}, stream: {}, isStarting: false, image: 'test-image',
+    captureFrame() { return camera.image; },
+    stopCamera() { camera.stream = null; },
+    startCamera() { camera.stream = {}; } };
+  const validation = { checking: false, error: '', rejectedPhoto: '',
+    check: () => { validation.checking = true; validation.clear();
+      return new Promise(resolve => pending.push(resolve)); },
+    clear() { validation.error = ''; validation.rejectedPhoto = ''; },
+    cancel() { validation.checking = false; validation.clear(); } };
+  const props = { captures: [], busy: false, retakeIndex: null, noticeVersion: 'test', visionProvider,
     onChange(next) { props.captures = next; }, onRetakeChange(index) { props.retakeIndex = index; } };
   const module = { exports: {} };
   const code = bundle('components/auth/RegistrationCamera.tsx', ['../../hooks/useCameraCapture', '../../hooks/useCaptureValidation', '../../hooks/useRegistrationGuide', '../../hooks/useCaptureSound', 'react/jsx-runtime']);
-  vm.runInNewContext(code, { module, exports: module.exports, document: { hidden: false },
-    window: { setTimeout(fn) { timers.push(fn); return timers.length; }, clearTimeout() {} },
+  vm.runInNewContext(code, { module, exports: module.exports, document: doc,
+    window: { setTimeout(fn, ms) { const id = Symbol(); timers.set(id, { fn, ms }); return id; }, clearTimeout(id) { timers.delete(id); } },
     require(name) {
       if (name === 'react') return react;
       if (name === 'react/jsx-runtime') return require(name);
-      if (name.endsWith('/useCameraCapture')) return { useCameraCapture: () => ({ videoRef: {}, canvasRef: {}, stream: {}, captureFrame: () => 'test-image', stopCamera() {}, startCamera() {} }) };
-      if (name.endsWith('/useCaptureValidation')) return { useCaptureValidation: () => ({ checking: false, check: () => new Promise(resolve => resolveCheck = resolve), clear() {}, cancel() {} }) };
-      if (name.endsWith('/useRegistrationGuide')) return { useRegistrationGuide: () => guide };
+      if (name.endsWith('/useCameraCapture')) return { useCameraCapture: () => camera };
+      if (name.endsWith('/useCaptureValidation')) return { useCaptureValidation: () => validation };
+      if (name.endsWith('/useRegistrationGuide')) return { useRegistrationGuide: (_video, _stream, _pose, active, ready) => {
+        enabled = active; onReady = ready; return guide;
+      } };
       if (name.endsWith('/useCaptureSound')) return { useCaptureSound: () => ({ unlock() {}, play() {} }) };
       throw new Error(name);
     }
   });
   function nodes(node) { return !node || typeof node !== 'object' ? [] : [node, ...[node.props?.children].flat(Infinity).flatMap(nodes)]; }
   function text(node) { if (node == null || typeof node === 'boolean') return ''; if (typeof node === 'number') return String(node); return typeof node === 'string' ? node : [node?.props?.children].flat(Infinity).map(c => typeof c === 'string' ? c : text(c)).join(''); }
-  return { guide, props,
+  return { guide, props, camera, validation, doc,
     render() { cursor = 0; tree = module.exports.default(props); effects.splice(0).forEach(fn => fn()); return text(tree); },
     button(label) { const node = nodes(tree).find(n => n.type === 'button' && text(n) === label); assert(node, label); return node; },
-    resolve(value) { resolveCheck(value); }, finishSuccess() { timers.splice(0).forEach(fn => fn()); },
-    counts: () => ({ prepareCount, acceptCount, resetCount })
+    ready() { onReady(); },
+    active: () => enabled,
+    pending: () => pending.length,
+    resolve(value, quality = true) {
+      validation.checking = false;
+      validation.error = value ? '' : quality ? 'Too dark' : 'Service unavailable';
+      validation.rejectedPhoto = !value && quality ? 'rejected-image' : '';
+      pending.shift()(value);
+    },
+    elapse(ms) { for (const [id, timer] of [...timers]) if (timer.ms === ms) { timers.delete(id); timer.fn(); } },
+    unmount() { state.forEach(s => s?.cleanup?.()); },
+    counts: () => ({ prepareCount, acceptCount, resetCount, retryCount })
   };
 }
+const flushCamera = async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); };
 
-test('camera turns auto off on guidance failure, including after guidance recovers', () => {
-  const h = cameraHarness(); h.render(); h.button('Start auto capture').props.onClick();
+test('camera starts in automatic mode without manual controls and guards duplicate/hidden/busy captures', async () => {
+  const h = cameraHarness();
   assert.match(h.render(), /Auto capture on/);
-  h.guide.available = false; h.render();
-  assert.doesNotMatch(h.render(), /Auto capture on|Pause auto capture/);
-  assert.equal(h.button('Start auto capture').props.disabled, true);
-  h.guide.available = true; assert.doesNotMatch(h.render(), /Auto capture on|Pause auto capture/);
+  assert.doesNotMatch(h.render(), /Capture photo|Start auto capture|Pause auto capture|Manual capture/);
+  assert.equal(h.active(), true);
+  h.doc.hidden = true; h.ready(); assert.equal(h.pending(), 0);
+  h.doc.hidden = false; h.props.busy = true; h.render(); h.ready(); assert.equal(h.pending(), 0);
+  h.props.busy = false; h.render(); h.ready(); h.ready(); assert.equal(h.pending(), 1);
+  h.resolve(true); await flushCamera(); h.render();
+  assert.equal(h.props.captures.length, 1); assert.equal(h.active(), false);
+  h.elapse(1000); h.render(); assert.equal(h.active(), true);
 });
 
-test('camera commits manual baseline only on acceptance and resets it for front retake and Retake all', async () => {
-  const flush = async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); };
-  const h = cameraHarness(); h.render(); h.button('Capture photo').props.onClick();
-  assert.deepEqual(h.counts(), { prepareCount: 1, acceptCount: 0, resetCount: 0 });
-  h.resolve(false); await flush(); h.render();
-  h.button('Capture photo').props.onClick(); h.resolve(true); await flush();
-  assert.equal(h.counts().acceptCount, 1);
-  h.finishSuccess(); h.render(); h.button('Retake 1').props.onClick();
-  assert.equal(h.counts().resetCount, 1);
-  h.render(); h.button('Retake all').props.onClick();
-  assert.equal(h.counts().resetCount, 2); assert.equal(h.props.captures.length, 0);
+test('quality rejection retains accepted photos and automatically rearms after a pause', async () => {
+  const h = cameraHarness(); h.render(); h.ready();
+  h.resolve(false); await flushCamera();
+  assert.match(h.render(), /Auto capture on/);
+  assert.equal(h.props.captures.length, 0); assert.equal(h.active(), false);
+  assert.equal(h.counts().acceptCount, 0);
+  h.elapse(2000); h.render(); assert.equal(h.active(), true);
+  h.ready(); h.resolve(true); await flushCamera(); h.render();
+  assert.equal(h.props.captures.length, 1); assert.equal(h.counts().acceptCount, 1);
+});
+
+test('transport and frame failures retry into automatic capture without repeated service requests', async () => {
+  for (const failFrame of [false, true]) {
+    const h = cameraHarness(); if (failFrame) h.camera.image = null;
+    h.render(); h.ready();
+    if (!failFrame) { h.resolve(false, false); await flushCamera(); }
+    assert.match(h.render(), /Auto capture · retry needed/);
+    h.elapse(2000); h.render(); assert.equal(h.active(), false);
+    h.ready(); assert.equal(h.pending(), 0);
+    h.camera.image = 'new-image';
+    h.button('Retry automatic capture').props.onClick();
+    assert.match(h.render(), /Auto capture on/);
+    assert.equal(h.active(), true);
+    h.ready(); h.resolve(true); await flushCamera(); h.render();
+    assert.equal(h.props.captures.length, 1);
+  }
+});
+
+test('local guidance failure offers Retry and manual capture; manual photos never set the front baseline', async () => {
+  const h = cameraHarness(); h.render();
+  h.guide.available = false;
+  assert.match(h.render(), /Manual capture/);
+  h.ready(); assert.equal(h.pending(), 0, 'a failed guide cannot capture on its own');
+  h.button('Capture photo').props.onClick(); assert.equal(h.pending(), 1);
+  h.resolve(true); await flushCamera(); h.render();
+  assert.equal(h.props.captures.length, 1);
+  assert.deepEqual([h.counts().prepareCount, h.counts().acceptCount], [0, 0]);
+  h.elapse(1000); h.render();
+  h.button('Retry automatic capture').props.onClick();
+  assert.match(h.render(), /Auto capture on/); assert.equal(h.counts().retryCount, 1);
+  assert.equal(h.active(), true);
+});
+
+test('CARES keeps manual capture with pose prompts and never arms the in-browser guide', async () => {
+  const h = cameraHarness('cares');
+  assert.match(h.render(), /Manual capture/);
+  assert.equal(h.active(), false);
+  assert.throws(() => h.button('Retry automatic capture'));
+  h.button('Capture photo').props.onClick(); h.resolve(false); await flushCamera();
+  h.render();
+  assert.equal(h.button('Capture photo').props.disabled, false, 'a rejection waits for the next manual capture, not a timer');
+  assert.equal(h.active(), false);
+  h.button('Capture photo').props.onClick(); h.resolve(true); await flushCamera(); h.render();
+  assert.equal(h.props.captures.length, 1);
+});
+
+test('sound stays off until the user turns it on', () => {
+  const h = cameraHarness();
+  assert.match(h.render(), /Sound off/);
+  h.button('Sound off').props.onClick();
+  assert.match(h.render(), /Sound on/);
+});
+
+test('all seven poses complete automatically; retakes and reset restart automatic capture', async () => {
+  const h = cameraHarness();
+  for (let index = 0; index < 7; index++) {
+    h.render(); assert.equal(h.active(), true); h.ready(); h.resolve(true); await flushCamera();
+    h.render(); assert.equal(h.props.captures.length, index + 1);
+    h.elapse(1000);
+  }
+  assert.match(h.render(), /All seven photos captured/); assert.equal(h.camera.stream, null);
+  const original = h.props.captures[2];
+  h.button('Retake 3').props.onClick(); h.render();
+  assert(h.camera.stream); assert.equal(h.active(), true);
+  h.ready(); h.resolve(false); await flushCamera(); h.render();
+  assert.equal(h.props.captures[2], original);
+  h.elapse(2000); h.render(); h.ready(); h.resolve(true); await flushCamera(); h.render();
+  assert.notEqual(h.props.captures[2], original); assert.equal(h.camera.stream, null);
+  h.elapse(1000); h.render(); h.button('Retake 1').props.onClick(); h.render();
+  assert.equal(h.counts().resetCount, 0, 'retain the accepted baseline until its replacement passes');
+  h.button('Retake all').props.onClick(); h.render();
+  assert.equal(h.props.captures.length, 0); assert.equal(h.counts().resetCount, 1);
+  assert.equal(h.active(), true);
+});
+
+test('cancel retake and unmount discard late accepted captures', async () => {
+  for (const unmount of [false, true]) {
+    const h = cameraHarness(); h.render(); h.ready(); h.resolve(true); await flushCamera();
+    h.elapse(1000); h.render(); const original = h.props.captures[0];
+    h.button('Retake 1').props.onClick(); h.render(); h.ready(); h.render();
+    if (unmount) h.unmount(); else h.button('Cancel retake').props.onClick();
+    h.resolve(true); await flushCamera();
+    assert.equal(h.props.captures[0], original); assert.equal(h.props.captures.length, 1);
+    if (!unmount) { h.render(); assert.equal(h.active(), true); }
+  }
+});
+
+test('worker retry replaces the failed worker and requires a fresh hold', () => {
+  const h = harness(); h.render(); h.send(100); h.send(300); h.fail();
+  const failed = h.render(); assert.equal(failed.available, false);
+  failed.retry(); h.render(); assert.equal(h.render().available, true);
+  h.send(500); h.send(700); assert.equal(h.captures.length, 0);
+  for (let at = 900; at <= 1500; at += 200) h.send(at);
+  assert.deepEqual(h.captures, ['front']); h.unmount();
+});
+
+test('supervised enrollment shares the camera for its provider but still requires teacher confirmation', async () => {
+  const state = [], calls = []; let cursor = 0, tree, done = 0;
+  const Camera = () => null;
+  const react = { ...require('react'), useState(initial) { const i = cursor++;
+    if (!(i in state)) state[i] = initial;
+    return [state[i], value => state[i] = typeof value === 'function' ? value(state[i]) : value];
+  }, useEffect(fn, deps) { const i = cursor++; if (!(i in state)) { state[i] = deps; fn(); } } };
+  const module = { exports: {} };
+  vm.runInNewContext(bundle('features/photo-attendance/EnrollmentCapture.tsx',
+    ['../../components/auth/RegistrationCamera', '../../lib/apiClient', './api', 'react/jsx-runtime']), {
+    module, exports: module.exports, require(name) {
+      if (name === 'react') return react;
+      if (name === 'react/jsx-runtime') return require(name);
+      if (name.endsWith('/RegistrationCamera')) return Camera;
+      if (name === './api') return { enroll: async (...args) => calls.push(args), getProfile: async () => ({ provider: 'local' }) };
+      if (name.endsWith('/apiClient')) return { apiMessage: error => error.message };
+      throw new Error(name);
+    }
+  });
+  function nodes(node) { return !node || typeof node !== 'object' ? [] : [node, ...[node.props?.children].flat(Infinity).flatMap(nodes)]; }
+  const render = () => { cursor = 0; tree = module.exports.default({ studentId: 'test-student', name: 'Synthetic',
+    onDone: () => done++, onCancel() {} }); };
+  const camera = () => nodes(tree).find(node => node.type === Camera).props;
+  const checkbox = () => nodes(tree).find(node => node.type === 'input');
+  const save = () => nodes(tree).find(node => node.type === 'button' && node.props.children === 'Check and save face enrollment');
+  render();
+  assert.equal(nodes(tree).some(node => node.type === Camera), false, 'the camera waits for the provider');
+  await flushCamera(); render();
+  assert.equal(camera().visionProvider, 'local');
+  assert.equal(camera().validationPath, '/api/vision/students/test-student/capture-check');
+  assert.equal(save(), undefined);
+  const photos = Array.from({ length: 7 }, (_, i) => ({ photo: 'synthetic-' + i }));
+  camera().onChange(photos); render(); assert.equal(save().props.disabled, true);
+  save().props.onClick(); await flushCamera(); assert.equal(calls.length, 0);
+  checkbox().props.onChange({ target: { checked: true } }); render();
+  camera().onRetakeChange(2); render(); assert.equal(save().props.disabled, true);
+  camera().onRetakeChange(null); render(); assert.equal(checkbox().props.checked, false);
+  checkbox().props.onChange({ target: { checked: true } }); render(); assert.equal(save().props.disabled, false);
+  save().props.onClick(); await flushCamera();
+  assert.equal(calls.length, 1); assert.equal(calls[0][0], 'test-student');
+  assert.deepEqual(Array.from(calls[0][1]), photos.map(photo => photo.photo)); assert.equal(done, 1);
 });
