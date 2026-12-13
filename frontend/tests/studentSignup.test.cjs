@@ -591,3 +591,45 @@ test('admin queue counts ready rows from the server summary and shows "Issued on
   const searched = renderQueue(pending, 'adult@');
   assert.equal(nodes(searched).filter(node => node.type === 'tr' && node.props.className).length, 1);
 });
+
+function pendingCapture(minor) {
+  const state = []; let cursor = 0; const effects = new Map(); const sent = [];
+  const react = { ...require('react'),
+    useState(initial) { const index = cursor++; if (!(index in state)) state[index] = initial;
+      return [state[index], next => { state[index] = typeof next === 'function' ? next(state[index]) : next; }]; },
+    useEffect(callback, deps) { const index = cursor++; const key = JSON.stringify(deps);
+      if (effects.get(index) !== key) { effects.set(index, key); callback(); } },
+  };
+  const options = { faceEnabled: true, noticeVersion: 'adult-v1', minorFaceEnabled: true, minorNoticeVersion: 'minor-v1', provider: 'local' };
+  const Capture = load('PendingFaceCapture.tsx', {
+    react, 'react/jsx-runtime': jsx, '../../components/auth/RegistrationCamera': 'Camera',
+    '../../lib/faceEnrollment': { hasRequiredEnrollmentCaptures: captures => captures.length === 7 },
+    '../../lib/apiClient': { apiMessage: String, request: async () => options },
+    '../../lib/studentApi': { getRegistrationAttendance: async () => ({ captureAllowed: true, faceSetup: 'READY_TO_CAPTURE' }),
+      registrationCaptureCheckPath: id => '/check/' + id, submitRegistrationCaptures: async (...args) => { sent.push(args); } },
+    '../legal-notices': { PolicyDialog: 'PolicyDialog', faceProvider: () => 'local' },
+  }).default;
+  const render = () => { cursor = 0; return Capture({ studentId: 'student-1', minor, onSubmitted() {}, onCancel() {} }); };
+  return { render, sent };
+}
+const settle = async () => { for (let i = 0; i < 4; i++) await new Promise(resolve => setImmediate(resolve)); };
+
+test('pending recapture asks an adult to confirm being 18 or older and sends adultConfirmed only from that tick', async () => {
+  for (const [minor, label, notice] of [[false, 'I am 18 or older and agree to the face recognition policy.', 'adult-v1'],
+    [true, 'I have read the notice and agree to use face attendance.', 'minor-v1']]) {
+    const h = pendingCapture(minor);
+    h.render(); await settle();
+    let view = h.render();
+    assert.ok(text(view).includes(label));
+    assert.equal(nodes(view).some(node => node.type === 'Camera'), false, 'the camera stays off until the box is ticked');
+    nodes(view).find(node => node.type === 'input').props.onChange({ target: { checked: true } });
+    h.render(); await settle(); view = h.render();
+    const camera = nodes(view).find(node => node.type === 'Camera');
+    assert.equal(camera.props.validationPath, '/check/student-1');
+    camera.props.onChange(Array.from({ length: 7 }, (_, i) => ({ photo: 'synthetic-' + i })));
+    view = h.render();
+    await nodes(view).find(node => node.type === 'button' && node.props.className === 'btn btn--primary').props.onClick();
+    assert.equal(h.sent.length, 1);
+    assert.deepEqual([h.sent[0][0], h.sent[0][2], h.sent[0][3]], ['student-1', notice, !minor]);
+  }
+});

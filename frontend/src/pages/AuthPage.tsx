@@ -14,7 +14,7 @@ import {
 } from '../features/account-access';
 import {
   NO_REGISTRATION_OPTIONS, emptyProfileDraft, isMinor, policyVersions, profileIssue, schoolDate, signupAttendance,
-  signupFaceIssue, type ProfileDraft, type RegistrationOptions, type SignupAttendance,
+  signupFaceIssue, signupNotice, type ProfileDraft, type RegistrationOptions, type SignupAttendance,
 } from '../features/student-signup';
 
 type Mode = 'login' | 'register' | 'recover' | 'guardian-withdrawal';
@@ -31,8 +31,8 @@ export default function AuthPage({ auth, initialMode = 'login', onBack, verifica
   const [mode, setMode] = useState<Mode>(initialMode);
   const [role, setRole] = useState<UserRole>(verification && verification.role !== 'STUDENT' ? 'teacher' : 'student');
   const [faceStep, setFaceStep] = useState(false);
-  // Face consent is tied to the mode it was given under, so a change of age or choice never carries it over.
-  const [consentFor, setConsentFor] = useState<SignupAttendance | null>(null);
+  // Face consent is tied to the mode and notice it was given under, so a change of age or choice never carries it over.
+  const [consentFor, setConsentFor] = useState<string | null>(null);
   const [attendanceChoice, setAttendanceChoice] = useState<SignupAttendance | null>(null);
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [contactPolicyAccepted, setContactPolicyAccepted] = useState(false);
@@ -72,8 +72,11 @@ export default function AuthPage({ auth, initialMode = 'login', onBack, verifica
   const claim = verification?.purpose === 'STUDENT_REGISTRATION' && verification.existingAccount === true;
   const attendanceModes = studentAttendanceModes({ profile, options, claim, today });
   const attendance = signupAttendance(attendanceChoice, attendanceModes);
-  const consent = consentFor === attendance;
-  const setConsent = (value: boolean) => setConsentFor(value ? attendance : null);
+  const consentKey = `${attendance}|${signupNotice(attendance, options)}`;
+  // Any change of mode or notice drops the consent at once, so changing the date of birth there and back never re-ticks it.
+  if (consentFor !== null && consentFor !== consentKey) setConsentFor(null);
+  const consent = consentFor === consentKey;
+  const setConsent = (value: boolean) => setConsentFor(value ? consentKey : null);
 
   // Editing clears stale presentation errors; submission still uses the existing validators and APIs.
   const editField = (setValue: (value: string) => void) => (value: string) => {

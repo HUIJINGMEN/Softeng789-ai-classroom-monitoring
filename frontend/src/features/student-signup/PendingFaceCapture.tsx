@@ -59,7 +59,7 @@ export default function PendingFaceCapture({ studentId, minor, onSubmitted, onCa
   async function submit() {
     if (!ready || !notice) return;
     setBusy(true); setError('');
-    try { await submitRegistrationCaptures(studentId, captures, notice, !minor); setCaptures([]); onSubmitted(); }
+    try { await submitRegistrationCaptures(studentId, captures, notice, !minor && consent); setCaptures([]); onSubmitted(); }
     catch (failure) { setError(apiMessage(failure)); }
     finally { setBusy(false); }
   }
@@ -70,7 +70,8 @@ export default function PendingFaceCapture({ studentId, minor, onSubmitted, onCa
     <button type="button" className="policy-link" onClick={() => setShowNotice(true)}>Read the face-data notice</button>
     <label className="self-profile-check"><input type="checkbox" checked={consent} disabled={busy || notice === ''}
       onChange={event => changeConsent(event.target.checked)} />
-      I have read the notice and agree to use face attendance.</label>
+      {minor ? 'I have read the notice and agree to use face attendance.'
+        : 'I am 18 or older and agree to the face recognition policy.'}</label>
     {notice === '' && <p role="alert">Face photos are not available right now. Refresh this page, or use manual attendance.</p>}
     {consent && notice
       ? <RegistrationCamera captures={captures} onChange={setCaptures} busy={busy} retakeIndex={retakeIndex}

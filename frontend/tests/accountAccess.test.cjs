@@ -397,6 +397,22 @@ test('face consent never carries over when the date of birth moves the student t
   h.render().props.onProfileChange(studentProfile('2015-06-01'));
   assert.equal(h.render().props.attendance, 'FACE_LATER');
   assert.equal(h.render().props.faceConsent, false);
+  // Changing the date of birth back does not restore the earlier tick.
+  h.render().props.onProfileChange(studentProfile('2000-01-01'));
+  assert.equal(h.render().props.attendance, 'FACE');
+  assert.equal(h.render().props.faceConsent, false);
+});
+
+test('a claim that switches to manual attendance and back must give face consent again', async () => {
+  const h = await loadedPage('register', FACE_OPTIONS,
+    { purpose: 'STUDENT_REGISTRATION', role: 'STUDENT', email: 'new@example.test', token: 'proof', existingAccount: true });
+  fillRegistration(h);
+  h.render().props.onFaceConsentChange(true);
+  assert.equal(h.render().props.faceConsent, true);
+  h.render().props.onAttendanceChange('MANUAL');
+  assert.equal(h.render().props.faceConsent, false);
+  h.render().props.onAttendanceChange('FACE');
+  assert.equal(h.render().props.faceConsent, false);
 });
 
 test('only a link that claims a school-created account offers manual attendance to an adult', async () => {
