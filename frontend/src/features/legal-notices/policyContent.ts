@@ -100,6 +100,7 @@ function guardianFace(provider: FaceProvider): PolicyDocument {
       { heading: 'Your separate consent', body: [
         'This consent is separate from permission to sign up, local camera analysis, observation sharing and live video. None of these implies another.',
         'The student has given their own consent. Photos are taken only after your consent, and the school checks them before face attendance starts.',
+        'Your consent stays in place until you, the student or the school withdraws it, or until the school’s record of the main parent or guardian changes.',
         'If you do not consent, the student uses manual attendance with the same access to classes.',
       ] },
       RETENTION,
@@ -150,7 +151,8 @@ const PRIVACY: PolicyDocument = {
       'School administrators, the teachers of the student’s classes, and the student’s verified guardian. Email and hosting providers process it for us at [Data storage location]. When the school uses the CARES laboratory service, face photos are sent to and stored on its server.',
     ] },
     { heading: 'Information you give about others', body: [
-      'When a student enters a parent or guardian’s details, we email that person to tell them what was provided and why, and to ask for their confirmation.',
+      'Entering a parent or guardian’s details does not send them an email by itself. For a student under 18, the student asks ClassLens to email the main parent or guardian, who is told what was provided and why and is asked to confirm. When the school approves the account, ClassLens emails that confirmed main parent or guardian once.',
+      'ClassLens does not email the other parents or guardians listed. The student should tell them that their details were provided.',
     ] },
     { heading: 'Storage, retention and security', body: [
       'Information is stored securely and kept only as long as needed for these purposes. Face data follows the shorter limits in the face-data notice.',

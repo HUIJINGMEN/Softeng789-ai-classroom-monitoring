@@ -40,34 +40,43 @@ function useFaceReview(studentId: string) {
   return { review, error, loading: !review && !error, reload };
 }
 
-/** Active classes and, for an account the school created earlier, its current Level and classes as a starting point. */
+/**
+ * Active classes and the account's current Level and classes. Approval keeps only the chosen classes, so a failed
+ * lookup must block approval: treating it as "no classes" could withdraw classes the school had already assigned.
+ */
 function useApprovalChoices(studentId: string) {
   const [classes, setClasses] = useState<ClassSummaryApiResponse[] | null>(null);
   const [classesError, setClassesError] = useState('');
   const [prefill, setPrefill] = useState<{ level: string; classIds: string[] } | null>(null);
+  const [prefillError, setPrefillError] = useState('');
+  const [load, setLoad] = useState(0);
   useEffect(() => {
     let cancelled = false;
     listActiveClasses()
       .then(value => { if (!cancelled) setClasses(value); })
       .catch(failure => { if (!cancelled) setClassesError(apiMessage(failure)); });
-    // A missing record only means no starting values; the admin still chooses both.
     getStudent(studentId)
       .then(value => { if (!cancelled) setPrefill({ level: value.level ?? 'UNSET', classIds: value.courseOfferingIds ?? [] }); })
-      .catch(() => { if (!cancelled) setPrefill({ level: 'UNSET', classIds: [] }); });
+      .catch(failure => { if (!cancelled) setPrefillError(apiMessage(failure)); });
     return () => { cancelled = true; };
-  }, [studentId]);
-  return { classes, classesError, prefill };
+  }, [studentId, load]);
+  const reload = () => {
+    setClasses(null); setClassesError(''); setPrefill(null); setPrefillError(''); setLoad(count => count + 1);
+  };
+  return { classes, classesError, prefill, prefillError, reload };
 }
 
 /** One-step approval (contract 8): Level, classes, the guardian check and the face-photo decision go together. */
 export default function RegistrationReview({ student, busy, error, onClose, onApprove, onClearError }: Props) {
   const photos = useFaceReview(student.id);
-  const { classes, classesError, prefill } = useApprovalChoices(student.id);
+  const choices = useApprovalChoices(student.id);
+  const { classes, classesError, prefill, prefillError } = choices;
   const [level, setLevel] = useState<string | null>(null);
   const [classIds, setClassIds] = useState<string[] | null>(null);
   const [guardianConfirmation, setGuardianConfirmation] = useState<GuardianConfirmation | ''>('EMAIL_ATTESTATION');
   const [photoDecision, setPhotoDecision] = useState<'APPROVE' | 'MANUAL' | null>(null);
-  const [confirmed, setConfirmed] = useState(false);
+  // The confirmation covers one set of values; any change, including starting values that load late, needs a new tick.
+  const [confirmedFor, setConfirmedFor] = useState<string | null>(null);
 
   const chosenLevel = level ?? prefill?.level ?? 'UNSET';
   const activeIds = new Set(classes?.map(klass => klass.id));
@@ -77,23 +86,29 @@ export default function RegistrationReview({ student, busy, error, onClose, onAp
   const faceSetup = reviewedFaceSetup(pendingFaceSetup(student), photos.review);
   const readiness = approvalReadiness(student);
   const guardianRequired = student.guardianCheck?.required === true;
+  const photoRevision = photos.review?.photoRevision ?? null;
+  const currentKey = JSON.stringify([chosenLevel, [...chosenClasses].sort(), guardianRequired ? guardianConfirmation : null,
+    faceSetup, photoDecision, photoRevision]);
+  const confirmed = confirmedFor === currentKey;
   const draft: ApprovalDraft = {
     identityConfirmed: confirmed, level: chosenLevel, classOfferingIds: chosenClasses, guardianRequired,
     guardianConfirmation, faceSetup, photoDecision,
     photoCount: photos.review?.state === 'PENDING' ? photos.review.photos.length : 0,
-    photoRevision: photos.review?.photoRevision ?? null,
+    photoRevision,
   };
   const reviewable = photosReviewable(draft);
   // Never let an approval race the photo load: a missing decision would erase photos the admin has not seen.
   const issue = !readiness.ready ? readiness.label
     : photos.loading ? 'Loading the face photos…'
     : photos.error ? 'Could not load the face photos. Reload them before approving.'
+    : prefillError ? 'Could not load the student’s current level and classes. Reload them before approving.'
+    : classesError ? 'Could not load the classes. Reload them before approving.'
     : !classes || !prefill ? 'Loading classes…'
     : approvalIssue(draft);
   const toggleClass = (id: string, on: boolean) => setClassIds(on
     ? [...chosenClasses.filter(value => value !== id), id] : chosenClasses.filter(value => value !== id));
   // A decision belongs to one photo set, and the confirmation covers that decision, so a reload clears both.
-  const reloadPhotos = () => { onClearError?.(); setPhotoDecision(null); setConfirmed(false); photos.reload(); };
+  const reloadPhotos = () => { onClearError?.(); setPhotoDecision(null); setConfirmedFor(null); photos.reload(); };
 
   return <Modal size="wide" closeDisabled={busy} title={`Review ${student.fullName}`} titleId="registration-review-title"
     onClose={() => { if (!busy) onClose(); }}
@@ -116,6 +131,9 @@ export default function RegistrationReview({ student, busy, error, onClose, onAp
       </label>
 
       <ClassChoices classes={classes} error={classesError} chosen={chosenClasses} busy={busy || !prefill} onToggle={toggleClass} />
+      {prefillError && <p role="alert">Could not load the student’s current level and classes: {prefillError}</p>}
+      {(prefillError || classesError) && <p className="registration-approval__reload">
+        <button type="button" className="btn btn--sm" disabled={busy} onClick={choices.reload}>Reload level and classes</button></p>}
 
       {guardianRequired && <label className="field">Guardian check
         <select value={guardianConfirmation} disabled={busy}
@@ -131,7 +149,7 @@ export default function RegistrationReview({ student, busy, error, onClose, onAp
         <button type="button" className="btn btn--sm" disabled={busy} onClick={reloadPhotos}>Reload photos</button></p>}
 
       <label className="registration-approval__confirm"><input type="checkbox" checked={confirmed} disabled={busy}
-        onChange={event => setConfirmed(event.target.checked)} />
+        onChange={event => setConfirmedFor(event.target.checked ? currentKey : null)} />
         I checked this student’s identity, level and classes{reviewable ? ', and decided on the face photos' : ''}.</label>
       {(photos.error || error) && <p role="alert">{photos.error || error}</p>}
     </div>

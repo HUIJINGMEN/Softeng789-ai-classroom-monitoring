@@ -360,7 +360,7 @@ test('supervised enrollment shares the camera for its provider but still require
       if (name === 'react') return react;
       if (name === 'react/jsx-runtime') return require(name);
       if (name.endsWith('/RegistrationCamera')) return Camera;
-      if (name === './api') return { enroll: async (...args) => calls.push(args), getProfile: async () => ({ provider: 'local' }) };
+      if (name === './api') return { enroll: async (...args) => calls.push(args), getProfile: async () => ({ enabled: true, consentActive: true, provider: 'local' }) };
       if (name.endsWith('/apiClient')) return { apiMessage: error => error.message };
       throw new Error(name);
     }
@@ -387,4 +387,58 @@ test('supervised enrollment shares the camera for its provider but still require
   save().props.onClick(); await flushCamera();
   assert.equal(calls.length, 1); assert.equal(calls[0][0], 'test-student');
   assert.deepEqual(Array.from(calls[0][1]), photos.map(photo => photo.photo)); assert.equal(done, 1);
+});
+
+function enrollmentHarness(profile) {
+  const state = [], effects = []; let cursor = 0, tree, requests = 0;
+  const Camera = () => null;
+  const react = { ...require('react'), useState(initial) { const i = cursor++;
+    if (!(i in state)) state[i] = initial;
+    return [state[i], value => state[i] = typeof value === 'function' ? value(state[i]) : value];
+  }, useEffect(fn, deps) { const i = cursor++;
+    // Re-run when a dependency changes, like React, so a retry really asks again.
+    if (!(i in effects) || deps.some((value, index) => value !== effects[i][index])) { effects[i] = deps; fn(); } } };
+  const module = { exports: {} };
+  vm.runInNewContext(bundle('features/photo-attendance/EnrollmentCapture.tsx',
+    ['../../components/auth/RegistrationCamera', '../../lib/apiClient', './api', 'react/jsx-runtime']), {
+    module, exports: module.exports, require(name) {
+      if (name === 'react') return react;
+      if (name === 'react/jsx-runtime') return require(name);
+      if (name.endsWith('/RegistrationCamera')) return Camera;
+      if (name === './api') return { enroll: async () => {}, getProfile: async () => profile(requests++) };
+      if (name.endsWith('/apiClient')) return { apiMessage: error => error.message };
+      throw new Error(name);
+    }
+  });
+  function nodes(node) { return !node || typeof node !== 'object' ? [] : [node, ...[node.props?.children].flat(Infinity).flatMap(nodes)]; }
+  const render = () => { cursor = 0; tree = module.exports.default({ studentId: 'test-student', name: 'Synthetic',
+    onDone() {}, onCancel() {} }); return tree; };
+  return { render, requests: () => requests, camera: () => nodes(tree).some(node => node.type === Camera),
+    alert: () => nodes(tree).filter(node => node.props?.role === 'alert').map(node => [node.props.children].flat().join('')).join(' '),
+    button: label => nodes(tree).find(node => node.type === 'button' && node.props.children === label) };
+}
+
+test('supervised enrollment keeps the camera closed when the fresh profile has no active consent', async () => {
+  for (const profile of [{ enabled: true, consentActive: false, provider: 'local' },
+    { enabled: false, consentActive: true, provider: 'local' }, { provider: 'local' }]) {
+    const h = enrollmentHarness(() => profile);
+    h.render(); await flushCamera(); h.render();
+    assert.equal(h.camera(), false, JSON.stringify(profile));
+    assert.match(h.alert(), /consent|not available/);
+    assert.ok(h.button('Close enrollment'));
+  }
+});
+
+test('a failed consent check offers retry and close instead of a manual camera', async () => {
+  const h = enrollmentHarness(attempt => {
+    if (attempt === 0) throw new Error('Network unavailable.');
+    return { enabled: true, consentActive: true, provider: 'cares' };
+  });
+  h.render(); await flushCamera(); h.render();
+  assert.equal(h.camera(), false, 'a failed lookup never falls back to the CARES camera');
+  assert.match(h.alert(), /camera stays closed/);
+  assert.ok(h.button('Close enrollment'));
+  h.button('Try again').props.onClick(); h.render(); await flushCamera(); h.render();
+  assert.equal(h.requests(), 2);
+  assert.equal(h.camera(), true, 'a successful retry with active consent opens the camera');
 });

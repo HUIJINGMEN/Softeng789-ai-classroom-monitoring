@@ -159,11 +159,13 @@ const GUARDIAN_UNAVAILABLE: GuardianCheckStatus = { ready: false, label: 'Guardi
 
 /** Trusts only the server's summary; a missing or unknown step fails closed. */
 export function guardianCheckStatus(check?: GuardianCheck | null): GuardianCheckStatus {
-  if (!check) return GUARDIAN_UNAVAILABLE;
-  if (!check.required) return { ready: true, label: 'Guardian checks not required' };
-  const label = GUARDIAN_STEP_LABELS[check.currentStep as GuardianCheckStep];
-  if (!label) return GUARDIAN_UNAVAILABLE;
-  return { ready: check.currentStep === 'READY', label };
+  // The response is untrusted: only a boolean `required` and a known step count, whatever `required` says.
+  if (!check || typeof check.required !== 'boolean' || typeof check.currentStep !== 'string'
+    || !Object.prototype.hasOwnProperty.call(GUARDIAN_STEP_LABELS, check.currentStep)) return GUARDIAN_UNAVAILABLE;
+  const step = check.currentStep as GuardianCheckStep;
+  // The server reports READY whenever checks are not required (adults), so any other step there is inconsistent.
+  if (!check.required) return step === 'READY' ? { ready: true, label: 'Guardian checks not required' } : GUARDIAN_UNAVAILABLE;
+  return { ready: step === 'READY', label: GUARDIAN_STEP_LABELS[step] };
 }
 
 const READY_LABELS: Record<FaceSetup, string> = {

@@ -205,7 +205,7 @@ test('a face offer needs an explicit choice; declining still confirms the signup
 test('the queue trusts only the server guardian summary; missing or unknown steps fail closed', () => {
   assert.equal(consent.guardianCheckStatus(undefined).ready, false);
   assert.match(consent.guardianCheckStatus(undefined).label, /unavailable/);
-  assert.equal(consent.guardianCheckStatus({ required: false, currentStep: 'DETAILS_REQUIRED' }).ready, true);
+  assert.equal(consent.guardianCheckStatus({ required: false, currentStep: 'READY' }).ready, true);
   for (const [step, label] of [['DETAILS_REQUIRED', /details required/], ['EMAIL_PENDING', /email verification pending/],
     ['SIGNUP_PERMISSION_PENDING', /signup permission pending/]]) {
     const status = consent.guardianCheckStatus({ required: true, currentStep: step });
@@ -214,6 +214,22 @@ test('the queue trusts only the server guardian summary; missing or unknown step
   }
   assert.equal(consent.guardianCheckStatus({ required: true, currentStep: 'READY' }).ready, true);
   assert.equal(consent.guardianCheckStatus({ required: true, currentStep: 'SOMETHING_NEW' }).ready, false);
+});
+
+test('guardian status fails closed unless required is a boolean and the step is a known contract value', () => {
+  const inconsistent = [
+    { required: false, currentStep: 'DETAILS_REQUIRED' }, { required: false, currentStep: 'EMAIL_PENDING' },
+    { required: false, currentStep: 'SOMETHING_NEW' }, { required: false }, { currentStep: 'READY' },
+    { required: 'false', currentStep: 'READY' }, { required: null, currentStep: 'READY' }, { required: 0, currentStep: 'READY' },
+    { required: true, currentStep: 'toString' }, { required: false, currentStep: 'constructor' }, { required: true, currentStep: 7 },
+  ];
+  for (const check of inconsistent) {
+    const status = consent.guardianCheckStatus(check);
+    assert.equal(status.ready, false, JSON.stringify(check));
+    assert.match(status.label, /unavailable/, JSON.stringify(check));
+    const readiness = consent.approvalReadiness({ attendanceMode: 'MANUAL', faceSetup: 'NONE', guardianCheck: check });
+    assert.equal(readiness.ready, false, 'approval stays blocked for ' + JSON.stringify(check));
+  }
 });
 
 test('photos never block approval, but an unknown face setup or guardian step does', () => {
@@ -490,7 +506,7 @@ test('the admin confirms a minor’s main guardian only after the guardian verif
   assert.ok(text(adult.view).includes('Adult: guardian checks are not required for approval.'));
 });
 
-function reviewHarness(student, faceReview) {
+function reviewHarness(student, faceReview, studentLookup = async () => ({ level: 'UNSET', courseOfferingIds: [] })) {
   const state = []; let cursor = 0; const effects = new Map(); const approvals = [];
   const react = { ...require('react'),
     useState(initial) { const index = cursor++; if (!(index in state)) state[index] = typeof initial === 'function' ? initial() : initial;
@@ -503,7 +519,7 @@ function reviewHarness(student, faceReview) {
     '../../features/student-signup': { ...consent, studentIdLabel: model.studentIdLabel },
     '../../lib/apiClient': { apiMessage: String },
     '../../lib/classAdminApi': { listActiveClasses: async () => [{ id: 'c1', courseCode: 'ENG101', offeringCode: 'A', academicTerm: '2027 T1' }] },
-    '../../lib/studentApi': { getRegistrationFaceReview: async () => faceReview, getStudent: async () => ({ level: 'UNSET', courseOfferingIds: [] }) },
+    '../../lib/studentApi': { getRegistrationFaceReview: async () => faceReview, getStudent: (...args) => studentLookup(...args) },
   }).default;
   const render = () => { cursor = 0; return Review({ student, busy: false, error: '', onClose() {}, onApprove: value => approvals.push(value) }); };
   return { render, approvals };
@@ -546,6 +562,134 @@ test('a guardian step still pending keeps the dialog closed to approval whatever
   assert.equal(approveButton(view).props.disabled, true);
 });
 
+const settleOnce = () => new Promise(resolve => setImmediate(resolve));
+const confirmBox = view => nodes(nodes(view).find(node => node.props?.className === 'registration-approval__confirm'))
+  .find(node => node.type === 'input');
+
+test('a failed student lookup blocks approval until a reload succeeds, instead of approving with no classes', async () => {
+  const student = { id: 'student', fullName: 'Claimed', studentNumber: '261208001', universityEmail: 'claimed@example.test',
+    attendanceMode: 'MANUAL', faceSetup: 'NONE', guardianCheck: { required: false, currentStep: 'READY' } };
+  let lookups = 0;
+  const h = reviewHarness(student, { attendanceMode: 'MANUAL', state: 'NONE', expiresAt: null, photos: [] }, async () => {
+    lookups += 1;
+    if (lookups === 1) throw new Error('Network unavailable.');
+    return { level: 'LEVEL_2', courseOfferingIds: ['c1'] };
+  });
+  h.render(); await settleOnce();
+  let view = h.render();
+  assert.match(text(footerIssue(view)), /Could not load the student’s current level and classes/);
+  assert.equal(approveButton(view).props.disabled, true);
+  confirmBox(view).props.onChange({ target: { checked: true } });
+  view = h.render();
+  assert.equal(approveButton(view).props.disabled, true, 'ticking the confirmation cannot approve without the record');
+  assert.equal(nodes(view).find(node => node.type === 'select').props.disabled, true);
+  nodes(view).find(node => node.type === 'button' && node.props.children === 'Reload level and classes').props.onClick();
+  h.render(); await settleOnce(); view = h.render();
+  assert.equal(lookups, 2);
+  assert.equal(nodes(view).find(node => node.type === 'select').props.value, 'LEVEL_2');
+  assert.equal(confirmBox(view).props.checked, false, 'the reloaded values need a fresh confirmation');
+  confirmBox(view).props.onChange({ target: { checked: true } });
+  view = h.render();
+  assert.equal(footerIssue(view), undefined);
+  approveButton(view).props.onClick();
+  assert.deepEqual(plain(h.approvals)[0].classOfferingIds, ['c1'], 'the existing active class is kept');
+});
+
+test('changing level, classes, guardian check or photo decision after confirming clears the confirmation', async () => {
+  const student = { id: 'student', fullName: 'Minor', studentNumber: null, universityEmail: 'minor@example.test',
+    attendanceMode: 'FACE_LATER', faceSetup: 'PHOTOS_PENDING', guardianCheck: { required: true, currentStep: 'READY' } };
+  const h = reviewHarness(student, { attendanceMode: 'FACE', state: 'PENDING', expiresAt: null,
+    photos: Array(7).fill('data:image/jpeg;base64,AA=='), photoRevision: 'rev-7' });
+  h.render(); await settleOnce();
+  const ready = () => {
+    nodes(h.render()).find(node => node.type === 'select').props.onChange({ target: { value: 'LEVEL_2' } });
+    const classes = nodes(h.render()).find(node => node.props?.onToggle);
+    if (!classes.props.chosen.includes('c1')) classes.props.onToggle('c1', true);
+    nodes(h.render()).find(node => node.props?.onDecision).props.onDecision('APPROVE');
+    const guardian = nodes(h.render()).filter(node => node.type === 'select')[1];
+    guardian.props.onChange({ target: { value: 'EMAIL_ATTESTATION' } });
+    confirmBox(h.render()).props.onChange({ target: { checked: true } });
+    const view = h.render();
+    assert.equal(confirmBox(view).props.checked, true);
+    assert.equal(approveButton(view).props.disabled, false);
+  };
+  const changes = {
+    level: () => nodes(h.render()).find(node => node.type === 'select').props.onChange({ target: { value: 'LEVEL_3' } }),
+    classes: () => nodes(h.render()).find(node => node.props?.onToggle).props.onToggle('c1', false),
+    guardian: () => nodes(h.render()).filter(node => node.type === 'select')[1].props.onChange({ target: { value: 'PHONE' } }),
+    photos: () => nodes(h.render()).find(node => node.props?.onDecision).props.onDecision('MANUAL'),
+  };
+  for (const [name, change] of Object.entries(changes)) {
+    ready();
+    change();
+    const view = h.render();
+    assert.equal(confirmBox(view).props.checked, false, name + ' change keeps an old confirmation');
+    assert.equal(approveButton(view).props.disabled, true, name + ' change still allows approval');
+  }
+});
+
+function queueHarness(responses, actions = {}) {
+  const state = [], effects = new Map(); let cursor = 0, tree; const list = [];
+  const react = { ...require('react'),
+    useState(initial) { const index = cursor++; if (!(index in state)) state[index] = typeof initial === 'function' ? initial() : initial;
+      return [state[index], next => { state[index] = typeof next === 'function' ? next(state[index]) : next; }]; },
+    useRef(initial) { const index = cursor++; if (!(index in state)) state[index] = { current: initial }; return state[index]; },
+    useEffect(callback) { const index = cursor++; if (!effects.has(index)) { effects.set(index, true); callback(); } },
+    useCallback(callback) { const index = cursor++; if (!(index in state)) state[index] = callback; return state[index]; },
+    useMemo: compute => { cursor++; return compute(); } };
+  const mocks = { react, 'react/jsx-runtime': jsx,
+    '../features/student-signup': { GuardianReview: 'GuardianReview', AdminGuardianWithdrawal: 'AdminGuardianWithdrawal',
+      studentIdLabel: model.studentIdLabel, ...consent },
+    '../lib/apiClient': { apiMessage: String },
+    '../lib/format': { avatarTone: () => '', formatDateTime: () => '' },
+    '../lib/studentApi': { listPendingStudents: () => { const next = responses[list.length]; list.push(next); return next; },
+      approveStudent: actions.approve ?? (async () => {}), rejectStudent: actions.reject ?? (async () => {}) },
+    '../lib/table': { sortRows: rows => rows, useSort: () => ({ sort: {}, toggle() {} }),
+      usePagination: rows => ({ rows, pageCount: 1 }) },
+    '../components/icons': { IconUserPlus: 'Icon' },
+  };
+  for (const name of ['Modal', 'Pager', 'PersonAvatar', 'SearchField', 'SelectMenu', 'SortableHeader', 'auth/RegistrationReview'])
+    mocks['../components/' + name] = name;
+  const Page = load('../../pages/AdminRegistrations.tsx', mocks).default;
+  const render = () => { cursor = 0; tree = Page(); return tree; };
+  const rows = () => nodes(tree).filter(node => node.type === 'tr' && node.props.className).map(node => node.key);
+  const button = label => nodes(tree).find(node => node.type === 'button' && [node.props.children].flat().join('') === label);
+  return { render, rows, button, requests: () => list.length };
+}
+function deferred() { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; }
+const queueRow = id => ({ id, fullName: id, studentNumber: null, universityEmail: id + '@example.test', attendanceMode: 'MANUAL',
+  faceSetup: 'NONE', guardianCheck: { required: false, currentStep: 'READY' }, createdAt: '' });
+
+test('a queue load that started before an approval cannot bring the approved student back', async () => {
+  const stale = deferred();
+  const h = queueHarness([Promise.resolve([queueRow('a'), queueRow('b')]), stale.promise]);
+  h.render(); await settleOnce(); h.render();
+  assert.deepEqual(h.rows(), ['a', 'b']);
+  h.button('Refresh queue').props.onClick(); h.render();
+  assert.equal(h.requests(), 2);
+  nodes(h.render()).find(node => node.props?.['aria-label'] === "Approve a's registration").props.onClick();
+  const review = nodes(h.render()).find(node => node.type === 'auth/RegistrationReview');
+  review.props.onApprove({ identityConfirmed: true }); await settleOnce(); h.render();
+  assert.deepEqual(h.rows(), ['b']);
+  stale.resolve([queueRow('a'), queueRow('b')]); await settleOnce(); h.render();
+  assert.deepEqual(h.rows(), ['b'], 'the older response is dropped');
+  assert.equal(h.button('Refresh queue').props.disabled, false, 'the dropped load does not leave the queue loading');
+});
+
+test('a queue load that started before a rejection cannot bring the rejected student back', async () => {
+  const stale = deferred();
+  const h = queueHarness([Promise.resolve([queueRow('a'), queueRow('b')]), stale.promise]);
+  h.render(); await settleOnce(); h.render();
+  h.button('Refresh queue').props.onClick(); h.render();
+  nodes(h.render()).find(node => node.props?.['aria-label'] === "Reject a's registration").props.onClick();
+  const modal = nodes(h.render()).find(node => node.type === 'Modal');
+  nodes(modal.props.footer).find(node => node.type === 'button' && node.props.className === 'btn btn--danger').props.onClick();
+  await settleOnce(); h.render();
+  assert.deepEqual(h.rows(), ['b']);
+  stale.resolve([queueRow('a'), queueRow('b')]); await settleOnce(); h.render();
+  assert.deepEqual(h.rows(), ['b']);
+});
+
 function renderQueue(pending, query = '') {
   let stateIndex = 0;
   const react = { ...require('react'), useState(initial) {
@@ -554,7 +698,7 @@ function renderQueue(pending, query = '') {
     if (index === 2) return [false, () => {}];
     if (index === 8) return [query, () => {}];
     return [typeof initial === 'function' ? initial() : initial, () => {}];
-  }, useEffect() {}, useCallback: callback => callback, useMemo: compute => compute() };
+  }, useEffect() {}, useCallback: callback => callback, useMemo: compute => compute(), useRef: initial => ({ current: initial }) };
   const mocks = { react, 'react/jsx-runtime': jsx,
     '../features/student-signup': { GuardianReview: 'GuardianReview', AdminGuardianWithdrawal: 'AdminGuardianWithdrawal',
       studentIdLabel: model.studentIdLabel, ...consent },
@@ -575,7 +719,7 @@ test('admin queue counts ready rows from the server summary and shows "Issued on
     { id: 'minor', fullName: 'Minor', studentNumber: null, universityEmail: 'minor@example.test', attendanceMode: 'MANUAL',
       faceSetup: 'NONE', guardianCheck: { required: true, currentStep: 'EMAIL_PENDING' }, createdAt: '' },
     { id: 'adult', fullName: 'Adult', studentNumber: null, universityEmail: 'adult@example.test', attendanceMode: 'FACE',
-      faceSetup: 'PHOTOS_PENDING', guardianCheck: { required: false, currentStep: 'DETAILS_REQUIRED' }, createdAt: '' },
+      faceSetup: 'PHOTOS_PENDING', guardianCheck: { required: false, currentStep: 'READY' }, createdAt: '' },
   ];
   const view = renderQueue(pending);
   const ready = nodes(view).find(node => node.props?.className === 'registration-review-summary__ready');

@@ -98,10 +98,10 @@ export default function SessionPhotoPanel({ sessionId, onSaved, onManualAttendan
   const faces = review?.result.recognition.faces ?? [];
   return <section className="vision-panel" aria-label="Photo attendance">
     <h2>Photo attendance · teacher review</h2>
-    <p>Enroll consenting adult students, then photograph a group of up to 30. Each match needs your confirmation.
+    <p>Enroll students with active face-data consent, then photograph a group of up to 30. Each match needs your confirmation.
       Missing or unrecognized faces never create an absence. Use the attendance review table for manual attendance.</p>
     <details><summary>Face enrollment and consent status</summary>
-      <p>Students give optional consent in their portal before supervised enrollment.</p>
+      <p>Students give optional consent in their portal before supervised enrollment. Students under 18 also need their main parent or guardian’s separate consent.</p>
       <button className="btn" disabled={busy} onClick={() => { setError(''); void getRoster(sessionId).then(setRoster).catch(e => setError(apiMessage(e))); }}>Refresh consent status</button>
       <ul className="vision-roster">{roster.map(student => <li key={student.studentId}>
         <span>{student.name} ({student.studentNumber}) · {enrollmentStatus(student)}</span>

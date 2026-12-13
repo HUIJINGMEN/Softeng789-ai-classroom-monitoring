@@ -475,3 +475,21 @@ test('registration requires a date of birth, a valid main guardian and both poli
   assert.match(h.render().props.errorMessage, /face recognition policy/);
   assert.equal(h.submitted.length, 0);
 });
+
+test('notices describe the real guardian emails and the guardian consent ending rules', () => {
+  const words = document => document.sections.flatMap(section => section.body).join(' ');
+  const privacy = words(policyContent.policyDocument('privacy'));
+  assert.doesNotMatch(privacy, /we email that person/, 'guardian details alone never trigger an email');
+  assert.match(privacy, /does not send them an email by itself/);
+  assert.match(privacy, /main parent or guardian/);
+  assert.match(privacy, /does not email the other parents or guardians/);
+  for (const provider of ['local', 'cares', 'cares-backup']) {
+    const guardian = words(policyContent.policyDocument('guardian-face', provider));
+    // Same ending rules as the Phase 4C guardian consent link, which uses the same notice version.
+    assert.match(guardian, /until you, the student or the school withdraws it/, provider);
+    assert.match(guardian, /record of the main parent or guardian changes/, provider);
+  }
+  const panel = require('node:fs').readFileSync(require('node:path').join(__dirname,
+    '../src/features/photo-attendance/SessionPhotoPanel.tsx'), 'utf8');
+  assert.doesNotMatch(panel, /consenting adult students/, 'teachers can enroll minors with both consents');
+});

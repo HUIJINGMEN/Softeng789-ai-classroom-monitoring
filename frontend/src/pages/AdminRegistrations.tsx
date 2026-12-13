@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { IconUserPlus } from '../components/icons';
 import Modal from '../components/Modal';
 import {
@@ -42,18 +42,28 @@ export default function AdminRegistrations() {
   const [page, setPage] = useState(0);
   const { sort, toggle } = useSort<RegistrationSortKey>('submitted', -1);
 
+  // Each queue load gets a number; only the latest may write, so an older response cannot bring back a decided row.
+  const queueRequest = useRef(0);
   const refresh = useCallback(async () => {
+    const request = ++queueRequest.current;
     setLoading(true);
     try {
       const result = await listPendingStudents();
+      if (request !== queueRequest.current) return;
       setPending(result);
       setListError('');
     } catch (error) {
-      setListError(apiMessage(error));
+      if (request === queueRequest.current) setListError(apiMessage(error));
     } finally {
-      setLoading(false);
+      if (request === queueRequest.current) setLoading(false);
     }
   }, []);
+  /** After an approval or rejection, a load that started earlier may still list that student, so it is dropped. */
+  const removeDecided = (id: string) => {
+    queueRequest.current += 1;
+    setLoading(false);
+    setPending((current) => current.filter((student) => student.id !== id));
+  };
 
   useEffect(() => {
     void refresh();
@@ -65,7 +75,7 @@ export default function AdminRegistrations() {
     try {
       await approveStudent(id, approval);
       setReviewing(null);
-      setPending((current) => current.filter((student) => student.id !== id));
+      removeDecided(id);
     } catch (error) {
       setActionError(apiMessage(error));
     } finally {
@@ -78,7 +88,7 @@ export default function AdminRegistrations() {
     setBusy({ id, action: 'reject' });
     try {
       await rejectStudent(id);
-      setPending((current) => current.filter((student) => student.id !== id));
+      removeDecided(id);
       setConfirmingId(null);
     } catch (error) {
       setActionError(apiMessage(error));
