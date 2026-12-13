@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { PendingRegistration, SelfProfileEditor } from '../features/student-signup';
 import { useTheme } from '../hooks/useTheme';
 import ThemeToggleButton from '../components/ThemeToggleButton';
@@ -16,6 +17,10 @@ export default function PendingApproval({ user, status, onLogout }: Props) {
   const tone = avatarTone(user.id, 0);
   const firstName = user.name.split(' ')[0] || user.name;
   const rejected = status === 'REJECTED';
+  // A profile save can change the registration (contract 10) and the registration panel can change what the profile
+  // warns about, so either one asks both to read the status again.
+  const [statusKey, setStatusKey] = useState(0);
+  const refreshStatus = () => setStatusKey(key => key + 1);
 
   return (
     <div className="student-portal">
@@ -71,7 +76,10 @@ export default function PendingApproval({ user, status, onLogout }: Props) {
                 </p>
               </>
             )}
-            {!rejected && <><SelfProfileEditor pending /><PendingRegistration studentId={user.id} /></>}
+            {!rejected && <>
+              <SelfProfileEditor pending statusKey={statusKey} onSaved={refreshStatus} />
+              <PendingRegistration studentId={user.id} statusKey={statusKey} onChanged={refreshStatus} />
+            </>}
           </section>
         </div>
       </div>

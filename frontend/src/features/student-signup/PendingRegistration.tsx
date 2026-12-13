@@ -9,7 +9,7 @@ import { isMinor } from './profileFormModel';
 import { pendingFaceSetup, type FaceSetup } from './signupConsentModel';
 
 const STATUS: Record<FaceSetup | 'UNKNOWN', string> = {
-  NONE: 'Manual attendance selected. Your registration does not need face photos.',
+  NONE: 'Your registration uses manual attendance and does not need face photos.',
   AWAITING_GUARDIAN: 'Waiting for your main guardian. Send them the guardian email: in it they give permission for this '
     + 'signup and decide on face attendance. You can take your face photos here after they agree. No email is sent '
     + 'until you ask for it.',
@@ -24,8 +24,16 @@ const CAPTURE_LABEL: Partial<Record<FaceSetup, string>> = {
   READY_TO_CAPTURE: 'Take face photos', PHOTOS_PENDING: 'Replace face photos', PHOTOS_EXPIRED: 'Take face photos again',
 };
 
+interface Props {
+  readonly studentId: string;
+  /** Changes when the profile was saved, so a new main guardian's effect on the registration is read again. */
+  readonly statusKey?: number;
+  /** Called after this panel changed the registration; the page then refreshes every reader of it. */
+  readonly onChanged?: () => void;
+}
+
 /** The pending student's attendance path (contracts 4–6): status, their own capture, and switching to manual. */
-export default function PendingRegistration({ studentId }: { readonly studentId: string }) {
+export default function PendingRegistration({ studentId, statusKey = 0, onChanged }: Props) {
   const [summary, setSummary] = useState<RegistrationAttendanceSummary | null>(null);
   const [minor, setMinor] = useState<boolean | null>(null);
   // A claimed account can keep a verified main guardian who still has to agree to face attendance for this signup.
@@ -42,10 +50,13 @@ export default function PendingRegistration({ studentId }: { readonly studentId:
       .then(([value, profile]) => {
         if (cancelled) return;
         setSummary(value); setMinor(isMinor(profile.dateOfBirth)); setGuardianVerified(!!mainGuardian(profile)?.emailVerifiedAt);
+        // A saved main guardian change can end the face path while the camera is open.
+        if (value.captureAllowed !== true) setCapturing(false);
       })
       .catch(failure => { if (!cancelled) setError(apiMessage(failure)); });
     return () => { cancelled = true; };
-  }, [studentId, load]);
+  }, [studentId, load, statusKey]);
+  const refresh = () => { if (onChanged) onChanged(); else setLoad(count => count + 1); };
   const setup = summary ? pendingFaceSetup(summary) : null;
   const captureLabel = setup && setup !== 'UNKNOWN' && summary?.captureAllowed ? CAPTURE_LABEL[setup] : undefined;
   const faceSelected = setup !== null && setup !== 'NONE' && setup !== 'UNKNOWN';
@@ -61,14 +72,14 @@ export default function PendingRegistration({ studentId }: { readonly studentId:
 
   async function useManual() {
     setBusy(true); setError(''); setMessage('');
-    try { await chooseManualAttendance(studentId); setCapturing(false); setMessage('Manual attendance selected.'); setLoad(count => count + 1); }
+    try { await chooseManualAttendance(studentId); setCapturing(false); setMessage('Manual attendance selected.'); refresh(); }
     catch (failure) { setError(apiMessage(failure)); }
     finally { setBusy(false); }
   }
 
   if (capturing && minor !== null) return <PendingFaceCapture studentId={studentId} minor={minor}
     onCancel={() => setCapturing(false)}
-    onSubmitted={() => { setCapturing(false); setMessage('Photos sent. The school checks them with your registration.'); setLoad(count => count + 1); }} />;
+    onSubmitted={() => { setCapturing(false); setMessage('Photos sent. The school checks them with your registration.'); refresh(); }} />;
 
   return <div className="pending-registration">
     {!summary && !error && <p role="status">Checking your registration…</p>}

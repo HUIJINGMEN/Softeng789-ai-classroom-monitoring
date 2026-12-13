@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import ContactPolicyContent from '../../components/auth/ContactPolicyContent';
 import { apiMessage } from '../../lib/apiClient';
+import { getRegistrationAttendance } from '../../lib/studentApi';
 import { useWorkflowCapabilities } from '../../lib/workflowCapabilities';
 import GuardianListFields from './GuardianListFields';
 import ProfileFields from './ProfileFields';
@@ -11,6 +12,7 @@ import {
 import {
   contactPolicyNeeded, isMinor, mainGuardianReset, profileIssue, studentIdLabel, type GuardianDraft, type ProfileDraft,
 } from './profileFormModel';
+import { pendingFaceSetup, type FaceSetup } from './signupConsentModel';
 import { guardianCheckLabels } from './signupReviewModel';
 
 /** Guardians loaded from the server keep their editor key, so edits can be compared with what was saved. */
@@ -34,7 +36,47 @@ export function mainGuardianNotice(main: GuardianView | null, draft: ProfileDraf
   return '';
 }
 
-export default function SelfProfileEditor({ pending = false }: { readonly pending?: boolean }) {
+/** Face setups that exist only after the main guardian agreed, so they count as the guardian having acted. */
+const GUARDIAN_ACTED_SETUPS: readonly string[] = ['READY_TO_CAPTURE', 'PHOTOS_PENDING', 'PHOTOS_EXPIRED'];
+
+export type MainGuardianFaceImpact = 'NONE' | 'KEEPS' | 'ENDS' | 'MAY_END';
+
+/**
+ * Contract 10: a pending minor on the face path who replaces the main guardian's email, name or relationship keeps
+ * their own face consent only while that guardian has not acted. Once the guardian verified, agreed or photos are
+ * waiting, the save ends face consent for this signup for good. `setup` is null outside a pending registration and
+ * UNKNOWN while its status is loading or could not be read.
+ */
+export function mainGuardianFaceImpact(main: GuardianView | null, draft: ProfileDraft, minor: boolean,
+  setup: FaceSetup | 'UNKNOWN' | null): MainGuardianFaceImpact {
+  if (!main || !minor || setup === null || setup === 'NONE') return 'NONE';
+  if (mainGuardianReset(main, draft.guardians[0]) === 'none') return 'NONE';
+  const acted = !!main.emailVerifiedAt || !!main.signupConsentedAt || GUARDIAN_ACTED_SETUPS.includes(setup);
+  if (setup === 'UNKNOWN') return acted ? 'MAY_END' : 'NONE';
+  return acted ? 'ENDS' : 'KEEPS';
+}
+
+const FACE_IMPACT_TEXT: Record<Exclude<MainGuardianFaceImpact, 'NONE'>, string> = {
+  KEEPS: 'Your own face consent for this signup stays, because your main guardian has not responded yet. They need '
+    + 'the new verification email to agree before you can take face photos.',
+  ENDS: 'Your main guardian has already responded to this signup. Saving a new email, name or relationship for them '
+    + 'permanently ends your face consent for this signup, deletes any face photos waiting for the school and switches '
+    + 'your registration to manual attendance. Face attendance cannot be turned back on before approval; you can ask '
+    + 'about it after approval.',
+  MAY_END: 'Your face attendance status could not be read. If your signup uses face attendance, saving a new email, '
+    + 'name or relationship for your main guardian permanently ends your face consent for this signup, deletes any face '
+    + 'photos waiting for the school and switches your registration to manual attendance.',
+};
+
+interface Props {
+  readonly pending?: boolean;
+  /** Changes when the pending registration changed elsewhere on the page, so the face status is read again. */
+  readonly statusKey?: number;
+  /** Called after a save, so the page can read the registration status again. */
+  readonly onSaved?: () => void;
+}
+
+export default function SelfProfileEditor({ pending = false, statusKey = 0, onSaved }: Props) {
   const [saved, setSaved] = useState<SelfProfile | null>(null);
   const [draft, setDraft] = useState<ProfileDraft | null>(null);
   const [error, setError] = useState('');
@@ -42,6 +84,9 @@ export default function SelfProfileEditor({ pending = false }: { readonly pendin
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
   const [policyAccepted, setPolicyAccepted] = useState(false);
+  const [faceSetup, setFaceSetup] = useState<FaceSetup | 'UNKNOWN' | null>(pending ? 'UNKNOWN' : null);
+  // The acknowledgement covers the exact main guardian draft it was given for.
+  const [faceLossAckFor, setFaceLossAckFor] = useState<string | null>(null);
   const active = useRef(true);
   const submitting = useRef(false);
   const availability = useWorkflowCapabilities();
@@ -49,12 +94,31 @@ export default function SelfProfileEditor({ pending = false }: { readonly pendin
     active.current = true;
     let cancelled = false;
     getSelfProfile().then(value => {
-      if (!cancelled) { setSaved(value); setDraft(profileDraft(value)); setPolicyAccepted(false); setError(''); }
+      if (!cancelled) {
+        setSaved(value); setDraft(profileDraft(value)); setPolicyAccepted(false); setFaceLossAckFor(null); setError('');
+      }
     }).catch(failure => { if (!cancelled) setError(apiMessage(failure)); });
     return () => { cancelled = true; active.current = false; };
   }, [reload]);
+  const studentId = saved?.id;
+  const savedVersion = saved?.version;
+  useEffect(() => {
+    if (!pending || !studentId) return;
+    let cancelled = false;
+    getRegistrationAttendance(studentId)
+      .then(summary => { if (!cancelled) setFaceSetup(pendingFaceSetup(summary)); })
+      // The registration panel shows the failure; here an unread status keeps the conditional face warning.
+      .catch(() => { if (!cancelled) setFaceSetup('UNKNOWN'); });
+    return () => { cancelled = true; };
+  }, [pending, studentId, savedVersion, reload, statusKey]);
   const dirty = !!saved && !!draft && JSON.stringify(profileDraft(saved)) !== JSON.stringify(draft);
   const policyNeeded = !!saved && !!draft && contactPolicyNeeded(sortedGuardians(saved), draft.guardians);
+  const main = saved ? mainGuardian(saved) : null;
+  const minor = isMinor(saved?.dateOfBirth);
+  const faceImpact = draft && pending ? mainGuardianFaceImpact(main, draft, minor, faceSetup) : 'NONE';
+  const faceLossKey = draft ? JSON.stringify(draft.guardians[0] ?? null) : '';
+  const faceLossNeedsAck = faceImpact === 'ENDS' || faceImpact === 'MAY_END';
+  const faceLossAcknowledged = faceLossAckFor === faceLossKey;
   const run = async (action: () => Promise<void>) => {
     if (submitting.current) return;
     submitting.current = true; setBusy(true); setError(''); setMessage('');
@@ -67,9 +131,15 @@ export default function SelfProfileEditor({ pending = false }: { readonly pendin
     const issue = profileIssue(draft, { requireBirth: pending, loginEmail: saved.loginEmail });
     if (issue) { setError(issue); return; }
     if (policyNeeded && !policyAccepted) { setError('Accept the contact information policy to save new guardian details.'); return; }
+    if (faceLossNeedsAck && !faceLossAcknowledged) {
+      setError('Confirm that you understand this change ends face attendance for this signup.'); return;
+    }
     void run(async () => {
       const value = await saveSelfProfile(saved.version, draft, policyNeeded);
-      if (active.current) { setSaved(value); setDraft(profileDraft(value)); setPolicyAccepted(false); setMessage('Profile saved.'); }
+      if (!active.current) return;
+      setSaved(value); setDraft(profileDraft(value)); setPolicyAccepted(false); setFaceLossAckFor(null);
+      setMessage('Profile saved.');
+      onSaved?.();
     });
   };
   const send = (purpose: VerificationPurpose) => void run(async () => {
@@ -79,9 +149,7 @@ export default function SelfProfileEditor({ pending = false }: { readonly pendin
   const savedById = saved ? savedGuardianById(saved) : new Map<string, GuardianView>();
   const needsCompletion = (guardian: GuardianDraft) =>
     !!savedById.get(guardian.id)?.needsCompletion && (!guardian.name.trim() || !guardian.relationship.trim());
-  const main = saved ? mainGuardian(saved) : null;
   const mainChecks = main ? guardianCheckLabels(main) : null;
-  const minor = isMinor(saved?.dateOfBirth);
   const notice = draft ? mainGuardianNotice(main, draft, minor) : '';
   const emailAvailable = !!availability.capabilities?.accountEmail;
   return <section className="self-profile-editor">
@@ -100,6 +168,14 @@ export default function SelfProfileEditor({ pending = false }: { readonly pendin
           <GuardianListFields guardians={draft.guardians} needsCompletion={needsCompletion}
             onChange={guardians => setDraft({ ...draft, guardians })} />
           {notice && <p className="signup-guardian__prompt">{notice}</p>}
+          {faceImpact !== 'NONE' && <p className="signup-guardian__prompt">
+            {faceLossNeedsAck ? <strong>{FACE_IMPACT_TEXT[faceImpact]}</strong> : FACE_IMPACT_TEXT[faceImpact]}</p>}
+          {faceLossNeedsAck && <label className="self-profile-check">
+            <input type="checkbox" name="faceLossAcknowledged" checked={faceLossAcknowledged}
+              onChange={event => setFaceLossAckFor(event.target.checked ? faceLossKey : null)} />
+            <span>I understand that saving ends face attendance for this signup and deletes any face photos waiting for
+              the school.</span>
+          </label>}
           {policyNeeded && <div className="self-profile-policy">
             <label className="self-profile-check">
               <input type="checkbox" checked={policyAccepted} onChange={event => setPolicyAccepted(event.target.checked)} />

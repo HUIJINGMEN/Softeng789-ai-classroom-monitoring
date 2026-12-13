@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const { buildSync } = require('esbuild');
 const vm = require('node:vm');
 const path = require('node:path');
+const fs = require('node:fs');
 
 function load(file, mocks = {}) {
   const code = buildSync({ entryPoints: [path.join(__dirname, '../src/features/student-signup', file)], bundle: true,
@@ -290,16 +291,19 @@ function editorHarness({ request } = {}) {
   const editor = load('SelfProfileEditor.tsx', { react, 'react/jsx-runtime': jsx,
     '../../lib/apiClient': { apiMessage: String, request: request ?? (() => { throw Error('Unexpected API call'); }) },
     '../../lib/workflowCapabilities': { useWorkflowCapabilities: () => ({ capabilities: { accountEmail: true } }) },
+    '../../lib/studentApi': { getRegistrationAttendance() { throw Error('Unexpected API call'); } },
   });
-  // State order: saved, draft, error, message, busy, reload, policyAccepted.
-  const render = (saved, pending, draftValue = api.profileDraft(saved), policyAccepted = false) => {
-    values.splice(0, values.length, saved, draftValue, '', '', false, 0, policyAccepted);
+  // State order: saved, draft, error, message, busy, reload, policyAccepted, faceSetup, faceLossAckFor.
+  const render = (saved, pending, draftValue = api.profileDraft(saved), policyAccepted = false, extra = {}) => {
+    values.splice(0, values.length, saved, draftValue, '', '', false, 0, policyAccepted,
+      'faceSetup' in extra ? extra.faceSetup : (pending ? 'UNKNOWN' : null), extra.faceLossAckFor ?? null);
     cursor = 0; sets.length = 0;
-    return editor.default({ pending });
+    return editor.default({ pending, onSaved: extra.onSaved });
   };
-  return Object.assign(render, { sets, notice: editor.mainGuardianNotice });
+  return Object.assign(render, { sets, notice: editor.mainGuardianNotice, faceImpact: editor.mainGuardianFaceImpact });
 }
 const ERROR_STATE = 2;
+const FACE_ACK_STATE = 8;
 const submit = view => nodes(view).find(node => node.type === 'form').props.onSubmit({ preventDefault() {} });
 const policyBox = view => nodes(view).find(node => node.type === 'input' && node.props.type === 'checkbox');
 const withGuardians = (profile, guardians) => ({ ...api.profileDraft(profile), guardians });
@@ -401,6 +405,74 @@ test('the editor names only the checks a save would clear, and the verification 
   assert.equal(notice(unverified, draftWith({ phone: '021 999 0000' }), true), '', 'a phone change keeps the revision');
   assert.equal(notice(verifiedMain, draftWith({ phone: '021 999 0000' }), true), '');
   assert.equal(notice(null, draftWith({}), true), '');
+});
+
+test('contract 10: a pending minor keeps face consent for a guardian correction only until the guardian acts', () => {
+  const { faceImpact } = editorHarness();
+  const profile = selfProfile();
+  const draftWith = overrides => withGuardians(profile, [{ ...api.profileDraft(profile).guardians[0], ...overrides }]);
+  const unverified = { ...verifiedMain, emailVerifiedAt: null, signupConsentedAt: null, relationshipConfirmedAt: null };
+  const email = draftWith({ email: 'new@example.test' });
+  const name = draftWith({ name: 'Pat Smith' });
+  assert.equal(faceImpact(unverified, email, true, 'AWAITING_GUARDIAN'), 'KEEPS', 'a typo fixed before the guardian acts');
+  assert.equal(faceImpact(unverified, draftWith({ relationship: 'Aunt' }), true, 'AWAITING_GUARDIAN'), 'KEEPS');
+  assert.equal(faceImpact(verifiedMain, email, true, 'AWAITING_GUARDIAN'), 'ENDS', 'a claim that kept a verified guardian');
+  assert.equal(faceImpact(verifiedMain, name, true, 'READY_TO_CAPTURE'), 'ENDS', 'a name change after the guardian agreed');
+  assert.equal(faceImpact({ ...unverified, signupConsentedAt: 'now' }, name, true, 'AWAITING_GUARDIAN'), 'ENDS');
+  assert.equal(faceImpact(unverified, email, true, 'PHOTOS_PENDING'), 'ENDS', 'waiting photos mean the guardian agreed');
+  assert.equal(faceImpact(verifiedMain, email, true, 'UNKNOWN'), 'MAY_END', 'an unread status still warns');
+  assert.equal(faceImpact(unverified, email, true, 'UNKNOWN'), 'NONE');
+  assert.equal(faceImpact(verifiedMain, draftWith({ phone: '021 999 0000' }), true, 'READY_TO_CAPTURE'), 'NONE',
+    'a phone change keeps the revision');
+  assert.equal(faceImpact(verifiedMain, email, true, 'NONE'), 'NONE', 'manual attendance has no face consent to lose');
+  assert.equal(faceImpact(verifiedMain, email, true, null), 'NONE', 'not a pending registration');
+  assert.equal(faceImpact(verifiedMain, email, false, 'READY_TO_CAPTURE'), 'NONE', 'adults');
+  assert.equal(faceImpact(null, email, true, 'READY_TO_CAPTURE'), 'NONE');
+});
+
+test('the editor warns before a save ends face attendance and saves only after the student acknowledges it', async () => {
+  const flush = async () => { for (let i = 0; i < 4; i++) await new Promise(resolve => setImmediate(resolve)); };
+  const calls = []; const saves = [];
+  const render = editorHarness({ request: async route => { calls.push(route); return selfProfile(); } });
+  const saved = selfProfile();
+  const changed = withGuardians(saved, [{ ...api.profileDraft(saved).guardians[0], name: 'Pat Smith' }]);
+  const onSaved = () => saves.push('saved');
+  let view = render(saved, true, changed, false, { faceSetup: 'READY_TO_CAPTURE', onSaved });
+  const ack = () => nodes(view).find(node => node.type === 'input' && node.props.name === 'faceLossAcknowledged');
+  assert.match(text(view), /permanently ends your face consent for this signup, deletes any face photos waiting for the school/);
+  assert.ok(ack(), 'the acknowledgement checkbox appears');
+  submit(view);
+  assert.deepEqual(render.sets.find(([index]) => index === ERROR_STATE),
+    [ERROR_STATE, 'Confirm that you understand this change ends face attendance for this signup.']);
+  assert.equal(calls.length, 0);
+  ack().props.onChange({ target: { checked: true } });
+  const ackKey = render.sets.find(([index]) => index === FACE_ACK_STATE)[1];
+  const other = withGuardians(saved, [{ ...api.profileDraft(saved).guardians[0], name: 'Pat Jones' }]);
+  view = render(saved, true, other, false, { faceSetup: 'READY_TO_CAPTURE', faceLossAckFor: ackKey });
+  assert.equal(ack().props.checked, false, 'a different main guardian draft needs a new acknowledgement');
+  view = render(saved, true, changed, false, { faceSetup: 'READY_TO_CAPTURE', faceLossAckFor: ackKey, onSaved });
+  assert.equal(ack().props.checked, true);
+  submit(view);
+  await flush();
+  assert.deepEqual(calls, ['/api/auth/signup/profile']);
+  assert.deepEqual(saves, ['saved'], 'the page reads the registration status again after the save');
+  // An unread status warns conditionally and still asks for the acknowledgement.
+  view = render(saved, true, changed, false, { faceSetup: 'UNKNOWN' });
+  assert.match(text(view), /could not be read\. If your signup uses face attendance/);
+  assert.ok(ack());
+  // A correction before the guardian acts keeps face consent, so there is nothing to acknowledge.
+  const unverified = { ...verifiedMain, emailVerifiedAt: null, signupConsentedAt: null, relationshipConfirmedAt: null };
+  const waiting = selfProfile({ guardians: [unverified] });
+  const fixed = withGuardians(waiting, [{ ...api.profileDraft(waiting).guardians[0], email: 'fixed@example.test' }]);
+  view = render(waiting, true, fixed, false, { faceSetup: 'AWAITING_GUARDIAN' });
+  assert.match(text(view), /Your own face consent for this signup stays, because your main guardian has not responded yet/);
+  assert.match(text(view), /A verification email already sent to the main guardian stops working/);
+  assert.equal(ack(), undefined);
+  view = render(saved, true, changed, false, { faceSetup: 'NONE' });
+  assert.doesNotMatch(text(view), /face consent for this signup/, 'manual attendance has nothing to lose');
+  assert.equal(ack(), undefined);
+  view = render(saved, false, changed);
+  assert.doesNotMatch(text(view), /face consent for this signup/, 'an approved profile is not a pending registration');
 });
 
 test('a new main guardian email needs the contact policy before the approved profile is saved', async () => {
@@ -830,7 +902,7 @@ test('the approval photo state follows the latest review: removed, expired or ne
   assert.equal(consent.reviewedFaceSetup('AWAITING_GUARDIAN', null), 'AWAITING_GUARDIAN');
 });
 
-function pendingRegistration(summary, guardianVerified, accountEmail = true) {
+function pendingRegistration(summary, guardianVerified, accountEmail = true, manualCalls = []) {
   const state = []; let cursor = 0; const effects = new Map(); const requests = [];
   const react = { ...require('react'),
     useState(initial) { const index = cursor++; if (!(index in state)) state[index] = initial;
@@ -838,18 +910,52 @@ function pendingRegistration(summary, guardianVerified, accountEmail = true) {
     useEffect(callback, deps) { const index = cursor++; const key = JSON.stringify(deps);
       if (effects.get(index) !== key) { effects.set(index, key); callback(); } },
   };
-  const profile = selfProfile({ guardians: [{ ...verifiedMain, emailVerifiedAt: guardianVerified ? 'now' : null }] });
+  const read = value => (typeof value === 'function' ? value() : value);
+  const profile = () => selfProfile({ guardians: [{ ...verifiedMain, emailVerifiedAt: read(guardianVerified) ? 'now' : null }] });
   const Pending = load('PendingRegistration.tsx', {
     react, 'react/jsx-runtime': jsx, './PendingFaceCapture': 'PendingFaceCapture',
     '../../lib/apiClient': { apiMessage: error => error.message },
     '../../lib/workflowCapabilities': { useWorkflowCapabilities: () => ({ capabilities: { accountEmail }, error: '' }) },
-    '../../lib/studentApi': { getRegistrationAttendance: async () => summary, chooseManualAttendance: async () => {} },
-    './profileApi': { getSelfProfile: async () => profile, mainGuardian: api.mainGuardian,
+    '../../lib/studentApi': { getRegistrationAttendance: async () => read(summary),
+      chooseManualAttendance: async id => { manualCalls.push(id); } },
+    './profileApi': { getSelfProfile: async () => profile(), mainGuardian: api.mainGuardian,
       requestContactVerification: async purpose => { requests.push(purpose); } },
   }).default;
-  const render = () => { cursor = 0; return Pending({ studentId: 'student-1' }); };
+  const render = (props = {}) => { cursor = 0; return Pending({ studentId: 'student-1', ...props }); };
   return { render, requests };
 }
+
+test('a saved main guardian change makes the pending panel read the registration again and close an open camera', async () => {
+  let current = { attendanceMode: 'FACE_LATER', faceReviewState: 'PENDING', captureAllowed: true, faceSetup: 'READY_TO_CAPTURE' };
+  let verified = true;
+  const manualCalls = []; const changes = [];
+  const onChanged = () => changes.push('changed');
+  const h = pendingRegistration(() => current, () => verified, true, manualCalls);
+  h.render({ onChanged }); await settle();
+  nodes(h.render({ onChanged })).find(node => node.type === 'button' && node.props.children === 'Take face photos').props.onClick();
+  assert.equal(h.render({ onChanged }).type, 'PendingFaceCapture');
+  // The guardian had acted, so the server ended face consent when the profile was saved (contract 10).
+  current = { attendanceMode: 'MANUAL', faceReviewState: 'NOT_REQUESTED', captureAllowed: false, faceSetup: 'NONE' };
+  verified = false;
+  h.render({ statusKey: 1, onChanged }); await settle();
+  let view = h.render({ statusKey: 1, onChanged });
+  assert.notEqual(view.type, 'PendingFaceCapture', 'the camera closes once capture is no longer allowed');
+  assert.ok(text(view).includes('Your registration uses manual attendance and does not need face photos.'));
+  // A correction before the guardian acted keeps the face path, waiting for the new guardian.
+  current = { attendanceMode: 'FACE_LATER', faceReviewState: 'PENDING', captureAllowed: false, faceSetup: 'AWAITING_GUARDIAN' };
+  h.render({ statusKey: 2, onChanged }); await settle();
+  view = h.render({ statusKey: 2, onChanged });
+  assert.ok(text(view).includes('Waiting for your main guardian.'));
+  assert.ok(text(view).includes('Send main guardian verification'), 'the new guardian is emailed from the profile');
+  // A change made here asks the page to refresh every reader of the registration.
+  nodes(view).find(node => node.type === 'button' && node.props.children === 'Use manual attendance').props.onClick();
+  await settle();
+  assert.deepEqual(manualCalls, ['student-1']);
+  assert.deepEqual(changes, ['changed']);
+  const page = fs.readFileSync(path.join(__dirname, '../src/pages/PendingApproval.tsx'), 'utf8');
+  assert.match(page, /<SelfProfileEditor pending statusKey=\{statusKey\} onSaved=\{refreshStatus\} \/>/);
+  assert.match(page, /<PendingRegistration studentId=\{user\.id\} statusKey=\{statusKey\} onChanged=\{refreshStatus\} \/>/);
+});
 
 test('a minor waiting for a verified guardian can ask for the face consent email; nothing is sent automatically', async () => {
   const waiting = { attendanceMode: 'FACE_LATER', faceReviewState: 'PENDING', captureAllowed: false, faceSetup: 'AWAITING_GUARDIAN' };
