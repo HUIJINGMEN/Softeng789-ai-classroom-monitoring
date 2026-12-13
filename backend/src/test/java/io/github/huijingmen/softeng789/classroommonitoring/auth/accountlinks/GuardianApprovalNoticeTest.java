@@ -4,6 +4,7 @@ import io.github.huijingmen.softeng789.classroommonitoring.entity.*;
 import io.github.huijingmen.softeng789.classroommonitoring.repository.StudentGuardianRepository;
 import java.time.LocalDate;
 import java.util.*;
+import java.util.concurrent.*;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
@@ -24,9 +25,12 @@ class GuardianApprovalNoticeTest {
     @Configuration static class Config {
         @Bean StudentGuardianRepository guardians() { return mock(StudentGuardianRepository.class); }
         @Bean JavaMailSender sender() { return mock(JavaMailSender.class); }
+        @Bean(destroyMethod="shutdown") ExecutorService applicationTaskExecutor() {
+            return Executors.newSingleThreadExecutor();
+        }
         @Bean GuardianApprovalNotice notices(StudentGuardianRepository guardians,ApplicationEventPublisher events,
-                org.springframework.beans.factory.ObjectProvider<JavaMailSender> senders) {
-            return new GuardianApprovalNotice(guardians,events,senders,"smtp","school@example.test");
+                org.springframework.beans.factory.ObjectProvider<JavaMailSender> senders, ExecutorService executor) {
+            return new GuardianApprovalNotice(guardians,events,senders,executor,"smtp","school@example.test");
         }
         @Bean TransactionalEventListenerFactory eventListenerFactory() { return new TransactionalEventListenerFactory(); }
         @Bean PlatformTransactionManager manager() { return new AbstractPlatformTransactionManager() {
@@ -40,7 +44,11 @@ class GuardianApprovalNoticeTest {
     @Autowired StudentGuardianRepository guardians;
     @Autowired JavaMailSender sender;
     @Autowired PlatformTransactionManager manager;
+    @Autowired ExecutorService executor;
     Student student;
+    private void drain() throws Exception {
+        executor.submit(() -> {}).get(5,TimeUnit.SECONDS);
+    }
     @BeforeEach void setup() {
         reset(guardians,sender);student=new Student();
         org.springframework.test.util.ReflectionTestUtils.setField(student,"id",UUID.randomUUID());student.setFirstName("Sample");student.setLastName("Student");
@@ -50,10 +58,11 @@ class GuardianApprovalNoticeTest {
         g.verify(StudentSignupProfiles.GUARDIAN_NOTICE);
         when(guardians.findByStudentIdAndPosition(student.getId(), (short) 1)).thenReturn(Optional.of(g));
     }
-    @Test void sendsOneMinimalNoLinkNoticeOnlyAfterCommit() {
+    @Test void sendsOneMinimalNoLinkNoticeOnlyAfterCommit() throws Exception {
         new TransactionTemplate(manager).executeWithoutResult(s -> {
             notices.approved(student,true);verifyNoInteractions(sender);
         });
+        drain();
         var message=ArgumentCaptor.forClass(SimpleMailMessage.class);
         verify(sender).send(message.capture());
         assertThat(message.getValue().getTo()).containsExactly("guardian@example.test");
@@ -62,23 +71,44 @@ class GuardianApprovalNoticeTest {
         assertThat(new GuardianApprovalNotice.Notice("guardian@example.test","Sample Student",true).toString())
             .doesNotContain("guardian@example.test","Sample Student");
     }
-    @Test void rollbackAndCallsWithoutTransactionNeverSend() {
-        new TransactionTemplate(manager).executeWithoutResult(s -> {notices.approved(student,true);s.setRollbackOnly();});
-        notices.approved(student,true);verifyNoInteractions(sender);
+    @Test void slowSmtpDoesNotBlockApprovalOrRunInTheTransactionThread() throws Exception {
+        var started=new CountDownLatch(1);
+        var release=new CountDownLatch(1);
+        doAnswer(call -> {
+            started.countDown();
+            release.await();
+            return null;
+        }).when(sender).send(any(SimpleMailMessage.class));
+        var approval=CompletableFuture.runAsync(() ->
+            new TransactionTemplate(manager).executeWithoutResult(s -> notices.approved(student,true)));
+        try {
+            assertThat(started.await(5,TimeUnit.SECONDS)).isTrue();
+            approval.get(5,TimeUnit.SECONDS);
+        } finally {
+            release.countDown();
+            drain();
+        }
+        verify(sender).send(any(SimpleMailMessage.class));
     }
-    @Test void adultAndUnverifiedGuardianNeverReceiveNotice() {
+    @Test void rollbackAndCallsWithoutTransactionNeverSend() throws Exception {
+        new TransactionTemplate(manager).executeWithoutResult(s -> {notices.approved(student,true);s.setRollbackOnly();});
+        notices.approved(student,true);drain();verifyNoInteractions(sender);
+    }
+    @Test void adultAndUnverifiedGuardianNeverReceiveNotice() throws Exception {
         student.setDateOfBirth(LocalDate.now().minusYears(22));
         new TransactionTemplate(manager).executeWithoutResult(s -> notices.approved(student,false));
         student.setDateOfBirth(LocalDate.now().minusYears(12));
         var unverified=new StudentGuardian(student.getId(), 1);unverified.replace("Guardian","Parent","guardian@example.test","020000000");
         when(guardians.findByStudentIdAndPosition(student.getId(), (short) 1)).thenReturn(Optional.of(unverified));
         new TransactionTemplate(manager).executeWithoutResult(s -> notices.approved(student,false));
+        drain();
         verifyNoInteractions(sender);
     }
-    @Test void uncertainTransportDoesNotUndoApprovalOrRetry() {
+    @Test void uncertainTransportDoesNotUndoApprovalOrRetry() throws Exception {
         doThrow(new MailSendException("Simulated uncertain transport")).when(sender).send(any(SimpleMailMessage.class));
         assertThatCode(() -> new TransactionTemplate(manager).executeWithoutResult(s -> notices.approved(student,false)))
             .doesNotThrowAnyException();
+        drain();
         verify(sender,times(1)).send(any(SimpleMailMessage.class));
     }
 }
