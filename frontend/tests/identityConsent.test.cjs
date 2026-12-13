@@ -346,9 +346,11 @@ test('the sign-in card offers the guardian withdrawal entry only when the page w
 });
 
 // ---- Auth page routing --------------------------------------------------------------------------------------
-const signupModel = load(bundle('features/student-signup/profileFormModel.ts'));
-const registrationModel = load(bundle('components/auth/studentRegistrationModel.ts', ['../../features/student-signup']),
-  { '../../features/student-signup': signupModel });
+const signupModel = { ...load(bundle('features/student-signup/profileFormModel.ts')),
+  ...load(bundle('features/student-signup/signupConsentModel.ts')) };
+const registrationModel = load(bundle('components/auth/studentRegistrationModel.ts',
+  ['../../features/student-signup', '../../features/legal-notices']), { '../../features/student-signup': signupModel,
+  '../../features/legal-notices': load(bundle('features/legal-notices/policyContent.ts')) });
 function authPage(props) {
   const h = hooks();
   const component = load(bundle('pages/AuthPage.tsx', [

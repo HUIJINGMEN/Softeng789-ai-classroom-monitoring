@@ -220,11 +220,14 @@ test('link inspection and request confirmation use semantic status output with p
 });
 
 // Pure models only: the signup feature's public index also carries components and API hooks.
-const signupModel = load(bundle('../student-signup/profileFormModel.ts'));
-const registrationModel = load(bundle('../../components/auth/studentRegistrationModel.ts', ['../../features/student-signup']),
-  { '../../features/student-signup': signupModel });
+const signupModel = { ...load(bundle('../student-signup/profileFormModel.ts')),
+  ...load(bundle('../student-signup/signupConsentModel.ts')) };
+const policyContent = load(bundle('../legal-notices/policyContent.ts'));
+const registrationModel = load(bundle('../../components/auth/studentRegistrationModel.ts',
+  ['../../features/student-signup', '../../features/legal-notices']),
+  { '../../features/student-signup': signupModel, '../../features/legal-notices': policyContent });
 
-function registrationPage(initialMode = 'register', registrationOptions) {
+function registrationPage(initialMode = 'register', registrationOptions, verification) {
   const state = []; let cursor = 0; const submitted = [];
   const effects = []; let mounted = false;
   const react = { ...require('react'), useEffect(fn) { if (registrationOptions && !mounted) effects.push(fn); },
@@ -247,7 +250,7 @@ function registrationPage(initialMode = 'register', registrationOptions) {
   const auth = { clearError() {}, error: '', busy: false,
     async registerStudent(payload, captures) { submitted.push({ payload, captures }); return true; } };
   return { render() {
-    cursor = 0; const element = component({ auth, initialMode });
+    cursor = 0; const element = component({ auth, initialMode, verification });
     mounted = true; effects.splice(0).forEach(fn => fn());
     return element;
   }, submitted };
@@ -258,6 +261,16 @@ const mainGuardian = { id: 'guardian-1', name: 'Pat Parent', relationship: 'Moth
 const studentProfile = (dateOfBirth, guardians = [mainGuardian]) =>
   ({ dateOfBirth, schoolName: 'Auckland Grammar', phone: '', contactEmail: '', address: '', guardians });
 
+const TERMS = { termsVersion: 'terms-v1', privacyVersion: 'privacy-v1' };
+const FACE_OPTIONS = { faceEnabled: true, noticeVersion: 'test-notice', ...TERMS };
+
+async function loadedPage(...args) {
+  const h = registrationPage(...args);
+  h.render();
+  for (let i = 0; i < 3; i++) await Promise.resolve();
+  return h;
+}
+
 function fillRegistration(h, dateOfBirth = '2000-01-01') {
   const details = h.render().props;
   details.onFullNameChange('New Student');
@@ -265,6 +278,7 @@ function fillRegistration(h, dateOfBirth = '2000-01-01') {
   details.onConfirmPasswordChange('strong-password');
   details.onProfileChange(studentProfile(dateOfBirth));
   details.onContactPolicyChange(true);
+  h.render().props.onTermsChange(true);
 }
 
 function fillFaceRegistration(h) {
@@ -273,20 +287,34 @@ function fillFaceRegistration(h) {
 }
 
 test('face registration stays blocked while the feature is unavailable', async () => {
-  const h = registrationPage();
+  const h = await loadedPage('register', { faceEnabled: false, noticeVersion: '', ...TERMS });
   fillFaceRegistration(h);
+  assert.deepEqual([...h.render().props.attendanceModes], ['FACE'], 'a new adult self-signup has no manual choice');
   await h.render().props.onSubmit({ preventDefault() {} });
   assert.equal(h.submitted.length, 0);
   assert.equal(h.render().type, 'RegisterForm');
   assert.match(h.render().props.errorMessage, /AI face registration is currently unavailable/);
 });
 
+test('no signup is sent until the current terms and privacy versions are loaded and accepted', async () => {
+  const h = registrationPage();
+  fillFaceRegistration(h);
+  await h.render().props.onSubmit({ preventDefault() {} });
+  assert.match(h.render().props.errorMessage, /current terms could not be loaded/);
+  const loaded = await loadedPage('register', FACE_OPTIONS);
+  fillFaceRegistration(loaded);
+  loaded.render().props.onTermsChange(false);
+  await loaded.render().props.onSubmit({ preventDefault() {} });
+  assert.match(loaded.render().props.errorMessage, /Terms of Use and the Privacy Statement/);
+  assert.equal(h.submitted.length + loaded.submitted.length, 0);
+});
+
 test('face registration requires the capture step, current consent and all seven captures', async () => {
-  const h = registrationPage('register', { faceEnabled: true, noticeVersion: 'test-notice' });
+  const h = registrationPage('register', FACE_OPTIONS);
   assert.equal('studentNumber' in h.render().props, false, 'the form never shows a Student ID before approval');
+  await Promise.resolve();
   fillFaceRegistration(h);
   assert.equal(h.render().props.minor, false);
-  await Promise.resolve();
   await h.render().props.onSubmit({ preventDefault() {} });
   assert.equal(h.render().type, 'FaceStep');
   assert.equal(h.submitted.length, 0);
@@ -311,22 +339,25 @@ test('face registration requires the capture step, current consent and all seven
   assert.equal(payload.consentGiven, true);
   assert.equal(payload.adultConfirmed, true);
   assert.equal(payload.noticeVersion, 'test-notice');
+  assert.equal(payload.termsVersion, 'terms-v1');
+  assert.equal(payload.privacyVersion, 'privacy-v1');
   assert.equal(payload.contactPolicyAccepted, true);
   assert.equal(payload.contactPolicyVersion, 'registration-guardian-contact-v1');
   assert.equal(payload.profile.dateOfBirth, '2000-01-01');
   assert.deepEqual(JSON.parse(JSON.stringify(payload.profile.guardians)), [{ name: 'Pat Parent', relationship: 'Mother',
     email: 'parent@example.test', phone: '+64 21 123 4567' }]);
-  // The server issues the Student ID on approval; signup neither types nor reserves one.
+  // The server issues the Student ID and the school sets Level and classes on approval.
   for (const key of ['studentNumber', 'studentNumberReservation', 'parentContacts', 'level', 'course', 'classOfferingIds'])
     assert.equal(key in payload, false, key);
   assert.equal(captures.length, 7);
 });
 
-test('a student under 18 submits manual attendance with no face consent, camera step or photos', async () => {
-  // Face registration is unavailable here: a minor's signup must not depend on it.
-  const h = registrationPage();
+test('with the minor face flag off, a student under 18 submits manual attendance with no consent or photos', async () => {
+  // Face registration is unavailable here too: a minor's manual signup must not depend on it.
+  const h = await loadedPage('register', { faceEnabled: false, noticeVersion: '', minorFaceEnabled: false, ...TERMS });
   fillRegistration(h, '2015-06-01');
   assert.equal(h.render().props.minor, true);
+  assert.deepEqual([...h.render().props.attendanceModes], ['MANUAL']);
   await h.render().props.onSubmit({ preventDefault() {} });
   assert.equal(h.render().type, 'RegisterForm', 'minors never reach the camera');
   assert.equal(h.render().props.errorMessage, '');
@@ -336,9 +367,53 @@ test('a student under 18 submits manual attendance with no face consent, camera 
   assert.equal(payload.consentGiven, false);
   assert.equal(payload.adultConfirmed, false);
   assert.equal('noticeVersion' in payload, false);
-  assert.equal(payload.contactPolicyVersion, 'registration-guardian-contact-v1');
+  assert.equal(payload.termsVersion, 'terms-v1');
   assert.equal(payload.profile.guardians[0].email, 'parent@example.test');
   assert.equal(captures.length, 0);
+});
+
+test('with the minor face flag on, a student under 18 consents under the minor notice and sends no photos', async () => {
+  const h = await loadedPage('register', { ...FACE_OPTIONS, minorFaceEnabled: true, minorNoticeVersion: 'minor-face-local-v1' });
+  fillRegistration(h, '2015-06-01');
+  assert.deepEqual([...h.render().props.attendanceModes], ['FACE_LATER']);
+  await h.render().props.onSubmit({ preventDefault() {} });
+  assert.match(h.render().props.errorMessage, /face-data notice for students under 18/);
+  assert.equal(h.submitted.length, 0);
+  h.render().props.onFaceConsentChange(true);
+  await h.render().props.onSubmit({ preventDefault() {} });
+  assert.equal(h.render().type, 'RegisterForm', 'photos come later, on the waiting page');
+  const { payload, captures } = h.submitted[0];
+  assert.equal(payload.attendanceMode, 'FACE_LATER');
+  assert.equal(payload.consentGiven, true);
+  assert.equal(payload.adultConfirmed, false);
+  assert.equal(payload.noticeVersion, 'minor-face-local-v1');
+  assert.equal(captures.length, 0);
+});
+
+test('face consent never carries over when the date of birth moves the student to another notice', async () => {
+  const h = await loadedPage('register', { ...FACE_OPTIONS, minorFaceEnabled: true, minorNoticeVersion: 'minor-face-local-v1' });
+  fillFaceRegistration(h);
+  assert.equal(h.render().props.faceConsent, true);
+  h.render().props.onProfileChange(studentProfile('2015-06-01'));
+  assert.equal(h.render().props.attendance, 'FACE_LATER');
+  assert.equal(h.render().props.faceConsent, false);
+});
+
+test('only a link that claims a school-created account offers manual attendance to an adult', async () => {
+  const claim = await loadedPage('register', FACE_OPTIONS,
+    { purpose: 'STUDENT_REGISTRATION', role: 'STUDENT', email: 'new@example.test', token: 'proof', existingAccount: true });
+  fillRegistration(claim);
+  assert.deepEqual([...claim.render().props.attendanceModes], ['FACE', 'MANUAL']);
+  claim.render().props.onAttendanceChange('MANUAL');
+  await claim.render().props.onSubmit({ preventDefault() {} });
+  assert.equal(claim.submitted.length, 1);
+  assert.equal(claim.submitted[0].payload.attendanceMode, 'MANUAL');
+  assert.equal(claim.submitted[0].payload.emailProof, 'proof');
+  assert.equal(claim.submitted[0].captures.length, 0);
+  const signup = await loadedPage('register', FACE_OPTIONS,
+    { purpose: 'STUDENT_REGISTRATION', role: 'STUDENT', email: 'new@example.test', token: 'proof' });
+  fillRegistration(signup);
+  assert.deepEqual([...signup.render().props.attendanceModes], ['FACE'], 'a missing existingAccount is a new signup');
 });
 
 test('student registration opens the original form directly while staff activation still verifies email', () => {
@@ -360,9 +435,8 @@ test('password recovery still requests a verified email link', () => {
 });
 
 test('registration requires a date of birth, a valid main guardian and both policies before opening the camera', async () => {
-  const h = registrationPage('register', { faceEnabled: true, noticeVersion: 'test-notice' });
+  const h = await loadedPage('register', FACE_OPTIONS);
   fillFaceRegistration(h);
-  await Promise.resolve();
   const submitWith = async profile => {
     h.render().props.onProfileChange(profile);
     await h.render().props.onSubmit({ preventDefault() {} });

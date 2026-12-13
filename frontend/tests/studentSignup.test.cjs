@@ -22,7 +22,7 @@ const jsx = require('react/jsx-runtime');
 
 const model = load('profileFormModel.ts');
 const api = load('profileApi.ts', { '../../lib/apiClient': { request() { throw Error('Unexpected API call'); } } });
-const reviewModel = load('signupReviewModel.ts');
+const consent = load('signupConsentModel.ts');
 const TODAY = '2026-12-08';
 
 const guardian = (overrides = {}) => ({
@@ -138,8 +138,8 @@ test('profile, verification and guardian-confirmation requests use the contract 
   assert.deepEqual(JSON.parse(calls[3].options.body), { revision: 'rev-1', method: 'IN_PERSON', relationshipConfirmed: true });
 });
 
-test('guardian screen never confirms on inspection and submits only explicit permission once', async () => {
-  const state = []; let cursor = 0; let sent = 0; let finish;
+function guardianVisit(details, options = { termsVersion: 'terms-v1', privacyVersion: 'privacy-v1' }) {
+  const state = []; let cursor = 0; const sent = []; let finish;
   const react = { ...require('react'),
     useState(initial) { const index = cursor++; if (!(index in state)) state[index] = initial;
       return [state[index], next => { state[index] = next; }]; },
@@ -148,68 +148,121 @@ test('guardian screen never confirms on inspection and submits only explicit per
   const component = load('../account-access/ContactVerification.tsx', {
     react, 'react/jsx-runtime': jsx,
     '../../lib/apiClient': { apiMessage: error => error.message },
-    './api': { confirmContact: async (token, permission, notice) => {
-      sent++; assert.equal(token, 'private-proof'); assert.equal(permission, true);
-      assert.equal(notice, 'guardian-signup-v1');
-      return new Promise(resolve => { finish = resolve; });
-    } },
+    '../legal-notices': { PolicyDialog: 'PolicyDialog', faceProvider: () => 'local', faceProviderFromNotice: () => 'local' },
+    '../student-signup': { policyVersions: consent.policyVersions },
+    './api': { confirmContact: async (...args) => { sent.push(args); return new Promise(resolve => { finish = resolve; }); } },
   }).default;
-  const render = () => { cursor = 0; return component({ token: 'private-proof',
-    details: { purpose: 'GUARDIAN_VERIFICATION', role: 'STUDENT', email: null, studentName: 'Sample Student' } }); };
-  let view = render();
-  assert.equal(sent, 0);
+  const render = () => { cursor = 0; return component({ token: 'private-proof', details, options }); };
+  const tick = (index, view = render()) => nodes(view).filter(node => node.type === 'input')[index].props.onChange({ target: { checked: true } });
+  return { render, sent, tick, finish: () => finish() };
+}
+const guardianLink = { purpose: 'GUARDIAN_VERIFICATION', role: 'STUDENT', email: null, studentName: 'Sample Student' };
+const submitButton = view => nodes(view).find(node => node.type === 'button' && node.props.type === 'submit');
+
+test('the guardian visit never confirms on inspection and needs attestation, permission and both policies', async () => {
+  const visit = guardianVisit(guardianLink);
+  let view = visit.render();
+  assert.equal(visit.sent.length, 0);
   assert.equal(text(view).includes('private-proof'), false);
-  assert.ok(text(view).includes('main parent or guardian'));
-  assert.equal(nodes(view).find(node => node.type === 'button').props.disabled, true);
-  await view.props.onSubmit({ preventDefault() {} });
-  assert.equal(sent, 0);
-  nodes(view).find(node => node.type === 'input').props.onChange({ target: { checked: true } });
-  const submitted = render().props.onSubmit({ preventDefault() {} });
-  await render().props.onSubmit({ preventDefault() {} });
-  assert.equal(sent, 1);
-  finish(); await submitted;
-  assert.ok(nodes(render()).some(node => node.props?.role === 'status'));
+  assert.ok(text(view).includes('main parent or legal guardian'));
+  assert.equal(submitButton(view).props.disabled, true);
+  for (const index of [0, 1]) visit.tick(index);
+  await visit.render().props.onSubmit({ preventDefault() {} });
+  assert.equal(visit.sent.length, 0, 'policies are still unaccepted');
+  visit.tick(2);
+  assert.equal(submitButton(visit.render()).props.disabled, false);
+  const submitted = visit.render().props.onSubmit({ preventDefault() {} });
+  await visit.render().props.onSubmit({ preventDefault() {} });
+  assert.equal(visit.sent.length, 1, 'a second submit while the first is pending sends nothing');
+  assert.deepEqual(plain(visit.sent[0]), ['private-proof', true, 'guardian-signup-v1',
+    { guardianAttested: true, termsVersion: 'terms-v1', privacyVersion: 'privacy-v1' }]);
+  visit.finish(); await submitted;
+  assert.ok(nodes(visit.render()).some(node => node.props?.role === 'status'));
 });
 
-test('a minor needs each main-guardian check, and other guardians never block approval', () => {
-  for (const [field, expected] of [
-    ['emailVerifiedAt', /email verification pending/],
-    ['signupConsentedAt', /signup permission pending/],
-    ['relationshipConfirmedAt', /relationship confirmation pending/],
-  ]) {
-    const status = reviewModel.signupReviewStatus(selfProfile({ guardians: [{ ...verifiedMain, [field]: null }] }), TODAY);
+test('without the current terms versions the guardian cannot accept or confirm', () => {
+  const visit = guardianVisit(guardianLink, null);
+  const view = visit.render();
+  assert.equal(nodes(view).filter(node => node.type === 'input')[2].props.disabled, true);
+  assert.equal(nodes(view).find(node => 'missing' in (node.props ?? {})).props.missing, true, 'the page says the terms are missing');
+  assert.equal(submitButton(view).props.disabled, true);
+});
+
+test('a face offer needs an explicit choice; declining still confirms the signup, consenting names the notice', async () => {
+  const offered = { ...guardianLink, faceConsentOffered: true, guardianFaceNoticeVersion: 'guardian-face-local-v1' };
+  for (const [choice, expected] of [[3, { faceConsent: true, faceNoticeVersion: 'guardian-face-local-v1' }], [4, { faceConsent: false }]]) {
+    const visit = guardianVisit(offered);
+    for (const index of [0, 1, 2]) visit.tick(index);
+    assert.equal(submitButton(visit.render()).props.disabled, true, 'no face choice yet');
+    nodes(visit.render()).filter(node => node.type === 'input')[choice].props.onChange();
+    const submitted = visit.render().props.onSubmit({ preventDefault() {} });
+    assert.deepEqual(plain(visit.sent[0][3]), { guardianAttested: true, termsVersion: 'terms-v1', privacyVersion: 'privacy-v1', ...expected });
+    visit.finish(); await submitted;
+    assert.ok(text(visit.render()).includes(choice === 3 ? 'face-data consent were recorded' : 'Your confirmation was recorded'));
+  }
+});
+
+test('the queue trusts only the server guardian summary; missing or unknown steps fail closed', () => {
+  assert.equal(consent.guardianCheckStatus(undefined).ready, false);
+  assert.match(consent.guardianCheckStatus(undefined).label, /unavailable/);
+  assert.equal(consent.guardianCheckStatus({ required: false, currentStep: 'DETAILS_REQUIRED' }).ready, true);
+  for (const [step, label] of [['DETAILS_REQUIRED', /details required/], ['EMAIL_PENDING', /email verification pending/],
+    ['SIGNUP_PERMISSION_PENDING', /signup permission pending/]]) {
+    const status = consent.guardianCheckStatus({ required: true, currentStep: step });
     assert.equal(status.ready, false);
-    assert.equal(status.minor, true);
-    assert.match(status.label, expected);
-    assert.equal(reviewModel.registrationReadiness({ attendanceMode: 'MANUAL' }, status).ready, false);
+    assert.match(status.label, label);
   }
-  assert.match(reviewModel.signupReviewStatus(selfProfile({ guardians: [] }), TODAY).label, /Main guardian details required/);
-  const ready = reviewModel.signupReviewStatus(selfProfile({ guardians: [migrated, verifiedMain] }), TODAY);
-  assert.equal(ready.ready, true);
-  assert.equal(reviewModel.registrationReadiness({ attendanceMode: 'MANUAL' }, ready).label, 'Ready for review');
-  const exempt = reviewModel.signupReviewStatus(selfProfile({ signupChecksRequired: false, guardians: [] }), TODAY);
-  assert.equal(exempt.ready, true);
+  assert.equal(consent.guardianCheckStatus({ required: true, currentStep: 'READY' }).ready, true);
+  assert.equal(consent.guardianCheckStatus({ required: true, currentStep: 'SOMETHING_NEW' }).ready, false);
 });
 
-test('an adult has no guardian condition: none recorded, unverified or unconfirmed are all ready', () => {
-  for (const guardians of [[], [{ ...verifiedMain, emailVerifiedAt: null, signupConsentedAt: null, relationshipConfirmedAt: null }], [migrated]]) {
-    const status = reviewModel.signupReviewStatus(selfProfile({ dateOfBirth: '2000-01-01', guardians }), TODAY);
-    assert.equal(status.ready, true);
-    assert.equal(status.minor, false);
-    assert.match(status.label, /Adult/);
-  }
+test('photos never block approval, but an unknown face setup or guardian step does', () => {
+  const guardianReady = { required: true, currentStep: 'READY' };
+  for (const faceSetup of ['NONE', 'AWAITING_GUARDIAN', 'READY_TO_CAPTURE', 'PHOTOS_PENDING', 'PHOTOS_EXPIRED'])
+    assert.equal(consent.approvalReadiness({ guardianCheck: guardianReady, faceSetup }).ready, true, faceSetup);
+  assert.equal(consent.approvalReadiness({ guardianCheck: guardianReady, faceSetup: 'NEW_STATE' }).ready, false);
+  assert.equal(consent.approvalReadiness({ guardianCheck: { required: true, currentStep: 'EMAIL_PENDING' }, faceSetup: 'NONE' }).ready, false);
+  assert.equal(consent.approvalReadiness({ faceSetup: 'NONE' }).ready, false, 'a missing guardian summary is not ready');
+  // An older response without faceSetup falls back to the registration mode.
+  assert.equal(consent.pendingFaceSetup({ attendanceMode: 'MANUAL' }), 'NONE');
+  assert.equal(consent.pendingFaceSetup({ attendanceMode: 'FACE', faceReviewState: 'PENDING' }), 'PHOTOS_PENDING');
+  assert.equal(consent.pendingFaceSetup({ attendanceMode: 'FACE', faceReviewState: 'APPROVED' }), 'UNKNOWN');
+  assert.equal(consent.pendingFaceSetup(null), 'UNKNOWN');
 });
 
-test('unknown guardian status, a minor using face and expired photos are never counted as ready', () => {
-  const face = { attendanceMode: 'FACE', faceReviewState: 'PENDING' };
-  assert.equal(reviewModel.registrationReadiness(face).ready, false);
-  assert.equal(reviewModel.registrationReadiness(face, reviewModel.unavailableSignup).ready, false);
-  const minor = reviewModel.signupReviewStatus(selfProfile(), TODAY);
-  assert.equal(minor.ready, true);
-  assert.equal(reviewModel.registrationReadiness(face, minor).ready, false);
-  const adult = reviewModel.signupReviewStatus(selfProfile({ dateOfBirth: '2000-01-01' }), TODAY);
-  assert.equal(reviewModel.registrationReadiness(face, adult).ready, true);
-  assert.equal(reviewModel.registrationReadiness({ ...face, faceReviewState: 'EXPIRED' }, adult).ready, false);
+test('one-step approval needs a level, a class, the guardian method and an explicit photo decision', () => {
+  const base = { identityConfirmed: true, level: 'LEVEL_2', classOfferingIds: ['c1'], guardianRequired: true,
+    guardianConfirmation: 'EMAIL_ATTESTATION', faceSetup: 'PHOTOS_PENDING', photoCount: 7, photoDecision: 'APPROVE', photoRevision: 'rev-7' };
+  assert.equal(consent.approvalIssue(base), '');
+  assert.match(consent.approvalIssue({ ...base, level: 'UNSET' }), /level/);
+  assert.match(consent.approvalIssue({ ...base, classOfferingIds: [] }), /class/);
+  assert.match(consent.approvalIssue({ ...base, guardianConfirmation: '' }), /guardian was confirmed/);
+  assert.equal(consent.approvalIssue({ ...base, guardianRequired: false, guardianConfirmation: '' }), '');
+  assert.match(consent.approvalIssue({ ...base, photoDecision: null }), /face photos/);
+  assert.match(consent.approvalIssue({ ...base, photoRevision: null }), /Reload/);
+  assert.match(consent.approvalIssue({ ...base, identityConfirmed: false }), /identity/);
+  assert.match(consent.approvalIssue({ ...base, faceSetup: 'UNKNOWN' }), /Refresh/);
+  assert.deepEqual(plain(consent.approvalRequest({ ...base, classOfferingIds: ['c1', 'c1', 'c2'] })), { identityConfirmed: true,
+    level: 'LEVEL_2', classOfferingIds: ['c1', 'c2'], guardianConfirmation: 'EMAIL_ATTESTATION', facePhotosApproved: true, photoRevision: 'rev-7' });
+  // Six photos, a manual decision or expired photos never approve photos, and no revision is sent.
+  for (const draft of [{ ...base, photoCount: 6 }, { ...base, photoDecision: 'MANUAL' }, { ...base, faceSetup: 'PHOTOS_EXPIRED' }]) {
+    const body = plain(consent.approvalRequest(draft));
+    assert.equal(body.facePhotosApproved, false);
+    assert.equal('photoRevision' in body, false);
+  }
+  assert.equal('guardianConfirmation' in plain(consent.approvalRequest({ ...base, guardianRequired: false })), false);
+});
+
+test('a pending student captures only when the server allows it, under the notice for their age', () => {
+  const options = { faceEnabled: true, noticeVersion: 'adult-v1', minorFaceEnabled: true, minorNoticeVersion: 'minor-face-local-v1' };
+  const ready = { captureAllowed: true, faceSetup: 'READY_TO_CAPTURE' };
+  assert.equal(consent.pendingCaptureNotice(options, ready, true), 'minor-face-local-v1');
+  assert.equal(consent.pendingCaptureNotice(options, { captureAllowed: true, faceSetup: 'PHOTOS_EXPIRED' }, false), 'adult-v1');
+  assert.equal(consent.pendingCaptureNotice(options, { ...ready, captureAllowed: false }, true), '');
+  assert.equal(consent.pendingCaptureNotice(options, { captureAllowed: true, faceSetup: 'AWAITING_GUARDIAN' }, true), '');
+  assert.equal(consent.pendingCaptureNotice({ ...options, minorFaceEnabled: false }, ready, true), '');
+  assert.equal(consent.pendingCaptureNotice({ ...options, faceEnabled: false }, ready, false), '');
+  assert.equal(consent.pendingCaptureNotice(null, ready, false), '');
 });
 
 /** Renders the editor with fixed state; `sets` records every state update as [state index, value]. */
@@ -437,37 +490,76 @@ test('the admin confirms a minor’s main guardian only after the guardian verif
   assert.ok(text(adult.view).includes('Adult: guardian checks are not required for approval.'));
 });
 
-test('review dialog shows the guardian reason, "Issued on approval" and keeps approval disabled', () => {
-  const react = { ...require('react'), useState: initial => [initial, () => {}], useEffect() {} };
-  const pending = reviewModel.signupReviewStatus(selfProfile({ guardians: [{ ...verifiedMain, relationshipConfirmedAt: null }] }), TODAY);
+function reviewHarness(student, faceReview) {
+  const state = []; let cursor = 0; const effects = new Map(); const approvals = [];
+  const react = { ...require('react'),
+    useState(initial) { const index = cursor++; if (!(index in state)) state[index] = typeof initial === 'function' ? initial() : initial;
+      return [state[index], next => { state[index] = typeof next === 'function' ? next(state[index]) : next; }]; },
+    useEffect(callback, deps) { const index = cursor++; const key = JSON.stringify(deps);
+      if (effects.get(index) !== key) { effects.set(index, key); callback(); } },
+  };
   const Review = load('../../components/auth/RegistrationReview.tsx', {
-    react, 'react/jsx-runtime': jsx,
-    '../../features/student-signup': { useSignupReviews: () => ({ student: pending }), studentIdLabel: model.studentIdLabel,
-      registrationReadiness: reviewModel.registrationReadiness, checkingSignup: reviewModel.checkingSignup },
-    '../Modal': () => null,
-    '../../lib/apiClient': { request() { throw Error('Unexpected API call'); }, apiMessage: String },
+    react, 'react/jsx-runtime': jsx, '../Modal': () => null,
+    '../../features/student-signup': { ...consent, studentIdLabel: model.studentIdLabel },
+    '../../lib/apiClient': { apiMessage: String },
+    '../../lib/classAdminApi': { listActiveClasses: async () => [{ id: 'c1', courseCode: 'ENG101', offeringCode: 'A', academicTerm: '2027 T1' }] },
+    '../../lib/studentApi': { getRegistrationFaceReview: async () => faceReview, getStudent: async () => ({ level: 'UNSET', courseOfferingIds: [] }) },
   }).default;
-  const view = Review({ student: { id: 'student', fullName: 'Student', studentNumber: null, requestedClasses: [], attendanceMode: 'MANUAL' },
-    busy: false, error: '', onClose() {}, onApprove() { throw Error('Unexpected approval'); } });
-  assert.ok(text(view).includes('Main guardian relationship confirmation pending'));
+  const render = () => { cursor = 0; return Review({ student, busy: false, error: '', onClose() {}, onApprove: value => approvals.push(value) }); };
+  return { render, approvals };
+}
+const footerIssue = view => nodes(view.props.footer).find(node => node.props?.className === 'registration-approval__issue');
+const approveButton = view => nodes(view.props.footer).find(node => node.type === 'button' && node.props.className === 'btn btn--primary');
+
+test('the approval dialog waits for photos and classes, then sends one request with the chosen values', async () => {
+  const student = { id: 'student', fullName: 'Minor', studentNumber: null, universityEmail: 'minor@example.test',
+    attendanceMode: 'FACE_LATER', faceSetup: 'PHOTOS_PENDING', guardianCheck: { required: true, currentStep: 'READY' } };
+  const h = reviewHarness(student, { attendanceMode: 'FACE', state: 'PENDING', expiresAt: null,
+    photos: Array(7).fill('data:image/jpeg;base64,AA=='), photoRevision: 'rev-7' });
+  let view = h.render();
+  assert.equal(approveButton(view).props.disabled, true);
+  assert.match(text(footerIssue(view)), /Loading the face photos/);
+  await new Promise(resolve => setImmediate(resolve));
+  view = h.render();
   assert.ok(text(view).includes('Issued on approval'));
-  assert.equal(nodes(view.props.footer).find(node => node.type === 'button' && node.props.children === 'Approve registration').props.disabled, true);
+  assert.match(text(footerIssue(view)), /Choose a level/);
+  nodes(view).find(node => node.type === 'select').props.onChange({ target: { value: 'LEVEL_2' } });
+  nodes(h.render()).find(node => node.props?.onToggle).props.onToggle('c1', true);
+  assert.match(text(footerIssue(h.render())), /Approve the face photos or approve with manual attendance/);
+  nodes(h.render()).find(node => node.props?.onDecision).props.onDecision('APPROVE');
+  const confirm = nodes(h.render()).find(node => node.props?.className === 'registration-approval__confirm');
+  nodes(confirm).find(node => node.type === 'input').props.onChange({ target: { checked: true } });
+  view = h.render();
+  assert.equal(footerIssue(view), undefined);
+  approveButton(view).props.onClick();
+  assert.deepEqual(plain(h.approvals), [{ identityConfirmed: true, level: 'LEVEL_2', classOfferingIds: ['c1'],
+    guardianConfirmation: 'EMAIL_ATTESTATION', facePhotosApproved: true, photoRevision: 'rev-7' }]);
 });
 
-function renderQueue(pending, statuses, query = '') {
+test('a guardian step still pending keeps the dialog closed to approval whatever is chosen', async () => {
+  const student = { id: 'student', fullName: 'Minor', studentNumber: null, universityEmail: 'minor@example.test',
+    attendanceMode: 'MANUAL', faceSetup: 'NONE', guardianCheck: { required: true, currentStep: 'SIGNUP_PERMISSION_PENDING' } };
+  const h = reviewHarness(student, { attendanceMode: 'MANUAL', state: 'NONE', expiresAt: null, photos: [] });
+  await new Promise(resolve => setImmediate(resolve));
+  const view = h.render();
+  assert.ok(text(view).includes('Main guardian signup permission pending'));
+  assert.equal(approveButton(view).props.disabled, true);
+});
+
+function renderQueue(pending, query = '') {
   let stateIndex = 0;
   const react = { ...require('react'), useState(initial) {
     const index = stateIndex++;
     if (index === 1) return [pending, () => {}];
-    if (index === 3) return [false, () => {}];
-    if (index === 9) return [query, () => {}];
+    if (index === 2) return [false, () => {}];
+    if (index === 8) return [query, () => {}];
     return [typeof initial === 'function' ? initial() : initial, () => {}];
   }, useEffect() {}, useCallback: callback => callback, useMemo: compute => compute() };
   const mocks = { react, 'react/jsx-runtime': jsx,
-    '../features/student-signup': { GuardianReview: 'GuardianReview', useSignupReviews: () => statuses, studentIdLabel: model.studentIdLabel,
-      registrationReadiness: reviewModel.registrationReadiness, checkingSignup: reviewModel.checkingSignup },
+    '../features/student-signup': { GuardianReview: 'GuardianReview', AdminGuardianWithdrawal: 'AdminGuardianWithdrawal',
+      studentIdLabel: model.studentIdLabel, ...consent },
     '../lib/apiClient': { apiMessage: String },
-    '../lib/format': { avatarTone: () => '', formatDateTime: () => '', statusClass: () => '' },
+    '../lib/format': { avatarTone: () => '', formatDateTime: () => '' },
     '../lib/studentApi': { listPendingStudents() {}, approveStudent() {}, rejectStudent() {} },
     '../lib/table': { sortRows: rows => rows, useSort: () => ({ sort: {}, toggle() {} }),
       usePagination: rows => ({ rows, pageCount: 1 }) },
@@ -478,58 +570,24 @@ function renderQueue(pending, statuses, query = '') {
   return load('../../pages/AdminRegistrations.tsx', mocks).default();
 }
 
-test('admin queue counts only ready rows, shows the guardian reason and "Issued on approval" for a null Student ID', () => {
+test('admin queue counts ready rows from the server summary and shows "Issued on approval" for a null Student ID', () => {
   const pending = [
-    { id: 'minor', fullName: 'Minor', studentNumber: null, universityEmail: 'minor@example.test', requestedClasses: [], attendanceMode: 'MANUAL', createdAt: '' },
-    { id: 'adult', fullName: 'Adult', studentNumber: null, universityEmail: 'adult@example.test', requestedClasses: [], attendanceMode: 'MANUAL', createdAt: '' },
+    { id: 'minor', fullName: 'Minor', studentNumber: null, universityEmail: 'minor@example.test', attendanceMode: 'MANUAL',
+      faceSetup: 'NONE', guardianCheck: { required: true, currentStep: 'EMAIL_PENDING' }, createdAt: '' },
+    { id: 'adult', fullName: 'Adult', studentNumber: null, universityEmail: 'adult@example.test', attendanceMode: 'FACE',
+      faceSetup: 'PHOTOS_PENDING', guardianCheck: { required: false, currentStep: 'DETAILS_REQUIRED' }, createdAt: '' },
   ];
-  const statuses = {
-    minor: reviewModel.signupReviewStatus(selfProfile({ guardians: [{ ...verifiedMain, relationshipConfirmedAt: null }] }), TODAY),
-    adult: reviewModel.signupReviewStatus(selfProfile({ dateOfBirth: '2000-01-01', guardians: [] }), TODAY),
-  };
-  const view = renderQueue(pending, statuses);
+  const view = renderQueue(pending);
   const ready = nodes(view).find(node => node.props?.className === 'registration-review-summary__ready');
   assert.equal(nodes(ready).find(node => node.type === 'strong').props.children, 1);
   const rows = nodes(view).filter(node => node.type === 'tr' && node.props.className);
   assert.equal(rows[0].props.className, 'registration-row');
-  assert.ok(text(rows[0]).includes('Main guardian relationship confirmation pending'));
+  assert.ok(text(rows[0]).includes('Main guardian email verification pending'));
   assert.ok(text(rows[0]).includes('Issued on approval'));
   assert.equal(rows[1].props.className, 'registration-row registration-row--ready');
+  assert.ok(text(rows[1]).includes('7 photos to review'));
+  assert.equal(text(view).includes('Requested classes'), false);
   // Searching must not fail on a null Student ID.
-  const searched = renderQueue(pending, statuses, 'adult@');
+  const searched = renderQueue(pending, 'adult@');
   assert.equal(nodes(searched).filter(node => node.type === 'tr' && node.props.className).length, 1);
-});
-
-test('guardian status loading is bounded and stale results cannot restore old readiness', async () => {
-  let snapshot; let effect; let cleanup; let previousKey;
-  const requests = [];
-  const react = { useState(initial) {
-    snapshot ??= initial;
-    return [snapshot, next => { snapshot = typeof next === 'function' ? next(snapshot) : next; }];
-  }, useEffect(callback, [key]) {
-    if (key !== previousKey) { previousKey = key; effect = callback; }
-  } };
-  const hook = load('useSignupReviews.ts', { react, './profileApi': {
-    ...api, getSignupReview: id => new Promise((resolve, reject) => requests.push({ id, resolve, reject })),
-  } }).useSignupReviews;
-  const adult = selfProfile({ dateOfBirth: '2000-01-01' });
-  assert.equal(Object.keys(hook(['a', 'b', 'c', 'd', 'e'])).length, 0);
-  cleanup = effect();
-  assert.equal(requests.length, 4);
-  requests[0].resolve(adult);
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(requests.length, 5);
-  assert.equal(hook(['a', 'b', 'c', 'd', 'e']).a.ready, true);
-  // An explicit refresh immediately drops the previously verified result.
-  assert.equal(Object.keys(hook(['a'], 1)).length, 0);
-  cleanup(); cleanup = effect();
-  requests[1].resolve(adult); // completion from the old queue must be ignored
-  requests.at(-1).reject(Error('Unavailable'));
-  await new Promise(resolve => setImmediate(resolve));
-  const current = hook(['a'], 1);
-  assert.equal(current.a.ready, false);
-  assert.match(current.a.label, /unavailable/);
-  assert.equal(current.b, undefined);
-  cleanup();
-  requests.slice(2, 5).forEach(request => request.resolve(adult));
 });

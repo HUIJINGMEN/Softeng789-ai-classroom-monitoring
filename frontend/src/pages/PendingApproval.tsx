@@ -1,5 +1,4 @@
-import { SelfProfileEditor } from '../features/student-signup';
-import PendingRegistrationAttendance from '../components/auth/PendingRegistrationAttendance';
+import { PendingRegistration, SelfProfileEditor } from '../features/student-signup';
 import { useTheme } from '../hooks/useTheme';
 import ThemeToggleButton from '../components/ThemeToggleButton';
 import BrandMark, { BRAND_NAME } from '../components/BrandMark';
@@ -65,14 +64,14 @@ export default function PendingApproval({ user, status, onLogout }: Props) {
                 <span className="badge badge--pending-review">Awaiting approval</span>
                 <div className="card__title pending-approval__title">Registration submitted</div>
                 <p className="card__sub pending-approval__body">
-                  Thanks, {firstName}. Your account and the classes you selected are waiting for an
-                  Admin to review. You'll be able to see your attendance, progress and reports here
+                  Thanks, {firstName}. Your account is waiting for an Admin to review. The school
+                  sets your level and classes when it approves you. You'll be able to see your attendance, progress and reports here
                   as soon as it's approved — check back later, or ask your teacher if it's taking a
                   while.
                 </p>
               </>
             )}
-            {!rejected && <><SelfProfileEditor pending /><PendingRegistrationAttendance studentId={user.id} /></>}
+            {!rejected && <><SelfProfileEditor pending /><PendingRegistration studentId={user.id} /></>}
           </section>
         </div>
       </div>

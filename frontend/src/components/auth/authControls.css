@@ -74,6 +74,8 @@
 .auth-controls .registration-policy { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 4px 12px; }
 /* Matches the checkbox label's padding and line height so both texts share a baseline. */
 .auth-controls .registration-policy .uui-button { min-height: 0; margin-top: 0; padding: 5px 2px; line-height: 1.6; }
+/* One or two "Read" buttons (terms and privacy) beside the checkbox label. */
+.auth-controls .registration-policy__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0 10px; }
 .auth-controls .registration-policies { gap: 8px; }
 .auth-controls select:focus-visible { outline: 2px solid var(--ac-focus); outline-offset: 2px; }
 .auth-controls .registration-parents__picker select { min-height: 44px; padding-inline: 10px 28px; border: 1px solid #555555; border-radius: 8px; background: #151515; color: #eeeeee; }
@@ -83,7 +85,7 @@
 @keyframes auth-control-spin { to { transform: rotate(360deg); } }
 @media (max-width: 520px) {
   .auth-controls .registration-policy { grid-template-columns: minmax(0, 1fr); }
-  .auth-controls .registration-policy .uui-button { justify-self: start; margin: -4px 0 0 28px; }
+  .auth-controls .registration-policy__actions { justify-content: flex-start; margin: -4px 0 0 28px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .auth-controls .uui-input__group, .auth-controls .uui-button, .auth-controls .uui-input__reveal,

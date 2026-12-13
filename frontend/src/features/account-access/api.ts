@@ -12,6 +12,15 @@ export interface AccountLinkDetails {
   /** Guardian face-data consent links: where the student's face data would be processed. */
   provider?: 'cares' | 'local';
   localBackup?: boolean;
+  /**
+   * Student registration links (proposed 4D contract addition): true when the link claims an account the school
+   * created, which may choose manual attendance. Missing is read as a new self-signup.
+   */
+  existingAccount?: boolean;
+  /** Guardian verification links: a minor asked for face attendance and the guardian may consent in this visit. */
+  faceConsentOffered?: boolean;
+  /** Guardian verification links: the 4C guardian face notice for the current provider. */
+  guardianFaceNoticeVersion?: string | null;
   /** Null for guardian links, which never reveal the student's login email. */
   email: string | null;
   purpose: AccountLinkPurpose;
@@ -46,9 +55,20 @@ export function createAssistedActivation(kind: 'STUDENT' | 'STAFF', accountId: s
   });
 }
 
-/** Records a verified email; for the main guardian it also records explicit signup permission. */
-export function confirmContact(token: string, signupPermission: boolean, noticeVersion: string | null) {
-  return post<void>('/confirm-contact', { token, signupPermission, noticeVersion });
+/** The main guardian's signup visit (contract 3): attestation, policy acceptance and an optional face decision. */
+export interface GuardianVisit {
+  readonly guardianAttested: true;
+  readonly termsVersion: string;
+  readonly privacyVersion: string;
+  /** Sent only when the link offered face consent. */
+  readonly faceConsent?: boolean;
+  /** Sent only with faceConsent=true: the guardian notice the link was inspected with. */
+  readonly faceNoticeVersion?: string;
+}
+
+/** Records a verified email; for the main guardian it also records explicit signup permission and the visit. */
+export function confirmContact(token: string, signupPermission: boolean, noticeVersion: string | null, guardian?: GuardianVisit) {
+  return post<void>('/confirm-contact', { token, signupPermission, noticeVersion, ...guardian });
 }
 
 /** Guardian face-data consent is its own field: signup permission is never sent or read as face consent. */
