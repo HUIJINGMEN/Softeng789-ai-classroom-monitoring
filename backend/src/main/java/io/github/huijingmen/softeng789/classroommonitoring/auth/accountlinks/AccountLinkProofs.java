@@ -1,5 +1,6 @@
 package io.github.huijingmen.softeng789.classroommonitoring.auth.accountlinks;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
@@ -23,7 +24,8 @@ public class AccountLinkProofs {
         this.links=links; this.targets=targets; this.face=face; this.students=students;
     }
     public record Details(String email, AccountLinkPurpose purpose, String role, String studentName, String noticeVersion, java.util.List<String> studentNames,
-            String provider, Boolean localBackup, boolean faceConsentOffered, String guardianFaceNoticeVersion) {
+            String provider, Boolean localBackup, boolean faceConsentOffered, String guardianFaceNoticeVersion,
+            @JsonInclude(JsonInclude.Include.NON_NULL) Boolean existingAccount) {
         @Override public String toString() { return "AccountLinkDetails[redacted]"; }
     }
 
@@ -32,14 +34,15 @@ public class AccountLinkProofs {
         var row = validate(lookup(token, false));
         if(row.getPurpose()==AccountLinkPurpose.GUARDIAN_FACE_CONSENT)
             return new Details(null,row.getPurpose(),null,students.findById(row.getSubjectId()).orElseThrow().getFullName(),
-                    face.guardianNotice(),null,face.providerName(),face.localBackup(),false,null);
+                    face.guardianNotice(),null,face.providerName(),face.localBackup(),false,null,null);
         if(row.getPurpose()==AccountLinkPurpose.GUARDIAN_FACE_WITHDRAWAL)
             return new Details(null,row.getPurpose(),null,null,GuardianFacePolicy.WITHDRAWAL_NOTICE,
-                    face.mailbox(row.getEmail()).stream().map(id -> students.findById(id).orElseThrow().getFullName()).toList(),null,null,false,null);
+                    face.mailbox(row.getEmail()).stream().map(id -> students.findById(id).orElseThrow().getFullName()).toList(),null,null,false,null,null);
         return new Details(row.getPurpose()==AccountLinkPurpose.GUARDIAN_VERIFICATION ? null : row.getEmail(),
                 row.getPurpose(),row.getAccountRole(),targets.subjectName(row),null,null,null,null,
                 row.getPurpose()==AccountLinkPurpose.GUARDIAN_VERIFICATION && signup.offered(row.getSubjectId()),
-                row.getPurpose()==AccountLinkPurpose.GUARDIAN_VERIFICATION ? face.guardianNotice() : null);
+                row.getPurpose()==AccountLinkPurpose.GUARDIAN_VERIFICATION ? face.guardianNotice() : null,
+                row.getPurpose()==AccountLinkPurpose.STUDENT_REGISTRATION ? row.getAccountId()!=null : null);
     }
 
     @Transactional(readOnly = true)

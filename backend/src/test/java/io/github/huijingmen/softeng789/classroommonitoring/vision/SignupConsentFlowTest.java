@@ -312,7 +312,7 @@ class SignupConsentFlowTest {
         var s=signup(); String link=token(s.id());
         var info=proofs.inspect(link);
         assertThat(info.faceConsentOffered()).isTrue();assertThat(info.guardianFaceNoticeVersion()).isEqualTo(GuardianFacePolicy.GUARDIAN_LOCAL);
-        assertThat(json.writeValueAsString(info)).doesNotContain("@student.test","@guardian.test",s.id().toString());
+        assertThat(json.writeValueAsString(info)).doesNotContain("existingAccount","@student.test","@guardian.test",s.id().toString());
         fails(400,() -> contacts.confirm(new StudentSignupController.Confirmation(link,true,StudentSignupProfiles.GUARDIAN_NOTICE,
             true,false,false,"terms-v1","privacy-v1",GuardianFacePolicy.GUARDIAN_LOCAL)));
         fails(400,() -> contacts.confirm(new StudentSignupController.Confirmation(link,true,StudentSignupProfiles.GUARDIAN_NOTICE,
