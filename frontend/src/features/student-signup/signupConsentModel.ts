@@ -104,22 +104,29 @@ export function pendingCaptureNotice(options: RegistrationOptions | null | undef
   return options.minorFaceEnabled ? options.minorNoticeVersion ?? '' : '';
 }
 
+/** A registration photo set is complete only with one photo for each of the seven poses. */
+export const REGISTRATION_PHOTO_COUNT = 7;
+
+/** Face row states that are decided, so they need no photo decision (the server's summary reads them as manual). */
+const DECIDED_FACE_STATES: readonly string[] = ['APPROVED', 'REJECTED'];
+
 /**
  * The approval dialog's photo state from the latest review, which wins over the queue row: photos sent, removed or
  * expired after the queue loaded change the decision. Only the guardian wait states come from the queue, because the
- * review does not carry consent.
+ * review does not carry consent. An incomplete photo set or a state this client does not know is UNKNOWN, which
+ * blocks approval, so a missing decision can never delete photos the admin has not seen.
  */
 export function reviewedFaceSetup(listed: FaceSetup | 'UNKNOWN',
   review?: { attendanceMode?: string; state?: string; photos?: readonly unknown[] } | null): FaceSetup | 'UNKNOWN' {
   if (!review) return listed;
   if (review.attendanceMode === 'MANUAL') return 'NONE';
   if (review.attendanceMode === 'FACE') {
-    if (review.state === 'PENDING' && (review.photos?.length ?? 0) > 0) return 'PHOTOS_PENDING';
+    if (review.state === 'PENDING') return review.photos?.length === REGISTRATION_PHOTO_COUNT ? 'PHOTOS_PENDING' : 'UNKNOWN';
     if (review.state === 'EXPIRED') return 'PHOTOS_EXPIRED';
-    // A pending row without photos cannot be read; a decided row needs no photo decision, as the queue says.
-    return review.state === 'PENDING' ? 'UNKNOWN' : 'NONE';
+    return review.state !== undefined && DECIDED_FACE_STATES.includes(review.state) ? 'NONE' : 'UNKNOWN';
   }
-  if (review.attendanceMode === 'FACE_LATER')
+  // A minor's row stays FACE_LATER and PENDING until the first submission turns it into FACE.
+  if (review.attendanceMode === 'FACE_LATER' && review.state === 'PENDING')
     return listed === 'AWAITING_GUARDIAN' || listed === 'READY_TO_CAPTURE' ? listed : 'UNKNOWN';
   return 'UNKNOWN';
 }
@@ -208,12 +215,15 @@ export interface ApprovalDraft {
 
 /** Photos can be approved only when all seven pending captures are present. */
 export function photosReviewable(draft: Pick<ApprovalDraft, 'faceSetup' | 'photoCount'>) {
-  return draft.faceSetup === 'PHOTOS_PENDING' && draft.photoCount === 7;
+  return draft.faceSetup === 'PHOTOS_PENDING' && draft.photoCount === REGISTRATION_PHOTO_COUNT;
 }
 
 /** The first issue blocking a one-step approval, or '' when the request can be sent. */
 export function approvalIssue(draft: ApprovalDraft) {
-  if (draft.faceSetup === 'UNKNOWN') return 'Face setup needs checking. Refresh the queue before approving.';
+  if (draft.faceSetup === 'UNKNOWN') return 'Face setup needs checking. Reload the photos or refresh the queue before approving.';
+  // Pending photos must be decided on as a whole set; approving without a decision would delete them.
+  if (draft.faceSetup === 'PHOTOS_PENDING' && draft.photoCount !== REGISTRATION_PHOTO_COUNT)
+    return 'The face photo set is incomplete. Reload the photos before approving.';
   if (!draft.level || draft.level === 'UNSET') return 'Choose a level.';
   if (draft.classOfferingIds.length === 0) return 'Choose at least one class.';
   if (draft.guardianRequired && !draft.guardianConfirmation) return 'Choose how the guardian was confirmed.';

@@ -258,7 +258,10 @@ test('one-step approval needs a level, a class, the guardian method and an expli
   assert.match(consent.approvalIssue({ ...base, photoDecision: null }), /face photos/);
   assert.match(consent.approvalIssue({ ...base, photoRevision: null }), /Reload/);
   assert.match(consent.approvalIssue({ ...base, identityConfirmed: false }), /identity/);
-  assert.match(consent.approvalIssue({ ...base, faceSetup: 'UNKNOWN' }), /Refresh/);
+  assert.match(consent.approvalIssue({ ...base, faceSetup: 'UNKNOWN' }), /Reload the photos or refresh the queue/);
+  // An incomplete set needs a reload, not a decision: approving without one would delete photos nobody checked.
+  assert.match(consent.approvalIssue({ ...base, photoCount: 3 }), /incomplete/);
+  assert.match(consent.approvalIssue({ ...base, photoCount: 3, photoDecision: null }), /incomplete/);
   assert.deepEqual(plain(consent.approvalRequest({ ...base, classOfferingIds: ['c1', 'c1', 'c2'] })), { identityConfirmed: true,
     level: 'LEVEL_2', classOfferingIds: ['c1', 'c2'], guardianConfirmation: 'EMAIL_ATTESTATION', facePhotosApproved: true, photoRevision: 'rev-7' });
   // Six photos, a manual decision or expired photos never approve photos, and no revision is sent.
@@ -433,10 +436,13 @@ test('contract 10: a pending minor keeps face consent for a guardian correction 
 test('the editor warns before a save ends face attendance and saves only after the student acknowledges it', async () => {
   const flush = async () => { for (let i = 0; i < 4; i++) await new Promise(resolve => setImmediate(resolve)); };
   const calls = []; const saves = [];
-  const render = editorHarness({ request: async route => { calls.push(route); return selfProfile(); } });
+  // The server gives the renamed main guardian a new revision.
+  const renamed = selfProfile({ guardians: [{ ...verifiedMain, name: 'Pat Smith', revision: 'rev-2',
+    emailVerifiedAt: null, signupConsentedAt: null, relationshipConfirmedAt: null }] });
+  const render = editorHarness({ request: async route => { calls.push(route); return renamed; } });
   const saved = selfProfile();
   const changed = withGuardians(saved, [{ ...api.profileDraft(saved).guardians[0], name: 'Pat Smith' }]);
-  const onSaved = () => saves.push('saved');
+  const onSaved = change => saves.push(plain(change));
   let view = render(saved, true, changed, false, { faceSetup: 'READY_TO_CAPTURE', onSaved });
   const ack = () => nodes(view).find(node => node.type === 'input' && node.props.name === 'faceLossAcknowledged');
   assert.match(text(view), /permanently ends your face consent for this signup, deletes any face photos waiting for the school/);
@@ -455,7 +461,7 @@ test('the editor warns before a save ends face attendance and saves only after t
   submit(view);
   await flush();
   assert.deepEqual(calls, ['/api/auth/signup/profile']);
-  assert.deepEqual(saves, ['saved'], 'the page reads the registration status again after the save');
+  assert.deepEqual(saves, [{ mainGuardianChanged: true }], 'the page closes the camera and reads the status again');
   // An unread status warns conditionally and still asks for the acknowledgement.
   view = render(saved, true, changed, false, { faceSetup: 'UNKNOWN' });
   assert.match(text(view), /could not be read\. If your signup uses face attendance/);
@@ -900,9 +906,47 @@ test('the approval photo state follows the latest review: removed, expired or ne
   assert.equal(consent.reviewedFaceSetup('PHOTOS_PENDING', { attendanceMode: 'FACE_LATER', state: 'PENDING', photos: [] }), 'UNKNOWN');
   assert.equal(consent.reviewedFaceSetup('NONE', { attendanceMode: 'SOMETHING_NEW', state: 'PENDING', photos: [] }), 'UNKNOWN');
   assert.equal(consent.reviewedFaceSetup('AWAITING_GUARDIAN', null), 'AWAITING_GUARDIAN');
+  // An incomplete set or a state this client does not know never reads as "no photo decision needed".
+  assert.equal(consent.reviewedFaceSetup('PHOTOS_PENDING', { attendanceMode: 'FACE', state: 'PENDING', photos: Array(3).fill('p') }), 'UNKNOWN');
+  assert.equal(consent.reviewedFaceSetup('PHOTOS_PENDING', { attendanceMode: 'FACE', state: 'FUTURE', photos: [] }), 'UNKNOWN');
+  assert.equal(consent.reviewedFaceSetup('NONE', { attendanceMode: 'FACE', photos: [] }), 'UNKNOWN');
+  assert.equal(consent.reviewedFaceSetup('PHOTOS_PENDING', { attendanceMode: 'FACE', state: 'APPROVED', photos: [] }), 'NONE');
+  assert.equal(consent.reviewedFaceSetup('READY_TO_CAPTURE', { attendanceMode: 'FACE_LATER', state: 'FUTURE', photos: [] }), 'UNKNOWN');
 });
 
-function pendingRegistration(summary, guardianVerified, accountEmail = true, manualCalls = []) {
+test('an incomplete photo set or an unknown photo state blocks approval and offers a reload', async () => {
+  const student = { id: 'student', fullName: 'Adult', studentNumber: null, universityEmail: 'adult@example.test',
+    attendanceMode: 'FACE', faceSetup: 'PHOTOS_PENDING', guardianCheck: { required: false, currentStep: 'READY' } };
+  for (const faceReview of [
+    { attendanceMode: 'FACE', state: 'PENDING', expiresAt: null, photos: Array(3).fill('data:image/jpeg;base64,AA=='), photoRevision: 'rev-3' },
+    { attendanceMode: 'FACE', state: 'FUTURE', expiresAt: null, photos: [], photoRevision: null },
+  ]) {
+    const h = reviewHarness(student, faceReview);
+    h.render(); await settle();
+    const view = h.render();
+    assert.equal(approveButton(view).props.disabled, true, faceReview.state);
+    assert.match(text(footerIssue(view)), /Face setup needs checking\. Reload the photos/);
+    assert.ok(nodes(view).some(node => node.type === 'button' && node.props.children === 'Reload photos'));
+    // The photo panel gets the unknown state, so it shows the reload notice and no decision on a partial set.
+    const panel = nodes(view).find(node => node.props && 'reviewable' in node.props && 'review' in node.props);
+    assert.equal(panel.props.faceSetup, 'UNKNOWN');
+    assert.equal(panel.props.reviewable, false);
+  }
+});
+
+test('a save that keeps the main guardian revision, such as a phone number or a secondary guardian, keeps the camera', async () => {
+  const saves = [];
+  const render = editorHarness({ request: async () => selfProfile() });
+  const saved = selfProfile();
+  const phone = withGuardians(saved, [{ ...api.profileDraft(saved).guardians[0], phone: '021 999 0000' }]);
+  const view = render(saved, true, phone, false, { faceSetup: 'READY_TO_CAPTURE', onSaved: change => saves.push(plain(change)) });
+  assert.equal(nodes(view).some(node => node.props?.name === 'faceLossAcknowledged'), false);
+  submit(view);
+  await settle();
+  assert.deepEqual(saves, [{ mainGuardianChanged: false }]);
+});
+
+function pendingRegistration(summary, guardianVerified, accountEmail = true, manualCalls = [], profileOverrides = {}) {
   const state = []; let cursor = 0; const effects = new Map(); const requests = [];
   const react = { ...require('react'),
     useState(initial) { const index = cursor++; if (!(index in state)) state[index] = initial;
@@ -911,7 +955,8 @@ function pendingRegistration(summary, guardianVerified, accountEmail = true, man
       if (effects.get(index) !== key) { effects.set(index, key); callback(); } },
   };
   const read = value => (typeof value === 'function' ? value() : value);
-  const profile = () => selfProfile({ guardians: [{ ...verifiedMain, emailVerifiedAt: read(guardianVerified) ? 'now' : null }] });
+  const profile = () => selfProfile({ guardians: [{ ...verifiedMain, emailVerifiedAt: read(guardianVerified) ? 'now' : null }],
+    ...profileOverrides });
   const Pending = load('PendingRegistration.tsx', {
     react, 'react/jsx-runtime': jsx, './PendingFaceCapture': 'PendingFaceCapture',
     '../../lib/apiClient': { apiMessage: error => error.message },
@@ -952,9 +997,28 @@ test('a saved main guardian change makes the pending panel read the registration
   await settle();
   assert.deepEqual(manualCalls, ['student-1']);
   assert.deepEqual(changes, ['changed']);
-  const page = fs.readFileSync(path.join(__dirname, '../src/pages/PendingApproval.tsx'), 'utf8');
-  assert.match(page, /<SelfProfileEditor pending statusKey=\{statusKey\} onSaved=\{refreshStatus\} \/>/);
-  assert.match(page, /<PendingRegistration studentId=\{user\.id\} statusKey=\{statusKey\} onChanged=\{refreshStatus\} \/>/);
+  const page = fs.readFileSync(path.join(__dirname, '../src/pages/PendingApproval.tsx'), 'utf8').replace(/\s+/g, ' ');
+  assert.match(page, /<SelfProfileEditor pending statusKey=\{statusKey\} onSaved=\{profileSaved\} \/>/);
+  assert.match(page, /<PendingRegistration studentId=\{user\.id\} statusKey=\{statusKey\} onChanged=\{refreshStatus\} guardianChangeKey=\{guardianChangeKey\} \/>/);
+  assert.match(page, /if \(mainGuardianChanged\) setGuardianChangeKey\(key => key \+ 1\); refreshStatus\(\);/);
+});
+
+test('a new main guardian revision closes a minor\'s open camera at once, before the status is read again', async () => {
+  const ready = { attendanceMode: 'FACE_LATER', faceReviewState: 'PENDING', captureAllowed: true, faceSetup: 'READY_TO_CAPTURE' };
+  const h = pendingRegistration(ready, true);
+  h.render(); await settle();
+  nodes(h.render()).find(node => node.type === 'button' && node.props.children === 'Take face photos').props.onClick();
+  assert.equal(h.render().type, 'PendingFaceCapture');
+  // The status read has not answered yet, so the old summary still allows capture; the new revision alone closes it.
+  h.render({ guardianChangeKey: 1 });
+  assert.notEqual(h.render({ guardianChangeKey: 1 }).type, 'PendingFaceCapture');
+  // An adult's capture does not depend on the guardian, so the camera stays open.
+  const photos = { attendanceMode: 'FACE', faceReviewState: 'PENDING', captureAllowed: true, faceSetup: 'PHOTOS_PENDING' };
+  const adult = pendingRegistration(photos, true, true, [], { dateOfBirth: '1990-01-01' });
+  adult.render(); await settle();
+  nodes(adult.render()).find(node => node.type === 'button' && node.props.children === 'Replace face photos').props.onClick();
+  adult.render({ guardianChangeKey: 1 });
+  assert.equal(adult.render({ guardianChangeKey: 1 }).type, 'PendingFaceCapture');
 });
 
 test('a minor waiting for a verified guardian can ask for the face consent email; nothing is sent automatically', async () => {
@@ -968,7 +1032,9 @@ test('a minor waiting for a verified guardian can ask for the face consent email
   await button().props.onClick();
   await settle();
   assert.deepEqual(h.requests, ['GUARDIAN_VERIFICATION']);
-  assert.ok(text(h.render()).includes('Email sent to your main guardian'));
+  // The API only accepts the request (202), so the page does not claim the email was delivered.
+  assert.ok(text(h.render()).includes('Email requested for your main guardian'));
+  assert.doesNotMatch(text(h.render()), /Email sent/);
   // An unverified guardian is emailed from the profile editor, so the page points there instead of a second button.
   const unverified = pendingRegistration(waiting, false);
   unverified.render(); await settle(); view = unverified.render();

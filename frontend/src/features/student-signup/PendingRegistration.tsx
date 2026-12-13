@@ -30,10 +30,12 @@ interface Props {
   readonly statusKey?: number;
   /** Called after this panel changed the registration; the page then refreshes every reader of it. */
   readonly onChanged?: () => void;
+  /** Changes when a saved profile replaced the main guardian's revision. */
+  readonly guardianChangeKey?: number;
 }
 
 /** The pending student's attendance path (contracts 4–6): status, their own capture, and switching to manual. */
-export default function PendingRegistration({ studentId, statusKey = 0, onChanged }: Props) {
+export default function PendingRegistration({ studentId, statusKey = 0, onChanged, guardianChangeKey = 0 }: Props) {
   const [summary, setSummary] = useState<RegistrationAttendanceSummary | null>(null);
   const [minor, setMinor] = useState<boolean | null>(null);
   // A claimed account can keep a verified main guardian who still has to agree to face attendance for this signup.
@@ -56,6 +58,10 @@ export default function PendingRegistration({ studentId, statusKey = 0, onChange
       .catch(failure => { if (!cancelled) setError(apiMessage(failure)); });
     return () => { cancelled = true; };
   }, [studentId, load, statusKey]);
+  // A minor's capture needs the guardian's consent for the current revision, so a new main guardian closes the camera at
+  // once and discards its photos, before the status read above answers. An adult's capture does not depend on it; an
+  // unread age closes it too.
+  useEffect(() => { if (guardianChangeKey > 0 && minor !== false) setCapturing(false); }, [guardianChangeKey]);
   const refresh = () => { if (onChanged) onChanged(); else setLoad(count => count + 1); };
   const setup = summary ? pendingFaceSetup(summary) : null;
   const captureLabel = setup && setup !== 'UNKNOWN' && summary?.captureAllowed ? CAPTURE_LABEL[setup] : undefined;
@@ -65,7 +71,7 @@ export default function PendingRegistration({ studentId, statusKey = 0, onChange
     setBusy(true); setError(''); setMessage('');
     try {
       await requestContactVerification('GUARDIAN_VERIFICATION');
-      setMessage('Email sent to your main guardian. After they agree, refresh this page to take your photos.');
+      setMessage('Email requested for your main guardian. After they agree, refresh this page to take your photos.');
     } catch (failure) { setError(apiMessage(failure)); }
     finally { setBusy(false); }
   }

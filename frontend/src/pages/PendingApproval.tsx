@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { PendingRegistration, SelfProfileEditor } from '../features/student-signup';
+import { PendingRegistration, SelfProfileEditor, type ProfileSaveChange } from '../features/student-signup';
 import { useTheme } from '../hooks/useTheme';
 import ThemeToggleButton from '../components/ThemeToggleButton';
 import BrandMark, { BRAND_NAME } from '../components/BrandMark';
@@ -20,7 +20,12 @@ export default function PendingApproval({ user, status, onLogout }: Props) {
   // A profile save can change the registration (contract 10) and the registration panel can change what the profile
   // warns about, so either one asks both to read the status again.
   const [statusKey, setStatusKey] = useState(0);
+  const [guardianChangeKey, setGuardianChangeKey] = useState(0);
   const refreshStatus = () => setStatusKey(key => key + 1);
+  const profileSaved = ({ mainGuardianChanged }: ProfileSaveChange) => {
+    if (mainGuardianChanged) setGuardianChangeKey(key => key + 1);
+    refreshStatus();
+  };
 
   return (
     <div className="student-portal">
@@ -77,8 +82,9 @@ export default function PendingApproval({ user, status, onLogout }: Props) {
               </>
             )}
             {!rejected && <>
-              <SelfProfileEditor pending statusKey={statusKey} onSaved={refreshStatus} />
-              <PendingRegistration studentId={user.id} statusKey={statusKey} onChanged={refreshStatus} />
+              <SelfProfileEditor pending statusKey={statusKey} onSaved={profileSaved} />
+              <PendingRegistration studentId={user.id} statusKey={statusKey} onChanged={refreshStatus}
+                guardianChangeKey={guardianChangeKey} />
             </>}
           </section>
         </div>

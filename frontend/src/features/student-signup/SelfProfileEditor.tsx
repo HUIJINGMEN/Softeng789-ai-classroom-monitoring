@@ -72,8 +72,14 @@ interface Props {
   readonly pending?: boolean;
   /** Changes when the pending registration changed elsewhere on the page, so the face status is read again. */
   readonly statusKey?: number;
-  /** Called after a save, so the page can read the registration status again. */
-  readonly onSaved?: () => void;
+  /** Called after a save, so the page can read the registration status again and react to a new main guardian. */
+  readonly onSaved?: (change: ProfileSaveChange) => void;
+}
+
+/** What a save changed that other parts of the pending page must act on at once. */
+export interface ProfileSaveChange {
+  /** The main guardian's revision changed (new email, or a changed recorded name or relationship). */
+  readonly mainGuardianChanged: boolean;
 }
 
 export default function SelfProfileEditor({ pending = false, statusKey = 0, onSaved }: Props) {
@@ -139,7 +145,8 @@ export default function SelfProfileEditor({ pending = false, statusKey = 0, onSa
       if (!active.current) return;
       setSaved(value); setDraft(profileDraft(value)); setPolicyAccepted(false); setFaceLossAckFor(null);
       setMessage('Profile saved.');
-      onSaved?.();
+      // A secondary guardian change keeps the main guardian's revision, so it never closes the camera.
+      onSaved?.({ mainGuardianChanged: (mainGuardian(saved)?.revision ?? null) !== (mainGuardian(value)?.revision ?? null) });
     });
   };
   const send = (purpose: VerificationPurpose) => void run(async () => {

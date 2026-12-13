@@ -2,7 +2,7 @@ export { default as AdminGuardianWithdrawal } from './AdminGuardianWithdrawal';
 export { default as GuardianListFields } from './GuardianListFields';
 export { default as GuardianReview } from './GuardianReview';
 export { default as PendingRegistration } from './PendingRegistration';
-export { default as SelfProfileEditor } from './SelfProfileEditor';
+export { default as SelfProfileEditor, type ProfileSaveChange } from './SelfProfileEditor';
 export {
   GUARDIAN_CONFIRMATION_OPTIONS, NO_REGISTRATION_OPTIONS, approvalIssue, approvalReadiness, approvalRequest,
   faceSetupLabel, faceSetupRank, guardianCheckStatus, pendingCaptureNotice, pendingFaceSetup, photosReviewable,

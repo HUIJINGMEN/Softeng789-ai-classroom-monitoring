@@ -145,7 +145,7 @@ export default function RegistrationReview({ student, busy, error, onClose, onAp
 
       <FacePhotos review={photos.review} loading={photos.loading} faceSetup={faceSetup} reviewable={reviewable}
         decision={photoDecision} onDecision={setPhotoDecision} busy={busy} />
-      {!photos.loading && (faceSetup === 'PHOTOS_PENDING' || !!photos.error) && <p className="registration-approval__reload">
+      {!photos.loading && (faceSetup === 'PHOTOS_PENDING' || faceSetup === 'UNKNOWN' || !!photos.error) && <p className="registration-approval__reload">
         <button type="button" className="btn btn--sm" disabled={busy} onClick={reloadPhotos}>Reload photos</button></p>}
 
       <label className="registration-approval__confirm"><input type="checkbox" checked={confirmed} disabled={busy}
@@ -178,6 +178,8 @@ function FacePhotos({ review, loading, faceSetup, reviewable, decision, onDecisi
 }) {
   if (loading) return <p role="status">Loading the face photos…</p>;
   if (!review) return null;
+  if (faceSetup === 'UNKNOWN') return <p role="alert">The face photos could not be checked: the set is incomplete or its
+    state is unknown. Reload the photos before approving.</p>;
   if (!reviewable) {
     if (faceSetup === 'PHOTOS_PENDING' || faceSetup === 'PHOTOS_EXPIRED') return <p role="alert">The face photos are no
       longer available. Approving uses manual attendance; the student can choose face attendance later.</p>;
