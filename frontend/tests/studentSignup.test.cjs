@@ -592,7 +592,7 @@ test('admin queue counts ready rows from the server summary and shows "Issued on
   assert.equal(nodes(searched).filter(node => node.type === 'tr' && node.props.className).length, 1);
 });
 
-function pendingCapture(minor) {
+function pendingCapture(minor, responses) {
   const state = []; let cursor = 0; const effects = new Map(); const sent = [];
   const react = { ...require('react'),
     useState(initial) { const index = cursor++; if (!(index in state)) state[index] = initial;
@@ -601,10 +601,14 @@ function pendingCapture(minor) {
       if (effects.get(index) !== key) { effects.set(index, key); callback(); } },
   };
   const options = { faceEnabled: true, noticeVersion: 'adult-v1', minorFaceEnabled: true, minorNoticeVersion: 'minor-v1', provider: 'local' };
+  // Each options request takes the next queued answer (a value or a promise); the last one repeats.
+  const queue = responses ?? [options];
+  let calls = 0;
+  const nextOptions = () => queue[Math.min(calls++, queue.length - 1)];
   const Capture = load('PendingFaceCapture.tsx', {
     react, 'react/jsx-runtime': jsx, '../../components/auth/RegistrationCamera': 'Camera',
     '../../lib/faceEnrollment': { hasRequiredEnrollmentCaptures: captures => captures.length === 7 },
-    '../../lib/apiClient': { apiMessage: String, request: async () => options },
+    '../../lib/apiClient': { apiMessage: String, request: async () => nextOptions() },
     '../../lib/studentApi': { getRegistrationAttendance: async () => ({ captureAllowed: true, faceSetup: 'READY_TO_CAPTURE' }),
       registrationCaptureCheckPath: id => '/check/' + id, submitRegistrationCaptures: async (...args) => { sent.push(args); } },
     '../legal-notices': { PolicyDialog: 'PolicyDialog', faceProvider: () => 'local' },
@@ -632,4 +636,97 @@ test('pending recapture asks an adult to confirm being 18 or older and sends adu
     assert.equal(h.sent.length, 1);
     assert.deepEqual([h.sent[0][0], h.sent[0][2], h.sent[0][3]], ['student-1', notice, !minor]);
   }
+});
+
+test('pending capture keeps the notice and consent closed until the notice, provider and backup are loaded', async () => {
+  let release;
+  const slow = new Promise(resolve => { release = resolve; });
+  const h = pendingCapture(true, [slow]);
+  h.render(); await settle();
+  let view = h.render();
+  const box = () => nodes(h.render()).find(node => node.type === 'input');
+  const link = () => nodes(h.render()).find(node => node.type === 'button' && node.props.className === 'policy-link');
+  assert.equal(box().props.disabled, true, 'no consent before the notice is known');
+  assert.equal(link().props.disabled, true, 'no default notice text before the provider is known');
+  assert.ok(text(view).includes('Loading the face-data notice'));
+  box().props.onChange({ target: { checked: true } });
+  assert.equal(box().props.checked, false, 'a tick before loading is ignored');
+  release({ faceEnabled: true, noticeVersion: 'adult-v1', minorFaceEnabled: true, minorNoticeVersion: 'minor-v1', provider: 'cares' });
+  await settle(); view = h.render();
+  assert.equal(box().props.disabled, false);
+  assert.equal(link().props.disabled, false);
+});
+
+test('a provider or backup change on the recheck drops the consent and stops the camera', async () => {
+  const local = { faceEnabled: true, noticeVersion: 'adult-v1', minorFaceEnabled: true, minorNoticeVersion: 'minor-v1', provider: 'local', localBackup: false };
+  for (const changed of [{ ...local, provider: 'cares' }, { ...local, localBackup: true }, { ...local, minorNoticeVersion: 'minor-v2' }]) {
+    const h = pendingCapture(true, [local, changed]);
+    h.render(); await settle();
+    nodes(h.render()).find(node => node.type === 'input').props.onChange({ target: { checked: true } });
+    h.render(); await settle();
+    // React renders again at once after a state update during render; the harness needs the extra render.
+    assert.equal(nodes(h.render()).some(node => node.type === 'Camera'), false, JSON.stringify(changed));
+    const view = h.render();
+    assert.equal(nodes(view).find(node => node.type === 'input').props.checked, false);
+    assert.ok(text(view).includes('The face-data notice changed. Read it again and agree before taking photos.'));
+    assert.equal(h.sent.length, 0);
+  }
+});
+
+test('the approval photo state follows the latest review: removed, expired or new photos replace the queue row', () => {
+  const pending = { attendanceMode: 'FACE', state: 'PENDING', photos: Array(7).fill('p') };
+  assert.equal(consent.reviewedFaceSetup('NONE', pending), 'PHOTOS_PENDING');
+  assert.equal(consent.reviewedFaceSetup('PHOTOS_PENDING', { attendanceMode: 'MANUAL', state: 'NOT_REQUESTED', photos: [] }), 'NONE');
+  assert.equal(consent.reviewedFaceSetup('PHOTOS_PENDING', { attendanceMode: 'FACE', state: 'EXPIRED', photos: [] }), 'PHOTOS_EXPIRED');
+  assert.equal(consent.reviewedFaceSetup('PHOTOS_PENDING', { attendanceMode: 'FACE', state: 'PENDING', photos: [] }), 'UNKNOWN');
+  assert.equal(consent.reviewedFaceSetup('PHOTOS_PENDING', { attendanceMode: 'FACE', state: 'REJECTED', photos: [] }), 'NONE');
+  assert.equal(consent.reviewedFaceSetup('READY_TO_CAPTURE', { attendanceMode: 'FACE_LATER', state: 'PENDING', photos: [] }), 'READY_TO_CAPTURE');
+  assert.equal(consent.reviewedFaceSetup('PHOTOS_PENDING', { attendanceMode: 'FACE_LATER', state: 'PENDING', photos: [] }), 'UNKNOWN');
+  assert.equal(consent.reviewedFaceSetup('NONE', { attendanceMode: 'SOMETHING_NEW', state: 'PENDING', photos: [] }), 'UNKNOWN');
+  assert.equal(consent.reviewedFaceSetup('AWAITING_GUARDIAN', null), 'AWAITING_GUARDIAN');
+});
+
+function pendingRegistration(summary, guardianVerified, accountEmail = true) {
+  const state = []; let cursor = 0; const effects = new Map(); const requests = [];
+  const react = { ...require('react'),
+    useState(initial) { const index = cursor++; if (!(index in state)) state[index] = initial;
+      return [state[index], next => { state[index] = typeof next === 'function' ? next(state[index]) : next; }]; },
+    useEffect(callback, deps) { const index = cursor++; const key = JSON.stringify(deps);
+      if (effects.get(index) !== key) { effects.set(index, key); callback(); } },
+  };
+  const profile = selfProfile({ guardians: [{ ...verifiedMain, emailVerifiedAt: guardianVerified ? 'now' : null }] });
+  const Pending = load('PendingRegistration.tsx', {
+    react, 'react/jsx-runtime': jsx, './PendingFaceCapture': 'PendingFaceCapture',
+    '../../lib/apiClient': { apiMessage: error => error.message },
+    '../../lib/workflowCapabilities': { useWorkflowCapabilities: () => ({ capabilities: { accountEmail }, error: '' }) },
+    '../../lib/studentApi': { getRegistrationAttendance: async () => summary, chooseManualAttendance: async () => {} },
+    './profileApi': { getSelfProfile: async () => profile, mainGuardian: api.mainGuardian,
+      requestContactVerification: async purpose => { requests.push(purpose); } },
+  }).default;
+  const render = () => { cursor = 0; return Pending({ studentId: 'student-1' }); };
+  return { render, requests };
+}
+
+test('a minor waiting for a verified guardian can ask for the face consent email; nothing is sent automatically', async () => {
+  const waiting = { attendanceMode: 'FACE_LATER', faceReviewState: 'PENDING', captureAllowed: false, faceSetup: 'AWAITING_GUARDIAN' };
+  const h = pendingRegistration(waiting, true);
+  h.render(); await settle();
+  let view = h.render();
+  assert.ok(text(view).includes('No email is sent until you ask for it.'));
+  const button = () => nodes(h.render()).find(node => node.type === 'button' && node.props.children === 'Email my main guardian about face attendance');
+  assert.equal(h.requests.length, 0);
+  await button().props.onClick();
+  await settle();
+  assert.deepEqual(h.requests, ['GUARDIAN_VERIFICATION']);
+  assert.ok(text(h.render()).includes('Email sent to your main guardian'));
+  // An unverified guardian is emailed from the profile editor, so the page points there instead of a second button.
+  const unverified = pendingRegistration(waiting, false);
+  unverified.render(); await settle(); view = unverified.render();
+  assert.equal(nodes(view).some(node => node.type === 'button' && /Email my main guardian/.test(String(node.props.children))), false);
+  assert.ok(text(view).includes('Send main guardian verification'));
+  // Without account email the button stays disabled and says so.
+  const offline = pendingRegistration(waiting, true, false);
+  offline.render(); await settle(); view = offline.render();
+  assert.equal(nodes(view).find(node => node.type === 'button' && node.props.children === 'Email my main guardian about face attendance').props.disabled, true);
+  assert.ok(text(view).includes('No email has been sent.'));
 });

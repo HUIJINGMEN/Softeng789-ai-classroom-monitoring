@@ -104,11 +104,24 @@ export function pendingCaptureNotice(options: RegistrationOptions | null | undef
   return options.minorFaceEnabled ? options.minorNoticeVersion ?? '' : '';
 }
 
-/** The approval dialog's photo state. Photos sent after the queue loaded still need a decision. */
+/**
+ * The approval dialog's photo state from the latest review, which wins over the queue row: photos sent, removed or
+ * expired after the queue loaded change the decision. Only the guardian wait states come from the queue, because the
+ * review does not carry consent.
+ */
 export function reviewedFaceSetup(listed: FaceSetup | 'UNKNOWN',
   review?: { attendanceMode?: string; state?: string; photos?: readonly unknown[] } | null): FaceSetup | 'UNKNOWN' {
-  if (review?.attendanceMode === 'FACE' && review.state === 'PENDING' && (review.photos?.length ?? 0) > 0) return 'PHOTOS_PENDING';
-  return listed;
+  if (!review) return listed;
+  if (review.attendanceMode === 'MANUAL') return 'NONE';
+  if (review.attendanceMode === 'FACE') {
+    if (review.state === 'PENDING' && (review.photos?.length ?? 0) > 0) return 'PHOTOS_PENDING';
+    if (review.state === 'EXPIRED') return 'PHOTOS_EXPIRED';
+    // A pending row without photos cannot be read; a decided row needs no photo decision, as the queue says.
+    return review.state === 'PENDING' ? 'UNKNOWN' : 'NONE';
+  }
+  if (review.attendanceMode === 'FACE_LATER')
+    return listed === 'AWAITING_GUARDIAN' || listed === 'READY_TO_CAPTURE' ? listed : 'UNKNOWN';
+  return 'UNKNOWN';
 }
 
 /** Admin queue sort order: decisions needed first, unknown last. */

@@ -18,14 +18,16 @@ interface Props {
 
 /**
  * A pending student's own seven photos: a minor after the guardian's consent, or an adult whose photos expired or who
- * replaces them. The camera stays off until the notice is accepted again, and accepting rechecks the server first.
+ * replaces them. The notice and the consent box wait for the server's notice, provider and backup setting. Accepting
+ * rechecks the server first, and consent given under one notice never carries over to another.
  */
 export default function PendingFaceCapture({ studentId, minor, onSubmitted, onCancel }: Props) {
   const [options, setOptions] = useState<RegistrationOptions | null>(null);
   // null while checking; '' when capture is not allowed now.
   const [notice, setNotice] = useState<string | null>(null);
   const [check, setCheck] = useState(0);
-  const [consent, setConsent] = useState(false);
+  // The notice key the student agreed under, or null.
+  const [consentedUnder, setConsentedUnder] = useState<string | null>(null);
   const [captures, setCaptures] = useState<FaceEnrollmentCapture[]>([]);
   const [retakeIndex, setRetakeIndex] = useState<number | null>(null);
   const [showNotice, setShowNotice] = useState(false);
@@ -33,7 +35,7 @@ export default function PendingFaceCapture({ studentId, minor, onSubmitted, onCa
   const [error, setError] = useState('');
   useEffect(() => {
     let active = true;
-    const closeCamera = () => { setConsent(false); setCaptures([]); setRetakeIndex(null); };
+    const closeCamera = () => { setConsentedUnder(null); setCaptures([]); setRetakeIndex(null); };
     Promise.all([request<RegistrationOptions>('/api/auth/registration-options'), getRegistrationAttendance(studentId)])
       .then(([latest, summary]) => {
         if (!active) return;
@@ -46,12 +48,20 @@ export default function PendingFaceCapture({ studentId, minor, onSubmitted, onCa
       });
     return () => { active = false; };
   }, [studentId, minor, check]);
-  const complete = hasRequiredEnrollmentCaptures(captures);
-  const ready = !!notice && consent && complete && retakeIndex === null && !busy;
   const provider = options?.provider;
+  // The text shown depends on the notice version, the provider and the local backup, so consent is tied to all three.
+  const noticeKey = notice && options ? [notice, provider ?? '', String(!!options.localBackup)].join('|') : '';
+  if (consentedUnder !== null && noticeKey !== '' && consentedUnder !== noticeKey) {
+    setConsentedUnder(null); setCaptures([]); setRetakeIndex(null);
+    setError('The face-data notice changed. Read it again and agree before taking photos.');
+  }
+  const consent = consentedUnder !== null && consentedUnder === noticeKey;
+  const complete = hasRequiredEnrollmentCaptures(captures);
+  const ready = consent && complete && retakeIndex === null && !busy;
 
   function changeConsent(value: boolean) {
-    setConsent(value);
+    if (value && !noticeKey) return;
+    setConsentedUnder(value ? noticeKey : null);
     // Clearing the notice here, not in the effect, keeps the camera from mounting for one render on the old answer.
     if (value) { setNotice(null); setError(''); setCheck(count => count + 1); }
     else { setCaptures([]); setRetakeIndex(null); }
@@ -67,23 +77,24 @@ export default function PendingFaceCapture({ studentId, minor, onSubmitted, onCa
     <h3>Take your face photos</h3>
     <p>Read the notice again before you start. Capture only yourself in good light. The school checks the photos before
       face attendance starts. Sending new photos replaces any you sent before.</p>
-    <button type="button" className="policy-link" onClick={() => setShowNotice(true)}>Read the face-data notice</button>
-    <label className="self-profile-check"><input type="checkbox" checked={consent} disabled={busy || notice === ''}
+    <button type="button" className="policy-link" disabled={!noticeKey} onClick={() => setShowNotice(true)}>Read the face-data notice</button>
+    <label className="self-profile-check"><input type="checkbox" checked={consentedUnder !== null} disabled={busy || !noticeKey}
       onChange={event => changeConsent(event.target.checked)} />
       {minor ? 'I have read the notice and agree to use face attendance.'
         : 'I am 18 or older and agree to the face recognition policy.'}</label>
     {notice === '' && <p role="alert">Face photos are not available right now. Refresh this page, or use manual attendance.</p>}
-    {consent && notice
+    {consent
       ? <RegistrationCamera captures={captures} onChange={setCaptures} busy={busy} retakeIndex={retakeIndex}
           onRetakeChange={setRetakeIndex} visionProvider={provider} validationPath={registrationCaptureCheckPath(studentId)} />
-      : <p>{consent && notice === null ? 'Checking that you can take photos…' : 'Your camera stays off until you agree above.'}</p>}
+      : <p>{consentedUnder !== null && notice === null ? 'Checking that you can take photos…'
+        : notice === null ? 'Loading the face-data notice…' : 'Your camera stays off until you agree above.'}</p>}
     {error && <p role="alert">{error}</p>}
     <div className="pending-face-capture__actions">
       <button type="button" className="btn" disabled={busy} onClick={onCancel}>Cancel</button>
       <button type="button" className="btn btn--primary" disabled={!ready} onClick={() => void submit()}>
         {busy ? 'Submitting securely…' : 'Submit photos for review'}</button>
     </div>
-    {showNotice && <PolicyDialog kind={minor ? 'face-minor' : 'face-adult'} provider={faceProvider(provider, options?.localBackup)}
+    {showNotice && noticeKey && <PolicyDialog kind={minor ? 'face-minor' : 'face-adult'} provider={faceProvider(provider, options?.localBackup)}
       version={notice || undefined} onClose={() => setShowNotice(false)} />}
   </section>;
 }

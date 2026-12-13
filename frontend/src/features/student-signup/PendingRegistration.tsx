@@ -1,16 +1,18 @@
 import { useEffect, useState } from 'react';
 import './pending-registration.css';
 import { apiMessage } from '../../lib/apiClient';
+import { useWorkflowCapabilities } from '../../lib/workflowCapabilities';
 import { chooseManualAttendance, getRegistrationAttendance, type RegistrationAttendanceSummary } from '../../lib/studentApi';
 import PendingFaceCapture from './PendingFaceCapture';
-import { getSelfProfile } from './profileApi';
+import { getSelfProfile, mainGuardian, requestContactVerification } from './profileApi';
 import { isMinor } from './profileFormModel';
 import { pendingFaceSetup, type FaceSetup } from './signupConsentModel';
 
 const STATUS: Record<FaceSetup | 'UNKNOWN', string> = {
   NONE: 'Manual attendance selected. Your registration does not need face photos.',
-  AWAITING_GUARDIAN: 'Waiting for your main guardian. They get an email to give permission for this signup and to decide '
-    + 'on face attendance. You can take your face photos here after they agree.',
+  AWAITING_GUARDIAN: 'Waiting for your main guardian. Send them the guardian email: in it they give permission for this '
+    + 'signup and decide on face attendance. You can take your face photos here after they agree. No email is sent '
+    + 'until you ask for it.',
   READY_TO_CAPTURE: 'Your guardian agreed to face attendance. Take your seven face photos so the school can check them '
     + 'with your registration.',
   PHOTOS_PENDING: 'Your face photos are waiting for the school to check them. They are not used for attendance yet.',
@@ -26,6 +28,9 @@ const CAPTURE_LABEL: Partial<Record<FaceSetup, string>> = {
 export default function PendingRegistration({ studentId }: { readonly studentId: string }) {
   const [summary, setSummary] = useState<RegistrationAttendanceSummary | null>(null);
   const [minor, setMinor] = useState<boolean | null>(null);
+  // A claimed account can keep a verified main guardian who still has to agree to face attendance for this signup.
+  const [guardianVerified, setGuardianVerified] = useState(false);
+  const availability = useWorkflowCapabilities();
   const [load, setLoad] = useState(0);
   const [capturing, setCapturing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -34,13 +39,25 @@ export default function PendingRegistration({ studentId }: { readonly studentId:
   useEffect(() => {
     let cancelled = false;
     Promise.all([getRegistrationAttendance(studentId), getSelfProfile()])
-      .then(([value, profile]) => { if (!cancelled) { setSummary(value); setMinor(isMinor(profile.dateOfBirth)); } })
+      .then(([value, profile]) => {
+        if (cancelled) return;
+        setSummary(value); setMinor(isMinor(profile.dateOfBirth)); setGuardianVerified(!!mainGuardian(profile)?.emailVerifiedAt);
+      })
       .catch(failure => { if (!cancelled) setError(apiMessage(failure)); });
     return () => { cancelled = true; };
   }, [studentId, load]);
   const setup = summary ? pendingFaceSetup(summary) : null;
   const captureLabel = setup && setup !== 'UNKNOWN' && summary?.captureAllowed ? CAPTURE_LABEL[setup] : undefined;
   const faceSelected = setup !== null && setup !== 'NONE' && setup !== 'UNKNOWN';
+
+  async function emailGuardian() {
+    setBusy(true); setError(''); setMessage('');
+    try {
+      await requestContactVerification('GUARDIAN_VERIFICATION');
+      setMessage('Email sent to your main guardian. After they agree, refresh this page to take your photos.');
+    } catch (failure) { setError(apiMessage(failure)); }
+    finally { setBusy(false); }
+  }
 
   async function useManual() {
     setBusy(true); setError(''); setMessage('');
@@ -56,6 +73,12 @@ export default function PendingRegistration({ studentId }: { readonly studentId:
   return <div className="pending-registration">
     {!summary && !error && <p role="status">Checking your registration…</p>}
     {setup && <p>{STATUS[setup]}</p>}
+    {setup === 'AWAITING_GUARDIAN' && (guardianVerified
+      ? <button type="button" className="btn btn--primary" disabled={busy || !availability.capabilities?.accountEmail}
+          onClick={() => void emailGuardian()}>Email my main guardian about face attendance</button>
+      : <p>Use "Send main guardian verification" in your profile above.</p>)}
+    {setup === 'AWAITING_GUARDIAN' && guardianVerified && availability.capabilities?.accountEmail === false
+      && <p>Guardian email is unavailable in this environment. Contact the school. No email has been sent.</p>}
     {captureLabel && <button type="button" className="btn btn--primary" disabled={busy} onClick={() => { setMessage(''); setCapturing(true); }}>{captureLabel}</button>}
     {faceSelected && <>
       <p>Using manual attendance removes your pending ClassLens photos and ends your face consent for this signup. If the
