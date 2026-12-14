@@ -88,12 +88,13 @@ pending page ("Email my main guardian about face attendance").
 | `AWAITING_GUARDIAN` | A minor waits for the main guardian's permission and face consent |
 | `READY_TO_CAPTURE` | Capture is allowed and no photos are waiting |
 | `PHOTOS_PENDING` | Seven photos wait for the school's check |
-| `PHOTOS_EXPIRED` | An adult's photos expired before the check |
+| `PHOTOS_EXPIRED` | The photos (an adult's or a minor's) expired before the check |
 
 For a minor, `captureAllowed` needs: pending, flag on, own consent not withdrawn, the main guardian's
 verified email, signup permission and attestation for the current revision, and an open Phase 4C grant
 for that revision under the current provider's guardian notice. The relationship is confirmed later,
-at approval. An adult with expired photos may capture again while pending.
+at approval. With those conditions a minor may also replace photos that are still waiting, or capture
+again after they expire. An adult may capture again only after the photos expire.
 
 The student captures on the pending page:
 
@@ -101,7 +102,8 @@ The student captures on the pending page:
 - `POST .../registration-captures`: `metadata`, seven `images` (7 MiB in total), `consentGiven=true`,
   the current notice, and `adultConfirmed=true` for an adult. Poses run `front, slight_left, left,
   slight_right, right, chin_up, chin_down`.
-- A new submission replaces the waiting photos and keeps the first submission's seven-day deadline.
+- A new submission replaces the waiting photos. Replacing photos that are still waiting keeps the first
+  submission's seven-day deadline; a submission after the photos expired starts a new seven-day deadline.
   The latest submission time is the consent time used at approval.
 - Limits: checks 60 a minute per student, 60 per IP and 120 in total; submissions 10 an hour per
   student, 30 per IP and 120 in total. Counted in memory per server instance. Over a limit the server
@@ -125,12 +127,16 @@ acting. When a guardian confirmation and a profile save race, the first commit w
 returns 400 after the save, and a stale profile save returns 409 after the confirmation.
 
 The pending profile editor reads the registration status and says before saving which row applies.
-When the change would end face attendance, or the status cannot be read, saving needs the tick "I
+When the change would end face attendance, or the status cannot be read (whatever the guardian fields
+show), saving needs the tick "I
 understand that saving ends face attendance for this signup and deletes any face photos waiting for the
 school". When a save gives the main guardian a new revision, a minor's open camera closes at once and
 its photos are discarded, before the registration is read again; a save that keeps the revision (a
 phone number, or a secondary guardian) leaves the camera open. After every save the pending page reads
-the registration again and closes an open camera when capture is no longer allowed. Asking for the
+the registration again and closes an open camera when capture is no longer allowed; a refusal in the
+status closes it even if the profile read fails. Capture can start only from the latest read: while it
+loads the page says "Checking your registration…", and when it fails the page shows the error and "Try
+again", and face photos stay off until a read succeeds. Asking for the
 guardian email reports "Email requested", because the server only accepts the request (202).
 
 ## Withdrawal
@@ -233,8 +239,8 @@ legacy-webcam overlay the same migration is V16.
 | Check | Result |
 | --- | --- |
 | `cd backend && mvn -q test` | Passed (Codex, `6ea422e`): 936 run, 927 passed, 0 failed, 9 skipped (8 need PostgreSQL, 1 needs `CV_TEST_SERVICE_URL`) |
-| `cd frontend && npm test` | Passed (`a06c028`): 599 run, 0 failed, including the module boundary check |
-| `cd frontend && npm run build`, `npx tsc --noEmit` | Passed (`a06c028`) |
+| `cd frontend && npm test` | Passed (`48b8dd1`): 601 run, 0 failed, including the module boundary check |
+| `cd frontend && npm run build`, `npx tsc --noEmit` | Passed (`48b8dd1`) |
 | Script tests | Codex: 13 passed; 7 known Windows errors (`os.O_DIRECTORY`, symlink privilege) |
 | `scripts/test-local-legacy-webcam-migrations.py` | Passed (Codex): 4 |
 | AI service tests | Not run: Phase 4D does not change the AI service |

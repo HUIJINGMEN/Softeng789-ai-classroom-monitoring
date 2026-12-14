@@ -12,6 +12,9 @@ Browser authentication uses HttpOnly session cookies and CSRF protection, includ
 
 ### Registration extension (2026-10-20)
 
+> Historical. The current signup (no class or student ID entry, terms acceptance, face enrollment by
+> default, guardian consent for minors, one-step approval) is in the [Phase 4D guide](phase4d-signup-consent.md).
+
 New students choose **Manual attendance** (default, no photos) or **Face attendance**. Both create a `PENDING` account and class requests. Face attendance is an optional adult-volunteer pilot: after explicit consent, the student takes seven prompted webcam captures. The real YuNet/SFace enrollment endpoint checks image quality, one face per capture and identity consistency before creating the registration. Failure leaves no account or class requests. Poses and liveness are not automatically verified.
 
 ```mermaid
@@ -45,7 +48,7 @@ Run the repository Flyway migration command before restarting the backend, even 
 | GET `/api/auth/students/{id}/registration-attendance` | Student self only: mode and state |
 | PUT `/api/auth/students/{id}/registration-attendance/manual` | Pending student self only: erase photos/templates, withdraw biometric consent, keep account pending |
 
-Test registration with a new student ID/email: sign out → Create account → enter details and choose an active class → select attendance method → submit → see Registration submitted. Sign in as **admin** → Registrations → Review → independently verify identity → confirm → approve. Sign in again as the student or use Refresh approval status. Face-approved students can request photo attendance without repeating teacher enrollment; manual-approved students use manual attendance. This administrator approval is separate from a teacher's later attendance approval.
+Historical test (before Phase 4D): test registration with a new student ID/email: sign out → Create account → enter details and choose an active class → select attendance method → submit → see Registration submitted. Sign in as **admin** → Registrations → Review → independently verify identity → confirm → approve. Sign in again as the student or use Refresh approval status. Face-approved students can request photo attendance without repeating teacher enrollment; manual-approved students use manual attendance. This administrator approval is separate from a teacher's later attendance approval.
 
 Students open their portal overview, choose a currently available class, consent to capture, and take one webcam photo. Spring authenticates the student, checks active class membership and the check-in window, and sends **only that student's templates** to the existing YuNet/SFace service. Exactly one detected face with a `MATCH_CANDIDATE` for that student creates a pending request. No attendance is written at this stage.
 

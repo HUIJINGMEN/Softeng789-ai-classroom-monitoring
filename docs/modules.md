@@ -183,7 +183,8 @@ as low attendance. Regression coverage: `attendanceRateConsistency.test.cjs`, `a
   decision in one transaction. Frontend `features/student-signup/` owns the pending page and the approval
   models, `features/legal-notices/` the policy texts, and `components/auth/RegistrationCamera.tsx` is the
   one enrollment camera.
-- New-student registration opens the original account/classes form directly and does not require
+- Historical (before Phase 4D; the current signup is in [phase4d-signup-consent.md](phase4d-signup-consent.md)):
+  new-student registration opens the original account/classes form directly and does not require
   email delivery or an email proof. Face verification, consent and PENDING administrator approval
   remain mandatory. `emailProof` is optional on the student DTO only for this first-time path;
   claiming an existing passwordless student still requires a valid identity-bound proof and cannot

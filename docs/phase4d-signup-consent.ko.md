@@ -85,11 +85,12 @@ Phase 4C 규칙은 그대로입니다. 18세 미만 학생의 얼굴은 학생 �
 | `AWAITING_GUARDIAN` | 미성년자가 주 보호자의 가입 허락과 얼굴 동의를 기다림 |
 | `READY_TO_CAPTURE` | 촬영할 수 있고 기다리는 사진이 없음 |
 | `PHOTOS_PENDING` | 사진 7장이 학교의 확인을 기다림 |
-| `PHOTOS_EXPIRED` | 성인의 사진이 확인 전에 만료됨 |
+| `PHOTOS_EXPIRED` | 사진(성인 또는 미성년자)이 확인 전에 만료됨 |
 
 미성년자의 `captureAllowed`에는 다음이 모두 필요합니다: 승인 대기, 플래그 켜짐, 철회되지 않은 본인 동의,
 현재 revision에 대한 주 보호자 이메일 인증·가입 허락·보호자 확인, 현재 provider의 보호자 고지로 받은 열린
-Phase 4C grant. 관계 확인은 승인 때 합니다. 사진이 만료된 성인은 대기 중에 다시 촬영할 수 있습니다.
+Phase 4C grant. 관계 확인은 승인 때 합니다. 이 조건을 갖춘 미성년자는 기다리는 사진을 바꾸거나 만료 뒤 다시
+촬영할 수도 있습니다. 성인은 사진이 만료된 뒤에만 다시 촬영할 수 있습니다.
 
 학생은 대기 화면에서 촬영합니다.
 
@@ -97,8 +98,8 @@ Phase 4C grant. 관계 확인은 승인 때 합니다. 사진이 만료된 성�
 - `POST .../registration-captures`: `metadata`, `images` 7장(합계 7 MiB), `consentGiven=true`, 현재 고지,
   성인은 `adultConfirmed=true`. 포즈 순서는 `front, slight_left, left, slight_right, right, chin_up,
   chin_down`입니다.
-- 다시 제출하면 기다리던 사진을 바꾸고, 첫 제출의 7일 기한은 그대로 둡니다. 승인 때 쓰는 동의 시각은 마지막
-  제출 시각입니다.
+- 다시 제출하면 기다리던 사진을 바꿉니다. 아직 기다리는 사진을 바꾸면 첫 제출의 7일 기한이 그대로이고,
+  만료된 뒤 다시 제출하면 새 제출 시각부터 7일입니다. 승인 때 쓰는 동의 시각은 마지막 제출 시각입니다.
 - 횟수 제한: 사진 검사는 분당 학생 60, IP 60, 전체 120회, 제출은 시간당 학생 10, IP 30, 전체 120회입니다.
   서버 인스턴스별 메모리에서 셉니다. 넘으면 429 problem+json `Too many photo requests. Wait and try again.`을
   돌려주고 `Retry-After`는 없습니다.
@@ -121,11 +122,13 @@ revision이 그대로라 아래 내용이 적용되지 않습니다.
 400, 보호자 확인이 먼저면 오래된 프로필 저장은 409입니다.
 
 승인 대기 화면의 프로필 편집기는 등록 상태를 읽어서 저장 전에 어느 경우인지 알려 줍니다. 얼굴 출석이 끝나는
-변경이거나 상태를 읽지 못했으면 "I understand that saving ends face attendance for this signup and deletes any
+변경이거나, 보호자 정보와 상관없이 상태를 읽지 못했으면 "I understand that saving ends face attendance for this signup and deletes any
 face photos waiting for the school"을 체크해야 저장할 수 있습니다. 저장으로 주 보호자의 revision이 바뀌면,
 미성년자의 열린 카메라는 등록 상태를 다시 읽기 전에 바로 닫히고 찍은 사진도 버립니다. revision이 그대로인
 저장(전화번호, 보조 보호자)은 카메라를 닫지 않습니다. 저장할 때마다 대기 화면이 등록 상태를 다시 읽고, 더 이상
-촬영할 수 없으면 열려 있던 카메라를 닫습니다. 보호자 메일을 요청하면 "Email requested"라고 알립니다. 서버는
+촬영할 수 없으면 열려 있던 카메라를 닫습니다. 프로필 조회가 실패해도 상태가 촬영을 거부하면 카메라를 닫습니다.
+촬영은 가장 최근 조회 결과로만 시작할 수 있습니다. 조회하는 동안은 "Checking your registration…"이 보이고,
+조회가 실패하면 오류와 "Try again" 버튼이 나오며 조회에 성공할 때까지 촬영할 수 없습니다. 보호자 메일을 요청하면 "Email requested"라고 알립니다. 서버는
 요청을 접수(202)만 하기 때문입니다.
 
 ## 철회
@@ -219,8 +222,8 @@ legacy-webcam overlay에서는 같은 마이그레이션이 V16입니다.
 | 검사 | 결과 |
 | --- | --- |
 | `cd backend && mvn -q test` | 통과(Codex, `6ea422e`): 936건 중 927건 통과, 실패 0, 생략 9(PostgreSQL 필요 8, `CV_TEST_SERVICE_URL` 필요 1) |
-| `cd frontend && npm test` | 통과(`a06c028`): 599건, 실패 0, 모듈 경계 검사 포함 |
-| `cd frontend && npm run build`, `npx tsc --noEmit` | 통과(`a06c028`) |
+| `cd frontend && npm test` | 통과(`48b8dd1`): 601건, 실패 0, 모듈 경계 검사 포함 |
+| `cd frontend && npm run build`, `npx tsc --noEmit` | 통과(`48b8dd1`) |
 | 스크립트 테스트 | Codex: 13건 통과, 알려진 Windows 오류 7건(`os.O_DIRECTORY`, 심볼릭 링크 권한) |
 | `scripts/test-local-legacy-webcam-migrations.py` | 통과(Codex): 4건 |
 | AI 서비스 테스트 | 실행 안 함: Phase 4D는 AI 서비스를 바꾸지 않음 |
