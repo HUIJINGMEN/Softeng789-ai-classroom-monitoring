@@ -23,6 +23,8 @@ interface Props {
   readonly onSwitchToRegister: () => void;
   readonly onForgotPassword: () => void;
   readonly onBack?: () => void;
+  /** Opens the guardian face-data withdrawal request; guardians have no account of their own. */
+  readonly onGuardianWithdrawal?: () => void;
 }
 
 export default function LoginForm({
@@ -37,7 +39,8 @@ export default function LoginForm({
   onSubmit,
   onSwitchToRegister,
   onForgotPassword,
-  onBack
+  onBack,
+  onGuardianWithdrawal
 }: Props) {
   const titleId = useId();
   const title = useRef<HTMLHeadingElement>(null);
@@ -92,6 +95,12 @@ export default function LoginForm({
         <Button color="link-gray" onPress={onSwitchToRegister} isDisabled={form.busy}>
           Create an account
         </Button>
+        {onGuardianWithdrawal && <div className="login-guardian">
+          Parent or guardian?{' '}
+          <Button color="link-gray" onPress={onGuardianWithdrawal} isDisabled={form.busy}>
+            Withdraw face-data consent
+          </Button>
+        </div>}
       </div>
     </form>
   );

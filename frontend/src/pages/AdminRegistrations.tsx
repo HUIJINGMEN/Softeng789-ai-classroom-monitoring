@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { IconUserPlus } from '../components/icons';
 import Modal from '../components/Modal';
-import { GuardianReview, useSignupReviews, registrationReadiness, checkingSignup, studentIdLabel } from '../features/student-signup';
+import {
+  AdminGuardianWithdrawal, GuardianReview, useSignupReviews, registrationReadiness, checkingSignup, studentIdLabel,
+} from '../features/student-signup';
 import RegistrationReview from '../components/auth/RegistrationReview';
 import Pager from '../components/Pager';
 import PersonAvatar from '../components/PersonAvatar';
@@ -376,6 +378,8 @@ export default function AdminRegistrations() {
           />
         )}
       </section>
+
+      <AdminGuardianWithdrawal onRecorded={() => void refresh()} />
 
       {guardianStudentId && <GuardianReview key={guardianStudentId} studentId={guardianStudentId} onClose={() => { setGuardianStudentId(null); setSignupRevision(value => value + 1); }} />}
       {reviewing && <RegistrationReview key={reviewing.id} student={reviewing} busy={busy !== null} error={actionError}

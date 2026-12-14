@@ -27,6 +27,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest(properties = {
+    "app.vision.minor-face-enabled=false",
     "spring.datasource.url=jdbc:h2:mem:vision-test;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE",
     "spring.datasource.driver-class-name=org.h2.Driver", "spring.datasource.username=sa",
     "spring.datasource.password=", "spring.jpa.hibernate.ddl-auto=create-drop",
@@ -534,5 +535,15 @@ class VisionServiceTest {
             assertThat(second.get(20, TimeUnit.SECONDS).state()).isEqualTo("REVIEWED");
         }
         assertThat(attendance.findBySession_Id(session.getId())).hasSize(1);
+    }
+
+    @Test void storedMinorCannotUseAdultAssertionOrMinorNoticeWhenFlagIsOff() {
+        student.setDateOfBirth(LocalDate.now(SessionClock.AUCKLAND).minusYears(12));students.saveAndFlush(student);
+        assertThat(service.profile(student.getId()).enabled()).isFalse();
+        assertThatThrownBy(() -> service.consent(student.getId(),new VisionService.Consent(true,true,VisionService.NOTICE)))
+                .hasMessageContaining("Face processing for students under 18 is not enabled. Manual attendance is available.");
+        assertThatThrownBy(() -> service.consent(student.getId(),new VisionService.Consent(true,false,"minor-face-local-v1")))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThat(service.faceReadyStudentIds(List.of(student.getId()))).isEmpty();
     }
 }

@@ -20,7 +20,8 @@ public class FaceProfile {
     UUID enrolledBy;
     Instant enrolledAt;
 
-    // Shared query rule for profile responses and ID-only eligibility counts.
+    // Lifetime/storage prefilters only. Every face use also applies GuardianFacePolicy
+    // for today's age, provider notice coverage and the current main guardian grant.
     static final String ACTIVE_PREDICATE =
             "p.consentAt is not null and p.revokedAt is null and p.expiresAt > :now";
     static final String READY_PREDICATE = ACTIVE_PREDICATE + " and p.encryptedTemplates is not null";

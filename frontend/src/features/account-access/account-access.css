@@ -28,3 +28,6 @@
 .activation-assistance__confirmation { display: flex; align-items: start; gap: 12px; }
 .activation-assistance__confirmation input { flex: 0 0 auto; margin-top: 6px; accent-color: var(--text, #f7f4ee); }
 @media (max-width: 600px) { .account-access-screen { padding: 24px 20px; align-items: start; } }
+/* Phase 4C guardian face-data pages (consent and withdrawal). */
+.guardian-face__students { margin: 8px 0 0; padding-left: 20px; line-height: 1.6; overflow-wrap: anywhere; }
+.account-access .btn { white-space: normal; max-width: 100%; }

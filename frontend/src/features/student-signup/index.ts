@@ -1,3 +1,4 @@
+export { default as AdminGuardianWithdrawal } from './AdminGuardianWithdrawal';
 export { default as GuardianListFields } from './GuardianListFields';
 export { default as GuardianReview } from './GuardianReview';
 export { default as SelfProfileEditor } from './SelfProfileEditor';

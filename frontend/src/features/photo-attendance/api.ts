@@ -7,6 +7,9 @@ export const getRoster = (id: string) => request<RosterStudent[]>(`/api/vision/s
 export const setConsent = (id: string, granted: boolean, adultConfirmed: boolean, noticeVersion: string) =>
   request<FaceProfile>(`/api/vision/students/${id}/consent`, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ granted, adultConfirmed, noticeVersion }) });
+/** Emails the main guardian a one-time face-data consent link; signup permission never counts as this consent. */
+export const requestGuardianFaceConsent = () =>
+  request<void>('/api/auth/signup/guardian-face', { method: 'POST' });
 export async function enroll(id: string, captures: string[]) {
   const data = new FormData(); data.append('teacherConfirmed', 'true');
   for (const [index, capture] of captures.entries()) {
