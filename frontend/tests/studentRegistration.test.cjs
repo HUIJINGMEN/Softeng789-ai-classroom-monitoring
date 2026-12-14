@@ -54,11 +54,13 @@ test('inline guardian errors mark only the invalid control, including a guardian
   const Fields = load('components/auth/GuardianFields.tsx').default;
   const render = (guardian, studentEmails = []) => nodes(Fields({guardians:[guardian],disabled:false,showErrors:true,
     studentEmails,onChange() {},onActiveGuardianChange() {}})).filter(node => node.props?.error);
-  for (const [field, label] of [['name','Full name'],['relationship','Relationship to student'],['email','Email'],['phone','Phone number']]) {
+  for (const [field, label] of [['name','Full name'],['relationship','Relationship to you'],['email','Email'],['phone','Phone number']]) {
     const errors = render({...mainGuardian,[field]:''});
     assert.equal(errors.length, 1);
     assert.equal(errors[0].props.label, label);
   }
+  assert.deepEqual(render({...mainGuardian,name:'',relationship:'',email:'',phone:''}).map(node => node.props.label),
+    ['Full name','Relationship to you','Email','Phone number'], 'one attempt reports every missing field');
   const repeated = render(mainGuardian, ['PARENT@example.test']);
   assert.equal(repeated.length, 1);
   assert.equal(repeated[0].props.label, 'Email');
@@ -67,19 +69,19 @@ test('inline guardian errors mark only the invalid control, including a guardian
     .filter(node => node.props?.error).length, 0, 'errors wait for a submit attempt');
 });
 
-function renderForm(minor) {
+function renderForm(minor, manualAttendance = false) {
   const Form = load('components/auth/RegisterForm.tsx').default;
   return renderToStaticMarkup(React.createElement(Form, {role:'student',fullName:'',email:'',password:'',confirmPassword:'',
-    faceEnabled:true,minor,profile:profile(''),faceConsent:false,contactPolicyAccepted:false,busy:false}));
+    faceEnabled:true,minor,manualAttendance,profile:profile(''),faceConsent:false,contactPolicyAccepted:false,busy:false}));
 }
 
 test('adult registration has About you and guardian steps, both policies and the face step, but no Student ID', () => {
   const html = renderForm(false);
   const text = visibleText(html);
-  for (const expected of ['About you','Date of birth','School (optional)','Contact email (optional)','Address (optional)',
-    'Main guardian','Relationship to student','Add guardian','face recognition policy','contact information policy',
+  for (const expected of ['About you','Date of birth','School (optional)','Other contact email (optional)','Address (optional)',
+    'Main guardian','Relationship to you','Use manual attendance','Add guardian','face recognition policy','contact information policy',
     'Continue to face photos','Step 1 of 4','Face photos']) assert.ok(text.includes(expected), expected);
-  for (const removed of ['Student ID','Assigned by the school','Attendance method','Add courses','Manual attendance'])
+  for (const removed of ['Student ID','Assigned by the school','Attendance method','Add courses','18 or older'])
     assert.ok(!text.includes(removed), removed);
   assert.ok(!html.includes('<select'));
   assert.ok(html.indexOf('Date of birth') < html.indexOf('School (optional)'), 'date of birth comes first');
@@ -97,6 +99,21 @@ test('a student under 18 sees three steps, only the contact policy and submits w
   assert.equal((html.match(/type="checkbox"/g)||[]).length, 1);
 });
 
+test('an adult who chooses manual attendance submits without the face policy or camera step, and can change back', () => {
+  const html = renderForm(false, true);
+  const text = visibleText(html);
+  for (const expected of ['Step 1 of 3','Submit application','Use face photos instead']) assert.ok(text.includes(expected), expected);
+  for (const removed of ['face recognition policy','Continue to face photos']) assert.ok(!text.includes(removed), removed);
+  assert.equal((html.match(/type="checkbox"/g)||[]).length, 1);
+});
+
+test('a missing agreement is marked on its own checkbox', () => {
+  const Policy = load('components/auth/RegistrationPolicy.tsx').default;
+  const html = renderToStaticMarkup(React.createElement(Policy, {kind:'contacts',checked:false,disabled:false,onChange() {},error:'Agree to this policy to continue.'}));
+  assert.match(html, /<input[^>]*aria-invalid="true"/);
+  assert.match(html, new RegExp(`aria-describedby="[^"]*${html.match(/registration-policy__error" id="([^"]+)"/)[1]}`));
+});
+
 test('guardian switching keeps every guardian, shows one editable set and stops at three', () => {
   const Fields = load('components/auth/GuardianFields.tsx').default;
   let guardians = [{...mainGuardian}];
@@ -109,7 +126,7 @@ test('guardian switching keeps every guardian, shows one editable set and stops 
   assert.equal(guardians.length, 2);
   assert.equal(guardians[0].id, 'g1');
   assert.equal(activeGuardianId, guardians[1].id);
-  assert.equal(render().filter(node => ['Full name','Relationship to student','Email','Phone number'].includes(node.props?.label)).length, 4);
+  assert.equal(render().filter(node => ['Full name','Relationship to you','Email','Phone number'].includes(node.props?.label)).length, 4);
   const selector = render().find(node => node.type === 'select');
   assert.equal(selector.props.children.length, 2);
   selector.props.onChange({target:{value:'g1'}});

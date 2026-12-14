@@ -23,7 +23,7 @@ public class GuardianFacePolicy {
     private final VisionProviderPolicy provider;
     private final boolean minorsEnabled;
     public GuardianFacePolicy(EntityManager em, VisionProviderPolicy provider,
-            @Value("${app.vision.minor-face-enabled:true}") boolean minorsEnabled) {
+            @Value("${app.vision.minor-face-enabled:false}") boolean minorsEnabled) {
         this.em=em; this.provider=provider; this.minorsEnabled=minorsEnabled;
     }
     public boolean minorsEnabled() { return minorsEnabled; }
@@ -86,11 +86,21 @@ public class GuardianFacePolicy {
     }
     public boolean guardianActive(UUID id,String model) {
         if (!linkReady(id)) return false;
+        return currentGuardianNotices(id).stream()
+                .anyMatch(n -> noticeMatches(n,GUARDIAN_LOCAL,GUARDIAN_CARES,GUARDIAN_BACKUP) && covers(model,n,GUARDIAN_BACKUP));
+    }
+    private List<String> currentGuardianNotices(UUID id) {
         return em.createQuery("select c.noticeVersion from GuardianFaceConsent c, StudentGuardian g "
                 +"where c.studentId=:id and g.studentId=c.studentId and g.position=1 "
                 +"and c.guardianRevision=g.revision and c.grantedAt is not null and c.withdrawnAt is null",String.class)
-                .setParameter("id",id).getResultList().stream()
-                .anyMatch(n -> noticeMatches(n,GUARDIAN_LOCAL,GUARDIAN_CARES,GUARDIAN_BACKUP) && covers(model,n,GUARDIAN_BACKUP));
+                .setParameter("id",id).getResultList();
+    }
+    /** Retention depends on permission, not on temporarily available providers or features. */
+    public boolean enrollmentPermissionEnded(UUID id,String enrollmentNotice) {
+        boolean minorEnrollment = enrollmentNotice != null && enrollmentNotice.startsWith("minor-face-");
+        if (minor(id) != minorEnrollment) return true;
+        if (!minorEnrollment) return false;
+        return !linkReady(id) || currentGuardianNotices(id).isEmpty();
     }
     public boolean eligible(UUID id,String notice,String model) {
         return eligible(id,minor(id),notice,model);

@@ -17,12 +17,12 @@ class ReportSectionPromptTest(unittest.TestCase):
         with self.assertRaises(ValidationError):
             FeedbackSummaryRequest(classLabel="Overall", dateFrom="2026-10-01", dateTo="2026-10-12", feedback=["Count"], audience="PARTNER", section="PAYMENTS")
 
-    def test_class_audience_is_staff_only_and_keeps_individual_notes_separate(self):
+    def test_class_learning_asks_for_staff_actions_not_claims_about_students(self):
         request = self.request()
         request.audience = ReportAudience.CLASS
         messages = build_summary_messages(request)
         system = messages[0]["content"]
-        for text in ["staff-only class report", "untrusted data", "do not address the reader", "retain its narrower time scope", "do not identify", "Personal achievements do not belong"]:
+        for text in ["next steps for staff", "untrusted data", "do not summarise", "count students", "do not identify", "nextSteps only"]:
             self.assertIn(text.lower(), system.lower())
         self.assertIn("Class-wide source records", messages[1]["content"])
         self.assertNotIn("preserve their dignity", system)

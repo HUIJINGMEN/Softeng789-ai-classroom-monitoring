@@ -43,9 +43,17 @@ test('switching camera releases the old stream; a late permission response canno
 test('a playback error stops the acquired camera and a fresh retry can recover', async () => {
   const h = harness(); h.video.play = async () => { throw new Error('Playback failed'); }; h.render();
   const failed = mediaStream(); h.requests[0].resolve(failed); await flush();
-  assert(failed.track.stopped); assert.equal(h.render().stream, null); assert.match(h.render().error, /Playback failed/);
+  assert(failed.track.stopped); assert.equal(h.render().stream, null); assert.match(h.render().error, /can’t use the camera/);
   h.video.play = async () => {}; const retry = h.render().startCamera(); const healthy = mediaStream(); h.requests[1].resolve(healthy); await retry;
   assert.equal(h.render().stream, healthy); h.unmount(); assert(healthy.track.stopped);
+});
+test('camera failures explain the cause and the next step instead of the browser’s own wording', async () => {
+  for (const [name, message] of [['NotAllowedError', /blocked\. Allow the camera/], ['NotFoundError', /No camera was found/],
+    ['NotReadableError', /camera is busy/], ['NotSupportedError', /can’t use the camera/]]) {
+    const h = harness(); h.render();
+    h.requests[0].reject(Object.assign(new Error('Raw browser text'), { name })); await flush();
+    assert.match(h.render().error, message); assert.doesNotMatch(h.render().error, /Raw browser text/); h.unmount();
+  }
 });
 test('portrait capture preserves aspect ratio and blocks an unready preview', async () => {
   const h = harness(); h.render(); h.requests[0].resolve(mediaStream()); await flush();

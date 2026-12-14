@@ -16,6 +16,9 @@ public class VisionProviderPolicy {
     public static final String CARES = "cares";
     /** The retained on-device YuNet/SFace model (the `cv.provider` config value). */
     public static final String LOCAL = "local";
+    /** The private HTTP service running the OpenVINO identity model. */
+    public static final String OPENVINO = "openvino";
+    static final String OPENVINO_VERSION = "openvino-yunet-retail-0095-v1";
     public static final String CARES_VERSION = "cares-face-v1";
     /** A profile with a CARES reference and local backup templates: "cares-face-v1+<local model version>". */
     static final String COMBINED_PREFIX = CARES_VERSION + "+";
@@ -26,10 +29,10 @@ public class VisionProviderPolicy {
     public VisionProviderPolicy(String provider) { this(provider, ""); }
 
     @Autowired
-    public VisionProviderPolicy(@Value("${cv.provider:cares}") String provider,
+    public VisionProviderPolicy(@Value("${cv.provider:openvino}") String provider,
             @Value("${cv.fallback-provider:}") String fallback) {
-        if (!CARES.equals(provider) && !LOCAL.equals(provider))
-            throw new IllegalArgumentException("CV provider must be cares or local.");
+        if (!Set.of(CARES, LOCAL, OPENVINO).contains(provider))
+            throw new IllegalArgumentException("CV provider must be cares, local or openvino.");
         String backup = fallback == null ? "" : fallback.strip();
         if (!Set.of("", LOCAL, "none").contains(backup))
             throw new IllegalArgumentException("CV fallback provider must be local or none.");
@@ -46,13 +49,18 @@ public class VisionProviderPolicy {
 
     public boolean supports(String version) {
         if (version == null || version.isBlank()) return false;
-        if (!isCares()) return !version.startsWith("cares-");
-        return CARES_VERSION.equals(version) || localBackup && (isCombined(version) || !version.startsWith("cares-"));
+        if (OPENVINO.equals(provider)) return OPENVINO_VERSION.equals(version);
+        if (!isCares()) return isLegacyLocal(version);
+        return CARES_VERSION.equals(version) || localBackup && (isCombined(version) || isLegacyLocal(version));
+    }
+
+    private static boolean isLegacyLocal(String version) {
+        return !version.startsWith("cares-") && !version.startsWith("openvino-");
     }
 
     static boolean isCombined(String version) {
         return version != null && version.startsWith(COMBINED_PREFIX) && version.length() > COMBINED_PREFIX.length()
-                && !version.substring(COMBINED_PREFIX.length()).startsWith("cares-");
+                && isLegacyLocal(version.substring(COMBINED_PREFIX.length()));
     }
 
     /**

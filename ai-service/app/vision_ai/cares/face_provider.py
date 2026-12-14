@@ -6,10 +6,10 @@ from uuid import uuid4
 
 from app.vision_ai.cares.image_input import prepare_image
 from app.vision_ai.cares.tcp_transport import CaresProtocolError
+from app.vision_ai.enrollment_capture import POSES
 
 VERSION = 'cares-face-v1'
 SUBJECT_PATTERN = re.compile(r'classlens_[0-9a-f]{32}')
-POSES = ['front', 'slight_left', 'left', 'slight_right', 'right', 'chin_up', 'chin_down']
 
 
 def reference(value):

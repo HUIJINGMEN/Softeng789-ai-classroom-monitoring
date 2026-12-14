@@ -8,6 +8,9 @@ export function cameraProviderFor(profile: Pick<FaceProfile, 'provider' | 'enabl
   // backend predates provider metadata and explicitly identifies its old notice.
   // The new backend always declares its provider, even when CARES is unreachable.
   const provider = profile.provider ?? (profile.noticeVersion === 'adult-pilot-v1' ? 'local' : undefined);
+  // OpenVINO is the attendance provider. This page uses a separate browser model
+  // for observations and does not send frames to the attendance API.
+  if (provider === 'openvino') return 'local';
   if (provider !== 'cares' && provider !== 'local') throw new Error('Visual provider is unavailable.');
   if (provider === 'cares' && !profile.enabled) throw new Error('Laboratory visual processing is not configured. Manual attendance remains available.');
   return provider;

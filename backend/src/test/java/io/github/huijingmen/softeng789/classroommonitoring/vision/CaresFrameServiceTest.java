@@ -10,6 +10,22 @@ import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.*;
 
 class CaresFrameServiceTest {
+    @Test void classroomPoseCanSelectRtmPoseWithoutAnyCaresFacePath() throws Exception {
+        var gateway = mock(VisionGateway.class);
+        var service = new CaresFrameService(gateway, new VisionProviderPolicy("openvino"), "rtmpose");
+        var mapper = JsonMapper.builder().build();
+        var pose = mapper.readTree("{\"provider\":\"rtmpose\",\"schema\":\"coco17-normalized-v1\",\"width\":640,\"height\":480,\"people\":[],\"events\":[]}");
+        when(gateway.pose(any())).thenReturn(pose);
+        assertThat(service.analyzeClassroomPose(UUID.randomUUID(), new byte[]{1})).isEqualTo(pose);
+        assertThatThrownBy(() -> service.analyzeStudentFrame(UUID.randomUUID(), new byte[]{1}))
+                .isInstanceOf(ResponseStatusException.class);
+        verify(gateway, never()).frame(any());
+
+        var invalid = mapper.readTree("{\"provider\":\"rtmpose\",\"schema\":\"coco17-normalized-v1\",\"width\":640,\"height\":480,\"people\":[{\"keypoints\":[]}],\"events\":[]}");
+        when(gateway.pose(any())).thenReturn(invalid);
+        assertThatThrownBy(() -> service.analyzeClassroomPose(UUID.randomUUID(), new byte[]{1}))
+                .isInstanceOf(ResponseStatusException.class);
+    }
     @Test void serializesSameAccountAndDoesNotInventEvents() throws Exception {
         var gateway = mock(VisionGateway.class);
         var service = new CaresFrameService(gateway, new VisionProviderPolicy("cares"));

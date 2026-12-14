@@ -7,7 +7,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from PIL import Image
-from app.vision_ai.settings import CaresSettings
+from app.vision_ai.cares.settings import CaresSettings
 from app.vision_ai.cares.image_input import prepare_image
 from app.vision_ai.cares.tcp_transport import CaresTransport, CaresUnavailable, CaresProtocolError, CaresRejected
 

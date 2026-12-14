@@ -3,11 +3,13 @@ import './studentRegistration.css';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import AuthPasswordField, { newPasswordHint } from './AuthPasswordField';
 import { IconChevronLeft } from '../icons';
+import type { LeavePrompt } from '../../hooks/useLeaveGuard';
 import type { UserRole } from '../../types';
 import GuardianFields from './GuardianFields';
 import RegistrationAboutYou from './RegistrationAboutYou';
 import RegistrationPolicy from './RegistrationPolicy';
 import RegistrationShell from './RegistrationShell';
+import type { RegistrationVisionProvider } from './registrationVision';
 import type { RegistrationStep } from './StudentRegistrationProgress';
 import {
   guardiansIssue, profileDetailsIssue, studentEmails, type GuardianDraft, type ProfileDraft, type ProfileField,
@@ -45,12 +47,16 @@ interface FaceFields {
   readonly faceOptionsLoading?: boolean;
   readonly faceOptionsError?: string;
   readonly onRetryFaceOptions?: () => void;
-  readonly visionProvider?: 'cares' | 'local';
+  readonly visionProvider?: RegistrationVisionProvider;
   /** CARES with an encrypted local backup template (`CV_FALLBACK_PROVIDER=local`). */
   readonly localBackup?: boolean;
   readonly faceConsent: boolean;
   readonly onFaceConsentChange: (value: boolean) => void;
+  readonly onManualAttendanceChange: (manual: boolean) => void;
 }
+
+/** The steps inside this form; face photos are a separate page. */
+export type RegistrationSection = 'account' | 'about' | 'guardians';
 
 interface StudentFields extends SharedFields, FaceFields {
   readonly contactPolicyAccepted: boolean;
@@ -59,6 +65,11 @@ interface StudentFields extends SharedFields, FaceFields {
   readonly onProfileChange: (profile: ProfileDraft) => void;
   /** Under 18 on the signup date: manual attendance, so no face consent and no face step. */
   readonly minor: boolean;
+  /** An adult chose to register without face photos. */
+  readonly manualAttendance: boolean;
+  /** Where to open when returning from the face photos. */
+  readonly initialSection?: RegistrationSection;
+  readonly leavePrompt?: LeavePrompt | null;
   readonly onCheckAccountDetails: () => boolean;
   readonly onSwitchRole: (role: UserRole) => void;
 
@@ -75,11 +86,9 @@ interface StaffFields extends SharedFields {
 
 type Props = StudentFields & StaffFields & { readonly role: UserRole };
 
-type Section = 'account' | 'about' | 'guardians';
+const STEP: Record<RegistrationSection, RegistrationStep> = { account: 1, about: 2, guardians: 3 };
 
-const STEP: Record<Section, RegistrationStep> = { account: 1, about: 2, guardians: 3 };
-
-const STUDENT_COPY: Record<Section, { title: string; sub: string }> = {
+const STUDENT_COPY: Record<RegistrationSection, { title: string; sub: string }> = {
   account: {
     title: 'Create your student account',
     sub: 'Your school approves new accounts before you can sign in.'
@@ -107,12 +116,13 @@ function StudentRegisterForm({
   faceEnabled, visionProvider, localBackup, faceConsent, onFaceConsentChange,
   faceOptionsLoading = false, faceOptionsError = '', onRetryFaceOptions,
   contactPolicyAccepted, onContactPolicyChange, profile, onProfileChange, minor,
+  manualAttendance, onManualAttendanceChange, initialSection = 'account', leavePrompt,
   onCheckAccountDetails, verifiedEmail = false, onSwitchRole,
   email, onEmailChange, password, onPasswordChange, confirmPassword, onConfirmPasswordChange,
   showPassword, onToggleShowPassword, fullName, onFullNameChange,
   errorMessage, busy, onSubmit, onSwitchToLogin, onBack
 }: StudentFields) {
-  const [section, setSection] = useState<Section>('account');
+  const [section, setSection] = useState<RegistrationSection>(initialSection);
   const [aboutAttempted, setAboutAttempted] = useState(false);
   const [aboutTouched, setAboutTouched] = useState<Partial<Record<ProfileField, boolean>>>({});
   const [guardiansAttempted, setGuardiansAttempted] = useState(false);
@@ -126,6 +136,8 @@ function StudentRegisterForm({
 
   const aboutIssue = profileDetailsIssue(profile);
   const emails = studentEmails(email, profile);
+  const manual = minor || manualAttendance;
+  const agreementMissing = !contactPolicyAccepted || (!manual && !faceConsent);
   const handleSubmit = async (event: FormEvent) => {
     if (section === 'account') {
       if (onCheckAccountDetails()) setSection('about');
@@ -140,6 +152,7 @@ function StudentRegisterForm({
     setGuardiansAttempted(true);
     const issue = guardiansIssue(profile.guardians, emails);
     if (issue?.guardianIndex !== undefined) setActiveGuardianId(profile.guardians[issue.guardianIndex]?.id);
+    if (issue?.guardianIndex !== undefined || agreementMissing) return;
     await onSubmit(event);
   };
   const form = useAuthFormInteraction(busy, handleSubmit);
@@ -155,13 +168,19 @@ function StudentRegisterForm({
 
   const copy = STUDENT_COPY[section];
   const accountHasErrors = !!(nameError || emailError || passwordError || confirmationError);
-  const inlineErrors = section === 'account' ? accountHasErrors : section === 'about' && !!aboutIssue && aboutAttempted;
+  const inlineErrors = {
+    account: accountHasErrors,
+    about: !!aboutIssue && aboutAttempted,
+    guardians: guardiansAttempted && (agreementMissing || guardiansIssue(profile.guardians, emails)?.guardianIndex !== undefined),
+  }[section];
   const error = <AuthFormMessage message={inlineErrors ? undefined : errorMessage} />;
 
   return (
     <form className="auth-card auth-card--wide auth-card--registration registration-details auth-controls" data-section={section}
       onSubmit={form.submit} aria-busy={form.busy} noValidate>
-      <RegistrationShell currentStep={STEP[section]} includeFace={!minor} onExit={onBack} busy={form.busy}>
+      <RegistrationShell currentStep={STEP[section]} includeFace={!manual} busy={form.busy} leavePrompt={leavePrompt}
+        onExit={section === 'account' ? onBack : undefined}
+        onPrevious={section === 'account' ? undefined : () => setSection(section === 'about' ? 'account' : 'about')}>
         <header className="auth-card__header">
           <h2 className="auth-card__title" ref={title} tabIndex={-1}>{copy.title}</h2>
           <p className="auth-card__sub">{copy.sub}</p>
@@ -174,7 +193,7 @@ function StudentRegisterForm({
           <Input label="Email" name="email" type="email" isReadOnly={verifiedEmail} value={email}
             onChange={onEmailChange} placeholder="you@example.com" autoComplete="email"
             autoCapitalize="none" spellCheck={false} isDisabled={form.busy} isRequired
-            hint={verifiedEmail ? undefined : 'Use your own email, not a parent’s.'}
+            hint={verifiedEmail ? undefined : 'You’ll sign in with this. Use your own, not a parent’s.'}
             onBlur={() => form.touch('email')} error={emailError} />
           <div className="registration-pair">
             <AuthPasswordField label="Password" value={password} onChange={onPasswordChange}
@@ -195,23 +214,20 @@ function StudentRegisterForm({
         <section className="auth-form registration-about-section" aria-label="About you" hidden={section !== 'about'}>
           <RegistrationAboutYou profile={profile} onChange={onProfileChange} disabled={form.busy} issue={aboutIssue}
             showIssue={showAboutIssue} onBlur={field => setAboutTouched(previous => ({ ...previous, [field]: true }))} />
-          <div className="registration-actions registration-actions--split">
-            <Button className="registration-actions__back" onPress={() => setSection('account')} isDisabled={form.busy}>
-              <IconChevronLeft /><span>Back</span>
-            </Button>
+          <div className="registration-actions">
             <Button type="submit" color="primary" className="auth-form__submit" isDisabled={form.busy}>Continue</Button>
           </div>
           {section === 'about' && error}
         </section>
 
-        <GuardianSection hidden={section !== 'guardians'} busy={form.busy} minor={minor}
+        <GuardianSection hidden={section !== 'guardians'} busy={form.busy} minor={minor} manualAttendance={manualAttendance}
           guardians={profile.guardians} onGuardiansChange={guardians => onProfileChange({ ...profile, guardians })}
           showErrors={guardiansAttempted} studentEmails={emails}
           activeGuardianId={activeGuardianId} onActiveGuardianChange={setActiveGuardianId}
           contactPolicyAccepted={contactPolicyAccepted} onContactPolicyChange={onContactPolicyChange}
           face={{ faceEnabled, faceOptionsLoading, faceOptionsError, onRetryFaceOptions, visionProvider, localBackup,
-            faceConsent, onFaceConsentChange }}
-          onPrevious={() => setSection('about')} error={section === 'guardians' && error} />
+            faceConsent, onFaceConsentChange, onManualAttendanceChange }}
+          error={section === 'guardians' && error} />
 
         <footer className="auth-card__footer registration-footer">
           <p className="auth-card__switch">
@@ -232,6 +248,7 @@ interface GuardianSectionProps {
   readonly hidden: boolean;
   readonly busy: boolean;
   readonly minor: boolean;
+  readonly manualAttendance: boolean;
   readonly guardians: readonly GuardianDraft[];
   readonly onGuardiansChange: (guardians: GuardianDraft[]) => void;
   readonly showErrors: boolean;
@@ -241,35 +258,44 @@ interface GuardianSectionProps {
   readonly contactPolicyAccepted: boolean;
   readonly onContactPolicyChange: (value: boolean) => void;
   readonly face: FaceFields;
-  readonly onPrevious: () => void;
   readonly error: ReactNode;
 }
 
-/** Guardians and agreements. Adults continue to face photos; students under 18 submit here with manual attendance. */
+/** Guardians and agreements. Adults continue to face photos; manual attendance (always used under 18) submits here. */
 function GuardianSection({
-  hidden, busy, minor, guardians, onGuardiansChange, showErrors, studentEmails: emails, activeGuardianId,
-  onActiveGuardianChange, contactPolicyAccepted, onContactPolicyChange, face, onPrevious, error,
+  hidden, busy, minor, manualAttendance, guardians, onGuardiansChange, showErrors, studentEmails: emails, activeGuardianId,
+  onActiveGuardianChange, contactPolicyAccepted, onContactPolicyChange, face, error,
 }: GuardianSectionProps) {
   const { faceOptionsLoading = false, faceOptionsError = '', faceEnabled } = face;
-  const faceBlocked = !minor && (faceOptionsLoading || !faceEnabled || !!faceOptionsError);
-  const busyLabel = minor ? 'Submitting application…' : 'Creating account…';
-  const idleLabel = minor ? 'Submit application' : faceOptionsLoading ? 'Checking availability…' : 'Continue to face photos';
+  const manual = minor || manualAttendance;
+  const faceBlocked = !manual && (faceOptionsLoading || !faceEnabled || !!faceOptionsError);
+  const busyLabel = manual ? 'Submitting application…' : 'Creating account…';
+  const idleLabel = manual ? 'Submit application' : faceOptionsLoading ? 'Checking availability…' : 'Continue to face photos';
   return <section className="auth-form registration-contact-section" aria-label="Parent or guardian and consent" hidden={hidden}>
     <GuardianFields guardians={guardians} onChange={onGuardiansChange} disabled={busy} showErrors={showErrors}
       studentEmails={emails} activeGuardianId={activeGuardianId} onActiveGuardianChange={onActiveGuardianChange} />
     <div className="registration-policies" role="group" aria-label="Agreements">
-      {!minor && <RegistrationPolicy kind="face" checked={face.faceConsent} onChange={face.onFaceConsentChange}
-        disabled={busy} visionProvider={face.visionProvider} localBackup={face.localBackup} />}
-      <RegistrationPolicy kind="contacts" checked={contactPolicyAccepted} onChange={onContactPolicyChange} disabled={busy} />
+      {!manual && <RegistrationPolicy kind="face" checked={face.faceConsent} onChange={face.onFaceConsentChange}
+        disabled={busy} visionProvider={face.visionProvider} localBackup={face.localBackup}
+        error={showErrors && !face.faceConsent ? 'Agree to this policy, or use manual attendance below.' : undefined} />}
+      <RegistrationPolicy kind="contacts" checked={contactPolicyAccepted} onChange={onContactPolicyChange} disabled={busy}
+        error={showErrors && !contactPolicyAccepted ? 'Agree to this policy to continue.' : undefined} />
     </div>
     {minor ? <p className="registration-minor-note" role="status">
       Students under 18 use manual attendance, so no face photos are needed. Before approval, your main guardian
       verifies their email and gives permission, and the school confirms the relationship.
-    </p> : <FaceAvailability face={face} busy={busy} />}
-    <div className="registration-actions registration-actions--split">
-      <Button className="registration-actions__back" onPress={onPrevious} isDisabled={busy}>
-        <IconChevronLeft /><span>Back</span>
-      </Button>
+    </p> : manualAttendance ? <p className="registration-minor-note" role="status">
+      You’ll use manual attendance: staff record it for you, so no face photos are needed. You can arrange face photos
+      with your school after approval.{' '}
+      <Button color="link-gray" onPress={() => face.onManualAttendanceChange(false)} isDisabled={busy}>Use face photos instead</Button>
+    </p> : <>
+      <FaceAvailability face={face} busy={busy} />
+      <p className="registration-minor-note">
+        Prefer not to use face photos?{' '}
+        <Button color="link-gray" onPress={() => face.onManualAttendanceChange(true)} isDisabled={busy}>Use manual attendance</Button>
+      </p>
+    </>}
+    <div className="registration-actions">
       <Button type="submit" color="primary" className="auth-form__submit" isLoading={busy} isDisabled={faceBlocked}>
         {busy ? busyLabel : idleLabel}
       </Button>
@@ -285,7 +311,7 @@ function FaceAvailability({ face, busy }: { readonly face: FaceFields; readonly 
     <Button onPress={face.onRetryFaceOptions} isDisabled={busy}>Try again</Button>
   </div>;
   if (!face.faceEnabled) return <p className="registration-unavailable" role="status">
-    AI face registration is currently unavailable. Please try again later or contact the school.
+    AI face registration is currently unavailable. Try again later, or use manual attendance.
   </p>;
   return null;
 }

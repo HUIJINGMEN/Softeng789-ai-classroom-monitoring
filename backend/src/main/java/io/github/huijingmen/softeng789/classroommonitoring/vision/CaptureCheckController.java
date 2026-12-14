@@ -31,19 +31,20 @@ public class CaptureCheckController {
     @PostMapping(path = "/api/auth/registration-capture-check", consumes = "multipart/form-data")
     public VisionGateway.CaptureCheck registration(@RequestPart MultipartFile image,
             @RequestParam boolean consentGiven, @RequestParam boolean adultConfirmed,
-            @RequestParam String noticeVersion, HttpServletRequest request) {
+            @RequestParam String noticeVersion, @RequestParam(required = false) String expectedPose,
+            HttpServletRequest request) {
         if (!consentGiven || !adultConfirmed || !registration.notice().equals(noticeVersion))
             throw new ResponseStatusException(BAD_REQUEST, "Confirm adult volunteer consent before checking photos, or choose manual attendance.");
-        return check(image, request);
+        return check(image, request, registration.capturePose(expectedPose));
     }
     @PostMapping(path = "/api/vision/students/{id}/capture-check", consumes = "multipart/form-data")
     public VisionGateway.CaptureCheck supervised(@PathVariable UUID id, @RequestPart MultipartFile image,
             @RequestHeader(value = "Authorization", required = false) String token, HttpServletRequest request) {
         UUID teacher = auth.requireTeacher(token); access.requireStudentAccess(teacher, id);
         if (!vision.profile(id).consentActive()) throw new ResponseStatusException(FORBIDDEN, "Active student consent is required.");
-        return check(image, request);
+        return check(image, request, null);
     }
-    private VisionGateway.CaptureCheck check(MultipartFile image, HttpServletRequest request) {
+    private VisionGateway.CaptureCheck check(MultipartFile image, HttpServletRequest request, String pose) {
         gateway.requireEnabled();
         // Do not trust caller-provided forwarding headers as a rate-limit identity.
         limiter.acquire(request.getRemoteAddr());
@@ -52,7 +53,7 @@ public class CaptureCheckController {
         return VisionGateway.captureResult(vision.infer(() -> {
             byte[] jpeg = images.normaliseToJpeg(image);
             if (jpeg.length > 7 * 1024 * 1024) throw new ResponseStatusException(PAYLOAD_TOO_LARGE, "Normalized photo exceeds 7 MB.");
-            return gateway.checkCapture(jpeg);
+            return pose == null ? gateway.checkCapture(jpeg) : gateway.checkRegistrationCapture(jpeg, pose);
         }));
     }
 }

@@ -18,7 +18,7 @@ export function narrativeBlocks(
     lines = [];
   };
   for (const line of text.replace(/\r\n?/g, "\n").split("\n")) {
-    if (topic === "LEARNING" && /^(Strengths|Next steps)$/.test(line.trim())) {
+    if (topic === "LEARNING" && /^(Strengths|Next steps|Suggested next steps)$/.test(line.trim())) {
       flush();
       if (current.paragraphs.length || current.heading) blocks.push(current);
       current = { heading: line.trim(), paragraphs: [] };

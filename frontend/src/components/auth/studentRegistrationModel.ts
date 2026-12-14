@@ -9,6 +9,8 @@ export interface StudentRegistrationInput {
   readonly password: string;
   readonly profile: ProfileDraft;
   readonly faceConsent: boolean;
+  /** An adult chose to register without face photos. */
+  readonly manualAttendance?: boolean;
   readonly noticeVersion: string;
   readonly contactPolicyAccepted: boolean;
   readonly emailProof?: string;
@@ -18,10 +20,11 @@ export interface StudentRegistrationInput {
 
 /**
  * Builds the registration request. The browser never sends a Student ID: the server issues one on approval.
- * Students under 18 always use manual attendance and send no face consent; adults keep the face flow.
+ * Students under 18 always use manual attendance and send no face consent; adults may choose either.
+ * The date of birth is what confirms an adult: face consent is never sent for anyone under 18.
  */
 export function studentRegistrationPayload(input: StudentRegistrationInput): RegisterStudentPayload {
-  const face = !isMinor(input.profile.dateOfBirth, input.today);
+  const face = !input.manualAttendance && !isMinor(input.profile.dateOfBirth, input.today);
   const consent = face && input.faceConsent;
   return {
     universityEmail: input.email.trim(),

@@ -1,7 +1,18 @@
-"""Reject unauthorized/oversized CV requests before multipart parsing can spool images to disk."""
+"""Reject unauthorized/oversized CV requests before parsing can spool media to disk."""
 import hmac
 import os
 from starlette.responses import JSONResponse
+
+FACE_BODY_LIMIT = 9 * 1024 * 1024
+CLIP_BODY_LIMIT = 8 * 1024 * 1024
+
+
+def vision_body_limit(path):
+    if path.startswith('/v2/face/'):
+        return FACE_BODY_LIMIT
+    if path.startswith(('/v2/actions/', '/v2/scene/')):
+        return CLIP_BODY_LIMIT
+    return None
 
 
 class _RequestTooLarge(Exception):
@@ -13,7 +24,8 @@ class VisionBoundary:
         self.app = app
 
     async def __call__(self, scope, receive, send):
-        if scope['type'] != 'http' or not scope['path'].startswith('/v2/face/'):
+        limit = vision_body_limit(scope.get('path', ''))
+        if scope['type'] != 'http' or limit is None:
             return await self.app(scope, receive, send)
         headers = dict(scope.get('headers', []))
         key = os.environ.get('CV_SERVICE_KEY', '')
@@ -21,14 +33,14 @@ class VisionBoundary:
         if len(key) < 32 or not hmac.compare_digest(key.encode('utf-8'), supplied.encode('utf-8')):
             return await JSONResponse({'detail': 'CV service unavailable or unauthorized.'}, status_code=503 if len(key) < 32 else 401)(scope, receive, send)
         try:
-            body = await self._read_body(receive)
+            body = await self._read_body(receive, limit)
         except _RequestTooLarge:
-            return await JSONResponse({'detail': 'CV request exceeds 9 MB.'}, status_code=413)(scope, receive, send)
+            return await JSONResponse({'detail': f'CV request exceeds {limit // (1024 * 1024)} MB.'}, status_code=413)(scope, receive, send)
         if body is not None:
             await self._forward(scope, receive, send, body)
 
     @staticmethod
-    async def _read_body(receive):
+    async def _read_body(receive, limit):
         chunks, total = [], 0
         while True:
             message = await receive()
@@ -36,7 +48,7 @@ class VisionBoundary:
                 return
             content = message.get('body', b'')
             total += len(content)
-            if total > 9 * 1024 * 1024:
+            if total > limit:
                 raise _RequestTooLarge()
             chunks.append(content)
             if not message.get('more_body', False):

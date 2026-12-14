@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const fs = require('node:fs');
 const vm = require('node:vm');
 const { buildSync } = require('esbuild');
 function bundle(file, extra = []) {
@@ -11,7 +12,7 @@ const geometry = { exports: {} };
 vm.runInNewContext(bundle('features/webcam-events/observationModel.ts'), { module: geometry, exports: geometry.exports });
 const model = { exports: {} };
 vm.runInNewContext(bundle('lib/registrationCaptureGuide.ts'), { module: model, exports: model.exports, require: () => geometry.exports });
-const { registrationGuideSample: sample, RegistrationCaptureHold: Hold } = model.exports;
+const { registrationGuideSample: sample, RegistrationCaptureHold: Hold, poseRetryGuide } = model.exports;
 function frame(yaw = 0, pitch = 0) {
   const y = yaw * Math.PI / 180, p = pitch * Math.PI / 180;
   return { type: 'result', timestamp: 100, count: 1, inferenceMs: 10,
@@ -27,6 +28,38 @@ test('all seven requested directions match only their own angle band', () => {
       assert.equal(sample(frame(yaw, pitch), other, 4 / 3, 0).ready, false, `${pose} cannot satisfy ${other}`);
   }
   assert.equal(sample(frame(0, 6), 'chin_up', 4 / 3, 22).ready, true, 'pitch is relative to frontal capture');
+});
+test('OpenVINO guides all seven poses with room between small and larger turns', () => {
+  const poses = [['front', 0, 0], ['slight_left', 18, 0], ['left', 32, 0],
+    ['slight_right', -18, 0], ['right', -32, 0], ['chin_up', 0, -20], ['chin_down', 0, 20]];
+  for (const [pose, yaw, pitch] of poses) {
+    for (const [target] of poses)
+      assert.equal(sample(frame(yaw, pitch), target, 4 / 3, null, 'openvino').ready, pose === target);
+  }
+  for (const [pose, yaw, pitch] of [['front', 0, 18], ['chin_up', 0, 3], ['chin_down', 12, 20],
+    ['slight_left', 26, 0], ['left', 24, 0], ['right', -34, 22]]) {
+    assert.equal(sample(frame(yaw, pitch), pose, 4 / 3, 20, 'openvino').ready, false, pose);
+  }
+  assert.equal(sample(frame(0, 12), 'front', 4 / 3, null, 'openvino').ready, true);
+  assert.equal(sample(frame(22, 0), 'slight_left', 4 / 3, null, 'openvino').ready, true);
+  assert.equal(sample(frame(27, 0), 'left', 4 / 3, null, 'openvino').ready, false);
+  assert.match(sample(frame(29), 'slight_left', 4 / 3, null, 'openvino').message, /Turn back/);
+  const smallerFace = { ...frame(), boxes: [{ x: .32, y: .39, width: .20, height: .35 }] };
+  assert.equal(sample(smallerFace, 'front', 4 / 3, null, 'openvino').ready, true);
+  assert.equal(sample({ ...smallerFace, boxes: [{ x: .02, y: .25, width: .35, height: .5 }] }, 'front', 4 / 3, null, 'openvino').ready, false);
+});
+
+test('step three keeps the left/right hint actionable and will not accept the same rejected angle again', () => {
+  const initial = sample(frame(30), 'left', 4 / 3, null, 'openvino');
+  assert.equal(initial.ready, true);
+  const retry = poseRetryGuide('left', initial.pose);
+  const unchanged = sample(frame(31), 'left', 4 / 3, null, 'openvino', retry);
+  assert.equal(unchanged.ready, false);
+  assert.equal(unchanged.direction, 'left');
+  assert.equal(sample(frame(34), 'left', 4 / 3, null, 'openvino', retry).ready, true);
+  const overshot = sample(frame(44), 'left', 4 / 3, null, 'openvino');
+  assert.equal(overshot.ready, false);
+  assert.equal(overshot.direction, 'right');
 });
 test('no face, multiple faces, off-centre, bad size, missing pose and malformed bounds never capture', () => {
   const invalid = [ { count: 0 }, { count: 2 }, { matrix: null }, { boxes: [] },
@@ -49,7 +82,7 @@ test('hold requires one second of fresh stable samples, resets for motion, gaps 
 
 function harness() {
   let now = 0, cursor = 0, worker, onVisibility;
-  const state = [], effects = [], timers = new Map(), captures = [];
+  const state = [], effects = [], timers = new Map(), captures = [], capturedFrames = [];
   const react = {
     useState(initial) { const i = cursor++; if (!(i in state)) state[i] = initial;
       return [state[i], value => { state[i] = typeof value === 'function' ? value(state[i]) : value; }]; },
@@ -69,7 +102,7 @@ function harness() {
     Worker: class { constructor() { worker = this; } postMessage() {} terminate() { this.terminated = true; } },
     createImageBitmap: async () => ({ close() {} })
   });
-  return { doc, track, captures,
+  return { doc, track, captures, capturedFrames,
     ready() { worker.onmessage({ data: { type: 'ready' } }); },
     show() { doc.hidden = false; onVisibility(); },
     timeout(at, ms = 5000) {
@@ -78,8 +111,11 @@ function harness() {
       assert(entry, 'expected an armed watchdog'); timers.delete(entry[0]); entry[1].fn();
     },
     workerCreated() { return !!worker; },
-    render(enabled = true, target = 'front', reset = '', localGuidance = true) { cursor = 0;
-      const result = module.exports.useRegistrationGuide(videoRef, stream, target, enabled, () => captures.push(target), reset, localGuidance);
+    render(enabled = true, target = 'front', reset = '', mode = 'local') { cursor = 0;
+      const result = module.exports.useRegistrationGuide(videoRef, stream, target, enabled, bitmap => {
+        assert.notEqual(bitmap?.closed, true, 'allow the callback to draw the bitmap before release');
+        captures.push(target); capturedFrames.push(bitmap);
+      }, reset, mode);
       effects.splice(0).forEach(fn => fn()); return result; },
     send(at, data = frame()) { now = at; worker.onmessage({ data: { ...data, timestamp: at } }); },
     stale(at) { now = at; worker.onmessage({ data: { ...frame(), timestamp: at - 600 } }); },
@@ -88,10 +124,45 @@ function harness() {
     unmount() { state.forEach(s => s?.cleanup?.()); return worker.terminated; }
   };
 }
+test('OpenVINO accepts three fresh aligned samples in about half a second, and releases the exact frame it captured', () => {
+  const h = harness(); h.render(true, 'front', '', 'openvino');
+  function send(at, yaw) {
+    const bitmap = { closed: false, close() { this.closed = true; } };
+    h.send(at, { ...frame(yaw), bitmap });
+    assert.equal(bitmap.closed, true);
+    return bitmap;
+  }
+  send(100, 0);
+  send(400, 5);
+  assert.deepEqual(h.captures, []);
+  const last = send(650, 2);
+  assert.deepEqual(h.captures, ['front']);
+  assert.equal(h.capturedFrames[0], last);
+  h.unmount();
+});
+
+test('the registration worker chooses still-image mode without changing the shared live webcam mode', async () => {
+  const code = fs.readFileSync(path.join(__dirname, '../public/webcam-worker.js'), 'utf8');
+  for (const [registrationStillFrames, mode] of [[true, 'IMAGE'], [false, 'VIDEO']]) {
+    const seen = [];
+    const result = { faceLandmarks: [], facialTransformationMatrixes: [] };
+    const self = { location: { href: 'https://example.test/webcam-worker.js' }, postMessage() {} };
+    vm.runInNewContext(code, { self, URL, performance: { now: () => 50 }, importScripts() {}, Vision: {
+      FilesetResolver: { forVisionTasks: async () => ({}) },
+      FaceLandmarker: { createFromOptions: async (_, options) => {
+        seen.push(options.runningMode);
+        return { detect: () => { seen.push('detect'); return result; }, detectForVideo: () => { seen.push('detectForVideo'); return result; } };
+      } }
+    } });
+    await self.onmessage({ data: { type: 'init', registrationStillFrames } });
+    await self.onmessage({ data: { type: 'frame', timestamp: 50, bitmap: { close() {} } } });
+    assert.deepEqual(seen, [mode, registrationStillFrames ? 'detect' : 'detectForVideo']);
+  }
+});
 test('laboratory registration never starts the preserved local pose worker', () => {
-  const h = harness(); h.render(false, 'front', '', false);
+  const h = harness(); h.render(false, 'front', '', null);
   assert.equal(h.workerCreated(), false);
-  const state = h.render(false, 'front', '', false);
+  const state = h.render(false, 'front', '', null);
   assert.equal(state.available, false);
   assert.match(state.message, /laboratory service/);
   assert.deepEqual(h.captures, []);
@@ -164,7 +235,11 @@ test('automatic hold alone does not establish a baseline before server acceptanc
 });
 
 function cameraHarness() {
-  const state = [], effects = [], timers = [];
+  const state = [], effects = [], timers = new Map();
+  const requests = [];
+  const camera = { videoRef: {}, canvasRef: {}, stream: {}, captureFrame: () => 'test-image', stopCamera() {},
+    startCamera() { camera.restarts++; }, restarts: 0 };
+  let autoCapture;
   let cursor = 0, tree, resolveCheck, prepareCount = 0, acceptCount = 0, resetCount = 0;
   const react = { ...require('react'),
     useState(initial) { const i = cursor++; if (!(i in state)) state[i] = initial;
@@ -182,34 +257,170 @@ function cameraHarness() {
   const module = { exports: {} };
   const code = bundle('components/auth/RegistrationCamera.tsx', ['../../hooks/useCameraCapture', '../../hooks/useCaptureValidation', '../../hooks/useRegistrationGuide', '../../hooks/useCaptureSound', 'react/jsx-runtime']);
   vm.runInNewContext(code, { module, exports: module.exports, document: { hidden: false },
-    window: { setTimeout(fn) { timers.push(fn); return timers.length; }, clearTimeout() {} },
+    window: { setTimeout(fn) { const id = Symbol(); timers.set(id, fn); return id; }, clearTimeout(id) { timers.delete(id); } },
     require(name) {
       if (name === 'react') return react;
       if (name === 'react/jsx-runtime') return require(name);
-      if (name.endsWith('/useCameraCapture')) return { useCameraCapture: () => ({ videoRef: {}, canvasRef: {}, stream: {}, captureFrame: () => 'test-image', stopCamera() {}, startCamera() {} }) };
-      if (name.endsWith('/useCaptureValidation')) return { useCaptureValidation: () => ({ checking: false, check: () => new Promise(resolve => resolveCheck = resolve), clear() {}, cancel() {} }) };
-      if (name.endsWith('/useRegistrationGuide')) return { useRegistrationGuide: () => guide };
+      if (name === '../features/webcam-events') return geometry.exports;
+      if (name.endsWith('/useCameraCapture')) return { useCameraCapture: () => camera };
+      if (name.endsWith('/useCaptureValidation')) return { useCaptureValidation: () => ({ checking: false, checkResult: (_, pose) => {
+        requests.push(pose); return new Promise(resolve => resolveCheck = resolve);
+      }, clear() {}, cancel() {} }) };
+      if (name.endsWith('/useRegistrationGuide')) return { useRegistrationGuide: (_, __, ___, enabled, onReady, key, mode) => {
+        guide.mode = mode; autoCapture = enabled ? onReady : null; return guide;
+      } };
       if (name.endsWith('/useCaptureSound')) return { useCaptureSound: () => ({ unlock() {}, play() {} }) };
       throw new Error(name);
     }
   });
   function nodes(node) { return !node || typeof node !== 'object' ? [] : [node, ...[node.props?.children].flat(Infinity).flatMap(nodes)]; }
   function text(node) { if (node == null || typeof node === 'boolean') return ''; if (typeof node === 'number') return String(node); return typeof node === 'string' ? node : [node?.props?.children].flat(Infinity).map(c => typeof c === 'string' ? c : text(c)).join(''); }
-  return { guide, props,
+  return { camera, guide, props, requests, autoCapture() { autoCapture?.(); }, autoOn: () => !!autoCapture,
     render() { cursor = 0; tree = module.exports.default(props); effects.splice(0).forEach(fn => fn()); return text(tree); },
+    result() { return nodes(tree).find(node => node.props?.title && node.props?.message)?.props; },
+    viewfinder() { return nodes(tree).find(node => node.props?.videoRef === camera.videoRef)?.props; },
     button(label) { const node = nodes(tree).find(n => n.type === 'button' && text(n) === label); assert(node, label); return node; },
-    resolve(value) { resolveCheck(value); }, finishSuccess() { timers.splice(0).forEach(fn => fn()); },
+    resolve(value) { resolveCheck(typeof value === 'boolean' ? { status: value ? 'accepted' : 'error' } : value); },
+    finishSuccess() { const pending = [...timers.values()]; timers.clear(); pending.forEach(fn => fn()); },
     counts: () => ({ prepareCount, acceptCount, resetCount })
   };
 }
 
 test('camera turns auto off on guidance failure, including after guidance recovers', () => {
   const h = cameraHarness(); h.render(); h.button('Start auto capture').props.onClick();
-  assert.match(h.render(), /Auto capture on/);
+  assert.match(h.render(), /Pause auto capture/);
   h.guide.available = false; h.render();
   assert.doesNotMatch(h.render(), /Auto capture on|Pause auto capture/);
-  assert.equal(h.button('Start auto capture').props.disabled, true);
+  assert.equal(h.button('Resume auto capture').props.disabled, true);
   h.guide.available = true; assert.doesNotMatch(h.render(), /Auto capture on|Pause auto capture/);
+});
+
+test('OpenVINO retries a rejected pose without a click and only advances on acceptance', async () => {
+  const flush = async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); };
+  const h = cameraHarness(); h.props.visionProvider = 'openvino';
+  assert.doesNotMatch(h.render(), /Capture photo|Manual capture|Start auto capture/i);
+  assert.equal(h.guide.mode, 'openvino');
+  const steps = ['front', 'slight_left', 'left', 'slight_right', 'right', 'chin_up', 'chin_down'];
+  for (const [index, pose] of steps.entries()) {
+    assert.doesNotMatch(h.render(), /Pause|Resume|Sound|Retake/, 'automatic capture keeps the area below the camera clear');
+    assert.equal(h.autoOn(), true);
+    assert.equal(h.viewfinder().pose, pose);
+    assert.equal(h.viewfinder().step, index + 1);
+    h.autoCapture(); h.autoCapture(); // Ignore another ready signal while checking.
+    assert.equal(h.requests.at(-1), pose);
+    if (index === 1) {
+      h.resolve({ status: 'rejected', reasons: ['POSE_MISMATCH'], message: 'Follow the pose prompt.' }); await flush();
+      assert.doesNotMatch(h.render(), /Resume auto capture/);
+      assert.equal(h.viewfinder().state, 'retrying');
+      assert.equal(h.viewfinder().hint, 'Follow the pose prompt.');
+      assert.doesNotMatch(h.render(), /Capture photo|Manual capture/i);
+      h.autoCapture(); assert.deepEqual(h.requests, ['front', 'slight_left']);
+      assert.equal(h.props.captures.length, 1);
+      h.finishSuccess(); h.render(); h.autoCapture();
+      assert.equal(h.requests.at(-1), pose);
+    }
+    h.resolve(true); await flush();
+    h.render();
+    assert.equal(h.viewfinder().state, 'accepted');
+    assert.equal(h.viewfinder().step, index + 1);
+    assert.equal(h.viewfinder().pose, pose, 'the accepted outline stays on the pose that was just taken');
+    h.finishSuccess();
+    assert.equal(h.props.captures.length, index + 1);
+  }
+  h.props.children = 'submit action';
+  assert.match(h.render(), /submit action/, 'the submit action appears with the completed result');
+  assert.equal(h.result().title, 'Face photos complete');
+  assert.doesNotMatch(h.render(), /Retake \d/);
+  assert(!h.button('Retake all photos').props.disabled);
+  assert.deepEqual(h.requests, ['front', 'slight_left', ...steps.slice(1)]);
+  assert.equal(h.counts().prepareCount, 0, 'OpenVINO does not depend on a manual front baseline');
+});
+
+test('a photo the final check rejects can be replaced on its own before submitting again', async () => {
+  const flush = async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); };
+  const h = cameraHarness(); h.props.visionProvider = 'openvino'; h.props.children = 'submit action';
+  assert.doesNotMatch(h.render(), /submit action/, 'nothing to submit while photos are missing');
+  const poses = ['front', 'slight_left', 'left', 'slight_right', 'right', 'chin_up', 'chin_down'];
+  h.props.captures = poses.map(pose => ({ pose, label: pose, photo: `old-${pose}` }));
+  h.props.rejection = { index: 2, message: 'Capture 3 of 7 (Left): Hold still. Use Retake 3 to replace this photo.' };
+  assert.doesNotMatch(h.render(), /submit action/, 'the same rejected set cannot be sent again');
+  assert.equal(h.result().rejected, true);
+  h.button('Retake 3').props.onClick(); h.render();
+  assert.equal(h.result(), undefined);
+  assert.equal(h.viewfinder().pose, 'left');
+  h.autoCapture(); assert.deepEqual(h.requests, ['left']);
+  h.resolve(true); await flush(); h.props.rejection = null; h.render(); h.finishSuccess();
+  assert.match(h.render(), /submit action/);
+  assert.equal(h.props.captures.filter(capture => !capture.photo.startsWith('old-')).map(capture => capture.pose).join(), 'left');
+});
+
+test('a service error stops automatic capture until the user resumes it', async () => {
+  const flush = async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); };
+  const h = cameraHarness(); h.props.visionProvider = 'openvino';
+  h.render(); h.autoCapture(); h.resolve({ status: 'rejected', reasons: ['BLUR'], message: 'Hold still.' });
+  await flush(); h.render(); assert.equal(h.autoOn(), false, 'wait before retrying');
+  h.finishSuccess(); h.render(); h.autoCapture(); h.resolve(false); await flush();
+  assert.match(h.render(), /Resume auto capture/);
+  h.finishSuccess(); h.render(); h.autoCapture(); assert.deepEqual(h.requests, ['front', 'front']);
+  h.button('Resume auto capture').props.onClick();
+  assert.doesNotMatch(h.render(), /Resume auto capture/);
+  h.autoCapture(); assert.deepEqual(h.requests, ['front', 'front', 'front']);
+});
+
+test('OpenVINO camera and guide failures offer retries without exposing a manual shutter', () => {
+  const h = cameraHarness(); h.props.visionProvider = 'openvino';
+  h.camera.stream = null;
+  assert.doesNotMatch(h.render(), /Capture photo|Manual capture/i);
+  h.autoCapture(); assert.equal(h.requests.length, 0);
+  h.button('Retry camera').props.onClick(); assert.equal(h.camera.restarts, 1);
+  h.camera.stream = {}; h.render(); assert.equal(h.autoOn(), true);
+  h.guide.available = false; h.render();
+  assert.doesNotMatch(h.render(), /Capture photo|Manual capture|Resume auto capture/i);
+  h.button('Retry auto capture').props.onClick(); assert.equal(h.camera.restarts, 2);
+  h.guide.available = true;
+  h.render(); h.render(); assert.equal(h.autoOn(), true);
+});
+
+test('OpenVINO waits for camera startup, then captures without a click', () => {
+  const h = cameraHarness(); h.props.visionProvider = 'openvino';
+  h.camera.isStarting = true; h.render(); h.autoCapture();
+  assert.equal(h.requests.length, 0);
+  assert.equal(h.viewfinder().state, 'starting');
+  assert.equal(h.viewfinder().soundOn, false);
+  h.viewfinder().onSoundToggle(); h.render();
+  assert.equal(h.viewfinder().soundOn, true);
+  h.camera.isStarting = false;
+  h.render(); h.autoCapture();
+  assert.deepEqual(h.requests, ['front']);
+});
+
+test('the viewfinder pairs each movement with its direction and shows hold progress only when aligned', () => {
+  const component = { exports: {} };
+  vm.runInNewContext(bundle('components/auth/RegistrationViewfinder.tsx', ['react/jsx-runtime']), {
+    module: component, exports: component.exports, require
+  });
+  const { createElement } = require('react');
+  const { renderToStaticMarkup } = require('react-dom/server');
+  const render = props => renderToStaticMarkup(createElement(component.exports.default, {
+    videoRef: { current: null }, step: 2, total: 7, state: 'guiding', hint: '', hold: 0, soundOn: false, onSoundToggle() {}, ...props
+  }));
+  assert.match(render({ pose: 'front' }), /aria-label="Capture sound" aria-pressed="false"/);
+  assert.match(render({ pose: 'front', soundOn: true }), /aria-label="Capture sound" aria-pressed="true"/);
+  const left = render({ pose: 'slight_left' });
+  assert.match(left, /Turn slightly left/);
+  assert.match(left, /direction--left/);
+  assert.match(render({ pose: 'right' }), /direction--right/);
+  assert.match(render({ pose: 'chin_up' }), /direction--up/);
+  assert.match(render({ pose: 'chin_down' }), /direction--down/);
+  assert.match(render({ pose: 'left', direction: 'right', state: 'retrying' }), /direction--right/);
+  assert.doesNotMatch(render({ pose: 'front' }), /direction--/);
+  const poses = ['front', 'slight_left', 'left', 'slight_right', 'right', 'chin_up', 'chin_down'];
+  const heads = poses.map(pose => render({ pose }).match(/<g class="registration-viewfinder__head".*?<\/g>/s)[0]);
+  assert.equal(new Set(heads).size, poses.length, 'every pose has its own head outline');
+  const holding = render({ pose: 'left', hold: .5 });
+  assert.match(holding, /Hold still/);
+  assert.match(holding, /stroke-dasharray="0\.5 1"/);
+  assert.doesNotMatch(holding, /direction--/);
 });
 
 test('camera commits manual baseline only on acceptance and resets it for front retake and Retake all', async () => {

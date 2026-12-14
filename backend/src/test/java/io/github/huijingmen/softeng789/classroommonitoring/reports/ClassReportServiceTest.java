@@ -122,7 +122,6 @@ class ClassReportServiceTest {
         enrol(first, from.minusDays(1), null);
         enrol(second, from.plusDays(1), from.plusDays(2));
         scope = new ClassReportModels.Scope(offering.getId(), from, from.plusDays(15));
-        when(ai.generateClass(any(), any())).thenReturn(new Generation("Class feedback summary.", "Evidenced strength.", "Manageable next step.", "QWEN:test"));
     }
     @Test void classMarksRespectHistoricalEnrolmentAndFutureLessonsAreNotMissing() {
         var one = lesson(0, ClassroomSession.SessionStatus.COMPLETED);
@@ -183,27 +182,42 @@ class ClassReportServiceTest {
                 new io.github.huijingmen.softeng789.classroommonitoring.dto.UpdateAttendanceRequest(
                         AttendanceRecord.AttendanceStatus.PRESENT))).hasMessageContaining("not enrolled");
     }
-    @Test void classSummaryUsesOnlyClassWideFeedbackAndInferenceIsOutsideTransaction() {
-        var note = new ClassFeedback(); note.setCourseOffering(offering); note.setTeacher(teacher); note.setComment("Class worked carefully in today's activity."); classFeedback.save(note);
+    @Test void learningFactsUseNoteCountAndOnlyAiSuggestionsEnterTheDraft() {
+        saveClassNote("One student needed a reminder to bring a ruler.");
+        saveClassNote("Class worked carefully in today's activity.");
         var personal = new ProgressReport(); personal.setStudent(first); personal.setTeacher(teacher); personal.setCourseOffering(offering); personal.setComment("PRIVATE INDIVIDUAL NOTE"); personalFeedback.save(personal);
         var prepared = service.prepare(scope, teacher.getId());
-        assertThat(prepared.document().snapshot().feedbackCount()).isEqualTo(1);
-        assertThat(prepared.document().snapshot().sources().feedback()).hasSize(1);
-        assertThat(prepared.document().snapshot().sources().feedback().getFirst().excerpt()).contains("Class worked carefully");
+        assertThat(prepared.document().snapshot().feedbackCount()).isEqualTo(2);
+        assertThat(prepared.document().snapshot().sources().feedback()).hasSize(2)
+                .anyMatch(row -> row.excerpt().contains("Class worked carefully"));
         assertThat(prepared.document().snapshot().sources().toString()).doesNotContain("PRIVATE INDIVIDUAL");
         assertThat(prepared.document().sections().get(3).evidence()).anyMatch(text -> text.contains("Class worked carefully"))
                 .noneMatch(text -> text.contains("PRIVATE INDIVIDUAL"));
         when(ai.generateClass(any(), any())).thenAnswer(invocation -> {
             assertThat(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
-            return new Generation("Class feedback summary.", "Strength.", "Next step.", "QWEN:test");
+            return new Generation("Some students needed reminders.", "Unsupported strength.", "Consider a materials reminder.", "QWEN:test");
         });
         var generated = service.generate(prepared.id(), Topic.LEARNING, prepared.version(), teacher.getId());
-        assertThat(generated.document().sections().get(3).text()).contains("Strengths\nStrength.", "Next steps\nNext step.");
+        assertThat(generated.document().sections().get(3).text())
+                .contains("2 class teacher feedback notes", "count of notes, not a count of students",
+                        "Suggested next steps\nConsider a materials reminder.")
+                .doesNotContain("Some students", "Unsupported strength", "needed a reminder to bring a ruler", "PRIVATE INDIVIDUAL");
+        assertThat(generated.document().sections().get(3).provider()).isEqualTo("QWEN:test");
         verify(ai, never()).generate(any(), any());
     }
+    @Test void oneClassNoteRemainsInSourcesAndNeedsNoModel() {
+        saveClassNote("One student needed a reminder.");
+        var prepared = service.prepare(scope, teacher.getId());
+        var generated = service.generate(prepared.id(), Topic.LEARNING, prepared.version(), teacher.getId());
+        assertThat(generated.document().snapshot().sources().feedback()).hasSize(1);
+        assertThat(generated.document().sections().get(3).text()).contains("One class teacher feedback note", "does not establish a class-wide pattern")
+                .doesNotContain("needed a reminder", "Suggested next steps");
+        assertThat(generated.document().sections().get(3).provider()).isEqualTo("RECORDS");
+        verifyNoInteractions(ai);
+    }
     @Test void deactivationDuringInferenceCannotChangeTheSavedClassDraft() {
-        var note = new ClassFeedback(); note.setCourseOffering(offering); note.setTeacher(teacher);
-        note.setComment("Recorded class feedback."); classFeedback.save(note);
+        saveClassNote("Recorded class feedback.");
+        saveClassNote("A second class source record.");
         var prepared = service.prepare(scope, teacher.getId());
         String original = reports.findById(prepared.id()).orElseThrow().getDocument();
         when(ai.generateClass(any(), any())).thenAnswer(invocation -> {
@@ -220,6 +234,12 @@ class ClassReportServiceTest {
         assertThat(stored.getVersion()).isEqualTo(prepared.version());
         assertThat(stored.getFinalizedAt()).isNull();
         verifyNoInteractions(email);
+    }
+
+    private void saveClassNote(String comment) {
+        var note = new ClassFeedback();
+        note.setCourseOffering(offering); note.setTeacher(teacher); note.setComment(comment);
+        classFeedback.save(note);
     }
 
     @Test void factsAndMissingFeedbackDoNotRequireAiAndZeroDataIsNotPerfectAttendance() {

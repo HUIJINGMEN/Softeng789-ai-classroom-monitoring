@@ -35,7 +35,7 @@ management:
 
 app:
   vision:
-    minor-face-enabled: ${MINOR_FACE_ENABLED:true}
+    minor-face-enabled: ${MINOR_FACE_ENABLED:false}
   public-origin: ${PUBLIC_APP_ORIGIN:http://localhost:5173}
   auth:
     account-email:
