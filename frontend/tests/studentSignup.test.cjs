@@ -919,6 +919,9 @@ test('the approval photo state follows the latest review: removed, expired or ne
   assert.equal(consent.reviewedFaceSetup('NONE', { attendanceMode: 'FACE', photos: [] }), 'UNKNOWN');
   assert.equal(consent.reviewedFaceSetup('PHOTOS_PENDING', { attendanceMode: 'FACE', state: 'APPROVED', photos: [] }), 'NONE');
   assert.equal(consent.reviewedFaceSetup('READY_TO_CAPTURE', { attendanceMode: 'FACE_LATER', state: 'FUTURE', photos: [] }), 'UNKNOWN');
+  // A malformed photo list is never a reviewable set.
+  for (const photos of [null, undefined, 'abcdefg', { length: 7 }, [1, 2, 3, 4, 5, 6, 7]])
+    assert.equal(consent.reviewedFaceSetup('PHOTOS_PENDING', { attendanceMode: 'FACE', state: 'PENDING', photos }), 'UNKNOWN', String(photos));
 });
 
 test('an incomplete photo set or an unknown photo state blocks approval and offers a reload', async () => {
@@ -926,6 +929,7 @@ test('an incomplete photo set or an unknown photo state blocks approval and offe
     attendanceMode: 'FACE', faceSetup: 'PHOTOS_PENDING', guardianCheck: { required: false, currentStep: 'READY' } };
   for (const faceReview of [
     { attendanceMode: 'FACE', state: 'PENDING', expiresAt: null, photos: Array(3).fill('data:image/jpeg;base64,AA=='), photoRevision: 'rev-3' },
+    { attendanceMode: 'FACE', state: 'PENDING', expiresAt: null, photos: null, photoRevision: 'rev-0' },
     { attendanceMode: 'FACE', state: 'FUTURE', expiresAt: null, photos: [], photoRevision: null },
   ]) {
     const h = reviewHarness(student, faceReview);

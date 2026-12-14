@@ -93,7 +93,8 @@ export default function RegistrationReview({ student, busy, error, onClose, onAp
   const draft: ApprovalDraft = {
     identityConfirmed: confirmed, level: chosenLevel, classOfferingIds: chosenClasses, guardianRequired,
     guardianConfirmation, faceSetup, photoDecision,
-    photoCount: photos.review?.state === 'PENDING' ? photos.review.photos.length : 0,
+    // A malformed photo list counts as none; the photo state above already reads it as unknown.
+    photoCount: photos.review?.state === 'PENDING' && Array.isArray(photos.review.photos) ? photos.review.photos.length : 0,
     photoRevision,
   };
   const reviewable = photosReviewable(draft);

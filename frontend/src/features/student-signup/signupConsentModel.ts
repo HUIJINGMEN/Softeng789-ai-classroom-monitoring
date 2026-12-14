@@ -107,6 +107,11 @@ export function pendingCaptureNotice(options: RegistrationOptions | null | undef
 /** A registration photo set is complete only with one photo for each of the seven poses. */
 export const REGISTRATION_PHOTO_COUNT = 7;
 
+/** The response is untrusted: only an array of exactly seven image strings is a reviewable set. */
+export function completePhotoSet(photos: unknown): photos is string[] {
+  return Array.isArray(photos) && photos.length === REGISTRATION_PHOTO_COUNT && photos.every(photo => typeof photo === 'string');
+}
+
 /** Face row states that are decided, so they need no photo decision (the server's summary reads them as manual). */
 const DECIDED_FACE_STATES: readonly string[] = ['APPROVED', 'REJECTED'];
 
@@ -117,11 +122,11 @@ const DECIDED_FACE_STATES: readonly string[] = ['APPROVED', 'REJECTED'];
  * blocks approval, so a missing decision can never delete photos the admin has not seen.
  */
 export function reviewedFaceSetup(listed: FaceSetup | 'UNKNOWN',
-  review?: { attendanceMode?: string; state?: string; photos?: readonly unknown[] } | null): FaceSetup | 'UNKNOWN' {
+  review?: { attendanceMode?: string; state?: string; photos?: unknown } | null): FaceSetup | 'UNKNOWN' {
   if (!review) return listed;
   if (review.attendanceMode === 'MANUAL') return 'NONE';
   if (review.attendanceMode === 'FACE') {
-    if (review.state === 'PENDING') return review.photos?.length === REGISTRATION_PHOTO_COUNT ? 'PHOTOS_PENDING' : 'UNKNOWN';
+    if (review.state === 'PENDING') return completePhotoSet(review.photos) ? 'PHOTOS_PENDING' : 'UNKNOWN';
     if (review.state === 'EXPIRED') return 'PHOTOS_EXPIRED';
     return review.state !== undefined && DECIDED_FACE_STATES.includes(review.state) ? 'NONE' : 'UNKNOWN';
   }
