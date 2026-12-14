@@ -134,7 +134,7 @@ school". When a save gives the main guardian a new revision, a minor's open came
 its photos are discarded, before the registration is read again; a save that keeps the revision (a
 phone number, or a secondary guardian) leaves the camera open. After every save the pending page reads
 the registration again and closes an open camera when capture is no longer allowed; a refusal in the
-status closes it even if the profile read fails. Capture can start only from the latest read: while it
+status closes it as soon as the status arrives, even if the profile read is slow or fails. Capture can start only from the latest read: while it
 loads the page says "Checking your registration…", and when it fails the page shows the error and "Try
 again", and face photos stay off until a read succeeds. Asking for the
 guardian email reports "Email requested", because the server only accepts the request (202).
@@ -239,8 +239,8 @@ legacy-webcam overlay the same migration is V16.
 | Check | Result |
 | --- | --- |
 | `cd backend && mvn -q test` | Passed (Codex, `6ea422e`): 936 run, 927 passed, 0 failed, 9 skipped (8 need PostgreSQL, 1 needs `CV_TEST_SERVICE_URL`) |
-| `cd frontend && npm test` | Passed (`48b8dd1`): 601 run, 0 failed, including the module boundary check |
-| `cd frontend && npm run build`, `npx tsc --noEmit` | Passed (`48b8dd1`) |
+| `cd frontend && npm test` | Passed (`f022480`): 602 run, 0 failed, including the module boundary check |
+| `cd frontend && npm run build`, `npx tsc --noEmit` | Passed (`f022480`) |
 | Script tests | Codex: 13 passed; 7 known Windows errors (`os.O_DIRECTORY`, symlink privilege) |
 | `scripts/test-local-legacy-webcam-migrations.py` | Passed (Codex): 4 |
 | AI service tests | Not run: Phase 4D does not change the AI service |

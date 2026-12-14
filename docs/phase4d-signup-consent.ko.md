@@ -126,7 +126,7 @@ revision이 그대로라 아래 내용이 적용되지 않습니다.
 face photos waiting for the school"을 체크해야 저장할 수 있습니다. 저장으로 주 보호자의 revision이 바뀌면,
 미성년자의 열린 카메라는 등록 상태를 다시 읽기 전에 바로 닫히고 찍은 사진도 버립니다. revision이 그대로인
 저장(전화번호, 보조 보호자)은 카메라를 닫지 않습니다. 저장할 때마다 대기 화면이 등록 상태를 다시 읽고, 더 이상
-촬영할 수 없으면 열려 있던 카메라를 닫습니다. 프로필 조회가 실패해도 상태가 촬영을 거부하면 카메라를 닫습니다.
+촬영할 수 없으면 열려 있던 카메라를 닫습니다. 상태 응답이 촬영을 거부하면 프로필 조회가 늦거나 실패해도 그 즉시 카메라를 닫습니다.
 촬영은 가장 최근 조회 결과로만 시작할 수 있습니다. 조회하는 동안은 "Checking your registration…"이 보이고,
 조회가 실패하면 오류와 "Try again" 버튼이 나오며 조회에 성공할 때까지 촬영할 수 없습니다. 보호자 메일을 요청하면 "Email requested"라고 알립니다. 서버는
 요청을 접수(202)만 하기 때문입니다.
@@ -222,8 +222,8 @@ legacy-webcam overlay에서는 같은 마이그레이션이 V16입니다.
 | 검사 | 결과 |
 | --- | --- |
 | `cd backend && mvn -q test` | 통과(Codex, `6ea422e`): 936건 중 927건 통과, 실패 0, 생략 9(PostgreSQL 필요 8, `CV_TEST_SERVICE_URL` 필요 1) |
-| `cd frontend && npm test` | 통과(`48b8dd1`): 601건, 실패 0, 모듈 경계 검사 포함 |
-| `cd frontend && npm run build`, `npx tsc --noEmit` | 통과(`48b8dd1`) |
+| `cd frontend && npm test` | 통과(`f022480`): 602건, 실패 0, 모듈 경계 검사 포함 |
+| `cd frontend && npm run build`, `npx tsc --noEmit` | 통과(`f022480`) |
 | 스크립트 테스트 | Codex: 13건 통과, 알려진 Windows 오류 7건(`os.O_DIRECTORY`, 심볼릭 링크 권한) |
 | `scripts/test-local-legacy-webcam-migrations.py` | 통과(Codex): 4건 |
 | AI 서비스 테스트 | 실행 안 함: Phase 4D는 AI 서비스를 바꾸지 않음 |

@@ -54,10 +54,12 @@ export default function PendingRegistration({ studentId, statusKey = 0, onChange
   useEffect(() => {
     let cancelled = false;
     setReadError('');
-    Promise.allSettled([getRegistrationAttendance(studentId), getSelfProfile()]).then(([status, profile]) => {
+    const statusRead = getRegistrationAttendance(studentId);
+    // A refusal closes the camera as soon as it arrives, without waiting for the profile read (which may fail).
+    statusRead.then(value => { if (!cancelled && value.captureAllowed !== true) setCapturing(false); }, () => undefined);
+    Promise.allSettled([statusRead, getSelfProfile()]).then(([status, profile]) => {
       if (cancelled) return;
-      // A refusal closes the camera even when the profile read failed.
-      if (status.status === 'fulfilled' && status.value.captureAllowed !== true) setCapturing(false);
+      // Capture is offered again only after both reads succeed.
       if (status.status === 'rejected' || profile.status === 'rejected') {
         setReadError(apiMessage(status.status === 'rejected' ? status.reason : (profile as PromiseRejectedResult).reason));
         return;

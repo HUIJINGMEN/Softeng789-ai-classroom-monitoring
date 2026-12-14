@@ -966,8 +966,9 @@ function pendingRegistration(summary, guardianVerified, accountEmail = true, man
       if (effects.get(index) !== key) { effects.set(index, key); callback(); } },
   };
   const read = value => (typeof value === 'function' ? value() : value);
-  const profile = () => selfProfile({ guardians: [{ ...verifiedMain, emailVerifiedAt: read(guardianVerified) ? 'now' : null }],
-    ...read(profileOverrides) });
+  // profileOverrides may be an object, or a function that returns one, a promise of one, or throws.
+  const profile = async () => selfProfile({ guardians: [{ ...verifiedMain, emailVerifiedAt: read(guardianVerified) ? 'now' : null }],
+    ...(await read(profileOverrides)) });
   const Pending = load('PendingRegistration.tsx', {
     react, 'react/jsx-runtime': jsx, './PendingFaceCapture': 'PendingFaceCapture',
     '../../lib/apiClient': { apiMessage: error => error.message },
@@ -1083,6 +1084,24 @@ test('a status refusal closes the camera even when the profile read fails', asyn
   const view = h.render({ statusKey: 1 });
   assert.notEqual(view.type, 'PendingFaceCapture');
   assert.ok(text(view).includes('profile down'));
+});
+
+test('a status refusal closes the camera before a slow profile read answers', async () => {
+  let status = { attendanceMode: 'FACE_LATER', faceReviewState: 'PENDING', captureAllowed: true, faceSetup: 'READY_TO_CAPTURE' };
+  let slowProfile = false; let finishProfile;
+  const h = pendingRegistration(() => status, true, true, [],
+    () => (slowProfile ? new Promise(resolve => { finishProfile = () => resolve({}); }) : {}));
+  h.render(); await settle();
+  nodes(h.render()).find(node => node.type === 'button' && node.props.children === 'Take face photos').props.onClick();
+  status = { attendanceMode: 'MANUAL', faceReviewState: 'NOT_REQUESTED', captureAllowed: false, faceSetup: 'NONE' };
+  slowProfile = true;
+  h.render({ statusKey: 1 }); await settle();
+  let view = h.render({ statusKey: 1 });
+  assert.notEqual(view.type, 'PendingFaceCapture', 'closed while the profile read is still pending');
+  assert.ok(text(view).includes('Checking your registration'));
+  finishProfile(); await settle();
+  view = h.render({ statusKey: 1 });
+  assert.ok(text(view).includes('Your registration uses manual attendance and does not need face photos.'));
 });
 
 test('a minor waiting for a verified guardian can ask for the face consent email; nothing is sent automatically', async () => {
