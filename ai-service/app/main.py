@@ -1,4 +1,4 @@
-from contextlib import asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager
 
 from fastapi import FastAPI
 from starlette.formparsers import MultiPartParser
@@ -26,11 +26,11 @@ from app.vision_ai.routes import router as vision_router
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    """Release cached provider clients during a graceful shutdown."""
-    yield
-    close_admin_assistant_planner()
-    close_feedback_summary_generator()
-    close_payment_message_generator()
+    """Release cached provider clients even when the application exits with an error."""
+    with ExitStack() as cleanup:
+        for close in (close_payment_message_generator, close_feedback_summary_generator, close_admin_assistant_planner):
+            cleanup.callback(close)
+        yield
 
 
 app = FastAPI(

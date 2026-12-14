@@ -159,7 +159,12 @@ export default function RegistrationCamera({ captures, onChange, busy, retakeInd
         disabled={!automatic && (locked || !camera.stream || camera.isStarting || !guide.available)}
         onClick={toggleAutomatic}>{automatic ? 'Pause auto capture' : autoStarted ? 'Resume auto capture' : 'Start auto capture'}</button>}
       {!autoOnly && !automatic && <button type="button" className={`uui-button${!guideMode || !guide.available ? ' uui-button--primary' : ''}`}
-        disabled={locked || !camera.stream || camera.isStarting} onClick={() => { if (soundEnabled) sound.unlock(); void capture(); }}>Capture photo</button>}
+        disabled={locked || !camera.stream || camera.isStarting} onClick={() => {
+          if (soundEnabled) {
+            sound.unlock();
+          }
+          void capture();
+        }}>Capture photo</button>}
       {autoOnly && (!camera.stream || retryAuto) && <button type="button" className="uui-button uui-button--primary" disabled={locked || camera.isStarting}
         onClick={retryCameraOrGuide}>{camera.isStarting ? 'Starting camera…' : retryAuto ? 'Retry auto capture' : 'Retry camera'}</button>}
       {!autoOnly && !camera.stream && <button type="button" className="uui-button" disabled={locked || camera.isStarting} onClick={() => void camera.startCamera()}>Retry camera</button>}
@@ -181,7 +186,7 @@ export default function RegistrationCamera({ captures, onChange, busy, retakeInd
         onClick={() => retake(rejection.index)}>Retake {rejection.index + 1}</button> : children}
       <button type="button" className="registration-result__retake" disabled={busy} onClick={retakeAll}>Retake all photos</button>
     </RegistrationCaptureResult>}
-    {!autoOnly && validation.rejectedPhoto && <figure><img className="registration-face-rejected" src={validation.rejectedPhoto} alt="Rejected photo from the current capture" /><figcaption>Rejected photo — not added</figcaption></figure>}
+    {!autoOnly && validation.rejectedPhoto && <figure><img className="registration-face-rejected" src={validation.rejectedPhoto} alt="Rejected registration capture" /><figcaption>Rejected photo — not added</figcaption></figure>}
     {!autoOnly && <div className="registration-face-captures">{captures.map((capture, index) => <figure key={capture.pose}>
       <img src={capture.photo} alt={`Registration capture ${index + 1}: ${capture.label}`} /><figcaption>{index + 1}. {capture.label}</figcaption>
       <button type="button" className="uui-button" disabled={locked || camera.isStarting} aria-pressed={retakeIndex === index}

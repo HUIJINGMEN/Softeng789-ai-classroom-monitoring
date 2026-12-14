@@ -13,7 +13,7 @@ import numpy as np
 from PIL import Image
 from fastapi.testclient import TestClient
 from app.main import app
-from app.vision_ai.embedding_pipeline import classify, model_file, normalized
+from app.vision_ai.embedding_pipeline import YuNetEmbeddingPipeline, classify, model_file, normalized
 from app.vision_ai.enrollment_capture import POSES
 from app.vision_ai.image_input import decode_image
 from app.vision_ai.legacy_local.face_engine import LegacyLocalFaceEngine
@@ -31,6 +31,22 @@ def vector(index=0):
 
 
 class VisionTests(unittest.TestCase):
+    @patch('app.vision_ai.embedding_pipeline.cv2.setNumThreads')
+    @patch('app.vision_ai.embedding_pipeline.cv2.FaceDetectorYN.create')
+    def test_matching_settings_accept_only_finite_values_inside_open_unit_interval(self, create_detector, set_threads):
+        for invalid in (-0.01, 0.0, 1.0, 1.01, float('nan'), float('inf'), -float('inf')):
+            for threshold, margin in ((invalid, 0.08), (0.65, invalid)):
+                with self.subTest(threshold=threshold, margin=margin):
+                    with self.assertRaisesRegex(RuntimeError, 'Invalid matching thresholds'):
+                        YuNetEmbeddingPipeline('detector.onnx', 'test', threshold, margin)
+        create_detector.assert_not_called()
+        set_threads.assert_not_called()
+
+        pipeline = YuNetEmbeddingPipeline('detector.onnx', 'test', 0.65, 0.08)
+        self.assertEqual((pipeline.threshold, pipeline.margin), (0.65, 0.08))
+        self.assertEqual(pipeline.threshold_version, 'uncalibrated-pilot:0.65:0.08')
+        create_detector.assert_called_once()
+
     def test_cv_openapi_documents_runtime_error_responses(self):
         schema = app.openapi()
         for endpoint in ('enroll', 'check-capture', 'recognize'):

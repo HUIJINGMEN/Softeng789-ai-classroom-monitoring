@@ -168,7 +168,15 @@ export default function WebcamEventsPanel({ studentId }: Readonly<{ studentId?: 
         if (event) setEvents(previous => [event, ...previous].slice(0, 50));
       }
     }, provider, studentId);
-    session.current = current; void current.start();
+    session.current = current;
+    try {
+      await current.start();
+    } catch {
+      if (session.current === current) {
+        stop('Camera off · test interrupted');
+        setError('Could not start the camera. Try again.');
+      }
+    }
   }
   async function withdraw() {
     if (!studentId) return;

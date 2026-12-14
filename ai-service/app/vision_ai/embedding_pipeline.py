@@ -1,5 +1,6 @@
 """Shared YuNet detection, quality gates and versioned embedding matching."""
 
+import math
 import threading
 from os.path import basename
 
@@ -61,14 +62,15 @@ class YuNetEmbeddingPipeline:
     dimensions = 128
 
     def __init__(self, detector_path, version, threshold, margin):
+        for value in (threshold, margin):
+            if not math.isfinite(value) or value <= 0.0 or value >= 1.0:
+                raise RuntimeError('Invalid matching thresholds.')
         self.version = version
         self.detector = cv2.FaceDetectorYN.create(str(detector_path), '', (320, 320), .9)
         self.lock = threading.Lock()
         cv2.setNumThreads(2)
         self.threshold = threshold
         self.margin = margin
-        if not 0 < self.threshold < 1 or not 0 < self.margin < 1:
-            raise RuntimeError('Invalid matching thresholds.')
         self.threshold_version = f'uncalibrated-pilot:{self.threshold}:{self.margin}'
 
     def validate_subject(self, subject):
