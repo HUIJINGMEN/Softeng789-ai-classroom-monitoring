@@ -248,6 +248,42 @@ legacy-webcam overlay the same migration is V16.
 
 ## Integration check
 
-Not run yet. It runs in the main checkout after both branches are integrated and the stack restarts
-(V15 applies on start), with Brevo mail and real webcam captures. Real phones, tablets, Safari and CARES
-are out of scope for the local stack.
+Run on 2026-12-14 in the main checkout on `dojun-feat/signup-consent`. The stack ran the code of `7d0fe47`
+(Codex `6ea422e` + Claude `0620a75`); `cddb6fe` adds only the test fix `82fddf8`. Database
+`classroom_4b` (V15 applied on start), `CV_PROVIDER=local`, `MINOR_FACE_ENABLED` on (default), account mail
+through Brevo. Students used a Chrome incognito window and real webcam captures, guardians opened their links in a
+normal Chrome window, and admin steps ran in the built-in browser.
+
+On the integrated tree: frontend tests (602), `tsc` and build passed at `7d0fe47`; `SignupConsentFlowTest`
+(64) passed at `cddb6fe`.
+
+| Flow | Result |
+| --- | --- |
+| Adult signup: 7 automatic captures, then approval | Passed. Approve stays off until Level, class, photo decision and confirm are set; changing the Level clears the confirm. Student ID issued, face profile active, no mail. |
+| Minor signup → guardian email → guardian consents on the visit → pending capture → approval (email attestation, face on) | Passed. The guardian got "Face attendance is on." |
+| Guardian declines face on the visit | Passed. Manual attendance; the approval mail says face attendance is off. |
+| Contract 10: main guardian email corrected before the guardian responds | Passed. The student's own consent stays; the new guardian is still offered the face choice. |
+| Contract 10: the old guardian link after that correction | Passed. Error page. |
+| Contract 10: main guardian changed after the guardian responded | Passed. Warning and confirm before saving; after saving the capture button disappears, attendance becomes manual and both consents end. |
+| Photos replaced after the admin loaded them (390×844) | Passed. Approval refused with the 409 message; Reload photos clears the photo decision and confirm; the replacement keeps the first expiry. |
+| Claim of a school-created account (Add student → Help activate account) | Passed. Asks name, password, date of birth and guardians again, returns the account to pending and keeps Level and classes. An under-18 date of birth leads to the guardian path; an adult took 7 photos and was approved. |
+| Withdrawal by an admin, by the student and by a guardian's email link | Passed. Each removed the template and ended the consents; classes stayed. |
+| Phase 4C route on an approved minor: own consent → guardian face-consent email → teacher supervised enrollment with the guided camera | Passed. Enrolled with own and guardian consent active. The teacher activated through the mail flow (Create account → Activate your account → Staff). |
+| Sizes 1440×1000, 1180×820, 820×1180, 440×956, 402×874, 390×844, 360×780 | Passed for the admin queue and review dialog, the photo grid (two per row on phones), signup steps 1–4 for minors and adults and the minor face notice: no horizontal overflow, nothing clipped, actions reachable. |
+
+Not run:
+
+- Signup with `MINOR_FACE_ENABLED=false`: skipped; frontend and backend tests cover it.
+- The listed sizes for the pending screen, the guardian visit page and the teacher enrollment camera: they need a
+  signed-in student or a live link.
+- Real phones, tablets, Safari and CARES.
+
+Found during the check:
+
+- The date-of-birth hint still said every student under 18 uses manual attendance. Fixed with this record.
+- The shared table pager is 760 px wide on phones. The card clips it and the "Showing" text stays visible; page
+  buttons with several pages were not checked. Not from Phase 4D.
+- A guardian who declines face on the visit cannot change it before approval. After approval the Phase 4C route
+  applies.
+- After a student withdraws in the profile, the consent form appears right below the withdrawal message (Phase 4C
+  panel). A tester consented again by mistake; the template stayed deleted.
