@@ -509,17 +509,24 @@ class SignupConsentFlowTest {
         other.setOfferingCode(UUID.randomUUID().toString());
         other.setAcademicTerm("2027");
         other=offerings.saveAndFlush(other);
-        // Deliberately give the smaller UUID the later code.
-        var earlierId=other.getId().compareTo(offering.getId())<0 ? other : offering;
-        String firstCode=offering.getCourse().getCode();
-        var last=new Course();
-        last.setName("Second course");last.setCode("Z-"+firstCode);
-        earlierId.setCourse(courses.save(last));offerings.saveAndFlush(earlierId);
-        var approval=new SignupApproval(true,StudentLevel.LEVEL_2,List.of(other.getId(),offering.getId()),
-            "EMAIL_ATTESTATION",false);
-        var result=studentsService.approveStudent(s.id(),admin.getId(),approval);
-        assertThat(result.course()).isEqualTo(firstCode);
-        assertThat(result.courses()).containsExactly(firstCode,last.getCode());
+        // Keep random hex digits out of the ordering decision: lowercase a-f sort after Z.
+        var first = offering.getCourse();
+        String suffix = first.getCode();
+        first.setCode("A-" + suffix);
+        courses.saveAndFlush(first);
+        var last = new Course();
+        last.setName("Second course");
+        last.setCode("Z-" + suffix);
+
+        // Put Z first in both the request and the UUID lock order.
+        var byId = List.of(other, offering).stream().sorted(Comparator.comparing(CourseOffering::getId)).toList();
+        byId.getFirst().setCourse(courses.save(last));
+        offerings.saveAndFlush(byId.getFirst());
+        var approval = new SignupApproval(true, StudentLevel.LEVEL_2, byId.stream().map(CourseOffering::getId).toList(),
+            "EMAIL_ATTESTATION", false);
+        var result = studentsService.approveStudent(s.id(), admin.getId(), approval);
+        assertThat(result.course()).isEqualTo(first.getCode());
+        assertThat(result.courses()).containsExactly(first.getCode(), last.getCode());
     }
 
     @Test void manualApprovalWithoutRevisionErasesPendingPhotos() throws Exception {
