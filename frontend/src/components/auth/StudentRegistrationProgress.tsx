@@ -4,7 +4,7 @@ const STEPS = ['Account', 'About you', 'Parent or guardian', 'Face photos'] as c
 
 interface Props {
   readonly currentStep: RegistrationStep;
-  /** Students under 18 use manual attendance, so their registration has no face step. */
+  /** Students under 18 take no photos at signup (their guardian decides on face attendance first), so their registration has no face step. */
   readonly includeFace?: boolean;
 }
 
