@@ -86,7 +86,8 @@ export default function StudentFaceRegistrationStep({
       </header>
 
       <div className="face-step__workspace">
-        <RegistrationPolicy kind="face" checked={consentGiven} visionProvider={visionProvider} localBackup={localBackup}
+        <RegistrationPolicy kind="face-adult" checked={consentGiven} visionProvider={visionProvider} localBackup={localBackup}
+          version={noticeVersion}
           onChange={value => { setRetakeIndex(null); onConsentChange(value); }} disabled={form.busy} />
 
         {consentGiven ? (

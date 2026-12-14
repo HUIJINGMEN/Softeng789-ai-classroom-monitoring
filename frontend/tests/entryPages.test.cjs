@@ -21,13 +21,15 @@ const noop = () => {};
 
 const emptyProfile = { dateOfBirth: '', schoolName: '', phone: '', contactEmail: '', address: '',
   guardians: [{ id: 'first', name: '', relationship: '', email: '', phone: '' }] };
+const TERMS = { termsVersion: 'terms-v1', privacyVersion: 'privacy-v1' };
+const signupProps = { role: 'student', fullName: '', email: '', password: '', confirmPassword: '', minor: false,
+  profile: emptyProfile, faceConsent: false, contactPolicyAccepted: false, termsAccepted: false, busy: false,
+  attendanceModes: ['FACE'], attendance: 'FACE', options: { faceEnabled: true, noticeVersion: 'test-notice', ...TERMS } };
 
 test('student registration never shows or reserves a Student ID; the school issues it on approval', () => {
   assert.equal(fs.existsSync(path.join(__dirname, '../src/components/auth/RegistrationStudentId.tsx')), false);
   assert.equal(fs.existsSync(path.join(__dirname, '../src/hooks/useStudentNumberReservation.ts')), false);
-  const html = render(load('components/auth/RegisterForm.tsx'), { role: 'student', fullName: '', email: '',
-    password: '', confirmPassword: '', faceEnabled: true, minor: false, profile: emptyProfile,
-    faceConsent: false, contactPolicyAccepted: false, busy: false });
+  const html = render(load('components/auth/RegisterForm.tsx'), signupProps);
   assert.doesNotMatch(html, /Student ID|registration-id|Assigning…/);
 });
 
@@ -70,19 +72,39 @@ test('registration progress is visible, sequential and marks only the current st
 
 test('registration visibly distinguishes checking, disabled service and a retriable lookup failure', () => {
   const Form = load('components/auth/RegisterForm.tsx');
-  const props = { role: 'student', fullName: '', email: '', password: '', confirmPassword: '',
-    faceEnabled: false, minor: false, profile: emptyProfile,
-    faceConsent: false, contactPolicyAccepted: false, busy: false };
-  const checking = render(Form, { ...props, faceOptionsLoading: true });
-  assert.match(checking, /Checking face registration availability/);
+  const props = { ...signupProps, options: { faceEnabled: false, noticeVersion: '', ...TERMS } };
+  const checking = render(Form, { ...props, optionsLoading: true });
+  assert.match(checking, /Checking registration details/);
   assert.doesNotMatch(checking, /currently unavailable/);
   assert.match(checking, /type="submit"[^>]*disabled=""/);
-  const failed = render(Form, { ...props, faceOptionsError: 'Could not check availability.', onRetryFaceOptions: noop });
+  const failed = render(Form, { ...props, optionsError: 'Could not load registration details.', onRetryOptions: noop });
   assert.match(failed, /role="alert"/); assert.match(failed, /Try again/);
   assert.doesNotMatch(failed, /currently unavailable/);
   const disabled = render(Form, props);
   assert.match(disabled, /currently unavailable/);
+  assert.match(disabled, /ask the school to create your account with manual attendance/);
   assert.doesNotMatch(disabled, /Try again<\/button>/);
+  const noTerms = render(Form, { ...signupProps, options: { faceEnabled: true, noticeVersion: 'test-notice' } });
+  assert.match(noTerms, /current terms could not be loaded/);
+  assert.match(noTerms, /type="submit"[^>]*disabled=""/);
+});
+
+test('a claim offers manual attendance, and an adult self-signup names the school-created account instead', () => {
+  const Form = load('components/auth/RegisterForm.tsx');
+  const signup = render(Form, signupProps);
+  assert.doesNotMatch(signup, /name="attendanceMode"/);
+  assert.match(signup, /ask the school\. It creates your account with manual attendance/);
+  assert.match(signup, /I am 18 or older and agree to the face recognition policy/);
+  assert.match(signup, /I accept the Terms of Use and the Privacy Statement/);
+  const claim = render(Form, { ...signupProps, claim: true, attendanceModes: ['FACE', 'MANUAL'], attendance: 'MANUAL' });
+  assert.equal((claim.match(/name="attendanceMode"/g) || []).length, 2);
+  assert.doesNotMatch(claim, /face recognition policy/, 'manual attendance asks for no face consent');
+  const minorOff = render(Form, { ...signupProps, minor: true, attendanceModes: ['MANUAL'], attendance: 'MANUAL' });
+  assert.match(minorOff, /not yet available for students under 18/);
+  const minorOn = render(Form, { ...signupProps, minor: true, attendanceModes: ['FACE_LATER'], attendance: 'FACE_LATER',
+    options: { ...signupProps.options, minorFaceEnabled: true, minorNoticeVersion: 'minor-face-local-v1' } });
+  assert.match(minorOn, /face-data notice for students under 18/);
+  assert.match(minorOn, /You take your face photos after they agree/);
 });
 
 test('the landing page keeps only brand, headline and entry actions over decorative media', () => {
@@ -151,11 +173,15 @@ test('live password feedback uses the existing UTF-8 and non-blank policy withou
 
 test('Free checkbox is controlled, labelled and disabled, with its policy action outside the label', () => {
   const Policy = load('components/auth/RegistrationPolicy.tsx');
-  const html = render(Policy, { kind: 'face', checked: true, onChange: noop, disabled: true });
+  const html = render(Policy, { kind: 'face-adult', checked: true, onChange: noop, disabled: true });
   assert.match(html, /type="checkbox"[^>]*checked=""|checked=""[^>]*type="checkbox"/);
   assert.match(html, /data-selected="true"/);
   assert.match(html, /data-disabled="true"/);
   assert.match(html, /Read face recognition policy/);
+  const terms = render(Policy, { kind: 'terms', checked: false, onChange: noop, disabled: false });
+  assert.match(terms, /Read the Terms of Use/);
+  assert.match(terms, /Read the Privacy Statement/);
+  assert.doesNotMatch(terms.match(/<label\b[\s\S]*?<\/label>/)[0], /<button/);
   const label = html.match(/<label\b[\s\S]*?<\/label>/)[0];
   assert.doesNotMatch(label, /<button/);
   assert.match(html, /aria-haspopup="dialog"/);

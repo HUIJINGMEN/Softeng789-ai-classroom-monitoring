@@ -6,6 +6,8 @@ import { RegistrationCaptureHold, registrationGuideSample } from '../lib/registr
 export function useRegistrationGuide(videoRef: RefObject<HTMLVideoElement>, stream: MediaStream | null,
   target: FaceEnrollmentPose | undefined, enabled: boolean, onReady: () => void, resetKey: string, localGuidance = true) {
   const [state, setState] = useState({ message: 'Loading face guide…', progress: 0, available: true });
+  // Bumped by retry() to reload the in-browser guide after it failed.
+  const [retryVersion, setRetryVersion] = useState(0);
   const latest = useRef({ target, enabled, onReady, resetKey });
   const frontPitch = useRef<number | null>(null);
   const baselineEpoch = useRef(0);
@@ -39,7 +41,7 @@ export function useRegistrationGuide(videoRef: RefObject<HTMLVideoElement>, stre
     const fail = () => {
       if (closed) return;
       closed = true; frontSample.current = null; worker?.terminate(); clearTimeout(timer); clearTimeout(watchdog);
-      setState({ message: 'Automatic guidance is unavailable. You can still capture each pose manually.', progress: 0, available: false });
+      setState({ message: 'Automatic guidance is unavailable. Retry it, or capture each pose with Capture photo.', progress: 0, available: false });
     };
     const unavailable = () => {
       frontSample.current = null; clearHold(); setState({ message: 'Waiting for a live camera preview…', progress: 0, available: true });
@@ -115,6 +117,6 @@ export function useRegistrationGuide(videoRef: RefObject<HTMLVideoElement>, stre
       closed = true; frontSample.current = null; worker?.terminate(); clearTimeout(timer); clearTimeout(watchdog);
       document.removeEventListener('visibilitychange', visibility);
     };
-  }, [stream, videoRef, localGuidance]);
-  return { ...state, prepareFrontCapture, resetFrontBaseline };
+  }, [stream, videoRef, localGuidance, retryVersion]);
+  return { ...state, prepareFrontCapture, resetFrontBaseline, retry: () => setRetryVersion(value => value + 1) };
 }

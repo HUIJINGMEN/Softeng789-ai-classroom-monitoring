@@ -10,11 +10,13 @@ import RegistrationPolicy from './RegistrationPolicy';
 import RegistrationShell from './RegistrationShell';
 import type { RegistrationStep } from './StudentRegistrationProgress';
 import {
-  guardiansIssue, profileDetailsIssue, studentEmails, type GuardianDraft, type ProfileDraft, type ProfileField,
+  guardiansIssue, policyVersions, profileDetailsIssue, signupNotice, studentEmails, type GuardianDraft, type ProfileDraft,
+  type ProfileField, type RegistrationOptions, type SignupAttendance,
 } from '../../features/student-signup';
 import { Input } from './untitled-ui/Input';
 import { Button } from './untitled-ui/Button';
 import { useAuthFormInteraction } from './authFormInteraction';
+import { attendanceNote } from './studentRegistrationModel';
 import AuthFormMessage from './AuthFormMessage';
 import { passwordIssue } from '../../features/account-access/accountLinkModel';
 import { isEmailAddress } from '../../lib/emailAddress';
@@ -39,25 +41,31 @@ interface SharedFields {
   readonly onBack?: () => void;
 }
 
-/** Face registration availability and consent; only adults see them. */
-interface FaceFields {
-  readonly faceEnabled: boolean;
-  readonly faceOptionsLoading?: boolean;
-  readonly faceOptionsError?: string;
-  readonly onRetryFaceOptions?: () => void;
-  readonly visionProvider?: 'cares' | 'local';
-  /** CARES with an encrypted local backup template (`CV_FALLBACK_PROVIDER=local`). */
-  readonly localBackup?: boolean;
+/** Registration options, the attendance path and the student's own agreements (Phase 4D). */
+interface AttendanceFields {
+  /** Server versions and flags from GET /api/auth/registration-options. */
+  readonly options: RegistrationOptions;
+  readonly optionsLoading?: boolean;
+  readonly optionsError?: string;
+  readonly onRetryOptions?: () => void;
+  /** Modes this signup may use: one for a new self-signup, two when claiming an account the school created. */
+  readonly attendanceModes: readonly SignupAttendance[];
+  readonly attendance: SignupAttendance;
+  readonly onAttendanceChange: (mode: SignupAttendance) => void;
+  /** The link claims an account the school created. */
+  readonly claim?: boolean;
   readonly faceConsent: boolean;
   readonly onFaceConsentChange: (value: boolean) => void;
+  readonly termsAccepted: boolean;
+  readonly onTermsChange: (value: boolean) => void;
 }
 
-interface StudentFields extends SharedFields, FaceFields {
+interface StudentFields extends SharedFields, AttendanceFields {
   readonly contactPolicyAccepted: boolean;
   readonly onContactPolicyChange: (value: boolean) => void;
   readonly profile: ProfileDraft;
   readonly onProfileChange: (profile: ProfileDraft) => void;
-  /** Under 18 on the signup date: manual attendance, so no face consent and no face step. */
+  /** Under 18 on the signup date: no photos at signup; the main guardian decides on face attendance separately. */
   readonly minor: boolean;
   readonly onCheckAccountDetails: () => boolean;
   readonly onSwitchRole: (role: UserRole) => void;
@@ -104,8 +112,8 @@ export default function RegisterForm(props: Props) {
 }
 
 function StudentRegisterForm({
-  faceEnabled, visionProvider, localBackup, faceConsent, onFaceConsentChange,
-  faceOptionsLoading = false, faceOptionsError = '', onRetryFaceOptions,
+  options, optionsLoading = false, optionsError = '', onRetryOptions, attendanceModes, attendance, onAttendanceChange,
+  claim = false, faceConsent, onFaceConsentChange, termsAccepted, onTermsChange,
   contactPolicyAccepted, onContactPolicyChange, profile, onProfileChange, minor,
   onCheckAccountDetails, verifiedEmail = false, onSwitchRole,
   email, onEmailChange, password, onPasswordChange, confirmPassword, onConfirmPasswordChange,
@@ -161,7 +169,7 @@ function StudentRegisterForm({
   return (
     <form className="auth-card auth-card--wide auth-card--registration registration-details auth-controls" data-section={section}
       onSubmit={form.submit} aria-busy={form.busy} noValidate>
-      <RegistrationShell currentStep={STEP[section]} includeFace={!minor} onExit={onBack} busy={form.busy}>
+      <RegistrationShell currentStep={STEP[section]} includeFace={attendance === 'FACE'} onExit={onBack} busy={form.busy}>
         <header className="auth-card__header">
           <h2 className="auth-card__title" ref={title} tabIndex={-1}>{copy.title}</h2>
           <p className="auth-card__sub">{copy.sub}</p>
@@ -209,8 +217,8 @@ function StudentRegisterForm({
           showErrors={guardiansAttempted} studentEmails={emails}
           activeGuardianId={activeGuardianId} onActiveGuardianChange={setActiveGuardianId}
           contactPolicyAccepted={contactPolicyAccepted} onContactPolicyChange={onContactPolicyChange}
-          face={{ faceEnabled, faceOptionsLoading, faceOptionsError, onRetryFaceOptions, visionProvider, localBackup,
-            faceConsent, onFaceConsentChange }}
+          attendance={{ options, optionsLoading, optionsError, onRetryOptions, attendanceModes, attendance,
+            onAttendanceChange, claim, faceConsent, onFaceConsentChange, termsAccepted, onTermsChange }}
           onPrevious={() => setSection('about')} error={section === 'guardians' && error} />
 
         <footer className="auth-card__footer registration-footer">
@@ -240,37 +248,61 @@ interface GuardianSectionProps {
   readonly onActiveGuardianChange: (id: string) => void;
   readonly contactPolicyAccepted: boolean;
   readonly onContactPolicyChange: (value: boolean) => void;
-  readonly face: FaceFields;
+  readonly attendance: AttendanceFields;
   readonly onPrevious: () => void;
   readonly error: ReactNode;
 }
 
-/** Guardians and agreements. Adults continue to face photos; students under 18 submit here with manual attendance. */
+const MODE_COPY: Record<SignupAttendance, { title: string; detail: string }> = {
+  FACE: { title: 'Face recognition', detail: 'Take seven face photos next. The school checks them before approval.' },
+  FACE_LATER: { title: 'Face recognition', detail: 'Your main guardian decides on it by email. You take the photos after they agree.' },
+  MANUAL: { title: 'Manual attendance', detail: 'Your teacher marks your attendance. No face photos are needed.' },
+};
+
+/** Registration options are needed for every path: they carry the terms and privacy versions. */
+function registrationBlocked({ options, optionsLoading = false, optionsError = '', attendance }: AttendanceFields) {
+  if (optionsLoading || optionsError || !policyVersions(options)) return true;
+  if (attendance === 'FACE' && !options.faceEnabled) return true;
+  return attendance !== 'MANUAL' && !signupNotice(attendance, options);
+}
+
+/** Guardians, attendance and agreements. An adult choosing face continues to the photos; every other path submits here. */
 function GuardianSection({
   hidden, busy, minor, guardians, onGuardiansChange, showErrors, studentEmails: emails, activeGuardianId,
-  onActiveGuardianChange, contactPolicyAccepted, onContactPolicyChange, face, onPrevious, error,
+  onActiveGuardianChange, contactPolicyAccepted, onContactPolicyChange, attendance, onPrevious, error,
 }: GuardianSectionProps) {
-  const { faceOptionsLoading = false, faceOptionsError = '', faceEnabled } = face;
-  const faceBlocked = !minor && (faceOptionsLoading || !faceEnabled || !!faceOptionsError);
-  const busyLabel = minor ? 'Submitting application…' : 'Creating account…';
-  const idleLabel = minor ? 'Submit application' : faceOptionsLoading ? 'Checking availability…' : 'Continue to face photos';
+  const { options, attendanceModes, attendance: mode, optionsLoading = false } = attendance;
+  const toPhotos = mode === 'FACE';
+  const busyLabel = toPhotos ? 'Creating account…' : 'Submitting application…';
+  const idleLabel = optionsLoading ? 'Checking availability…' : toPhotos ? 'Continue to face photos' : 'Submit application';
+  const policyProps = { disabled: busy, visionProvider: options.provider, localBackup: options.localBackup };
   return <section className="auth-form registration-contact-section" aria-label="Parent or guardian and consent" hidden={hidden}>
     <GuardianFields guardians={guardians} onChange={onGuardiansChange} disabled={busy} showErrors={showErrors}
       studentEmails={emails} activeGuardianId={activeGuardianId} onActiveGuardianChange={onActiveGuardianChange} />
+    {attendanceModes.length > 1 && <fieldset className="field field--wide registration-attendance-choice" disabled={busy}>
+      <legend>Attendance</legend>
+      {attendanceModes.map(value => <label key={value}>
+        <input type="radio" name="attendanceMode" value={value} checked={mode === value}
+          onChange={() => attendance.onAttendanceChange(value)} />
+        <span><strong>{MODE_COPY[value].title}</strong><small>{MODE_COPY[value].detail}</small></span>
+      </label>)}
+    </fieldset>}
     <div className="registration-policies" role="group" aria-label="Agreements">
-      {!minor && <RegistrationPolicy kind="face" checked={face.faceConsent} onChange={face.onFaceConsentChange}
-        disabled={busy} visionProvider={face.visionProvider} localBackup={face.localBackup} />}
+      {mode === 'FACE' && <RegistrationPolicy kind="face-adult" checked={attendance.faceConsent}
+        onChange={attendance.onFaceConsentChange} version={options.noticeVersion} {...policyProps} />}
+      {mode === 'FACE_LATER' && <RegistrationPolicy kind="face-minor" checked={attendance.faceConsent}
+        onChange={attendance.onFaceConsentChange} version={options.minorNoticeVersion} {...policyProps} />}
       <RegistrationPolicy kind="contacts" checked={contactPolicyAccepted} onChange={onContactPolicyChange} disabled={busy} />
+      <RegistrationPolicy kind="terms" checked={attendance.termsAccepted} onChange={attendance.onTermsChange}
+        disabled={busy || !policyVersions(options)} />
     </div>
-    {minor ? <p className="registration-minor-note" role="status">
-      Students under 18 use manual attendance, so no face photos are needed. Before approval, your main guardian
-      verifies their email and gives permission, and the school confirms the relationship.
-    </p> : <FaceAvailability face={face} busy={busy} />}
+    <AttendanceNote mode={mode} minor={minor} modes={attendanceModes} />
+    <RegistrationAvailability attendance={attendance} busy={busy} />
     <div className="registration-actions registration-actions--split">
       <Button className="registration-actions__back" onPress={onPrevious} isDisabled={busy}>
         <IconChevronLeft /><span>Back</span>
       </Button>
-      <Button type="submit" color="primary" className="auth-form__submit" isLoading={busy} isDisabled={faceBlocked}>
+      <Button type="submit" color="primary" className="auth-form__submit" isLoading={busy} isDisabled={registrationBlocked(attendance)}>
         {busy ? busyLabel : idleLabel}
       </Button>
     </div>
@@ -278,14 +310,28 @@ function GuardianSection({
   </section>;
 }
 
-function FaceAvailability({ face, busy }: { readonly face: FaceFields; readonly busy: boolean }) {
-  if (face.faceOptionsLoading) return <p className="registration-unavailable" role="status">Checking face registration availability…</p>;
-  if (face.faceOptionsError) return <div className="registration-unavailable" role="alert">
-    <p>{face.faceOptionsError}</p>
-    <Button onPress={face.onRetryFaceOptions} isDisabled={busy}>Try again</Button>
+function AttendanceNote({ mode, minor, modes }: { readonly mode: SignupAttendance; readonly minor: boolean; readonly modes: readonly SignupAttendance[] }) {
+  const text = attendanceNote(mode, minor, modes);
+  return text ? <p className="registration-minor-note" role="status">{text}</p> : null;
+}
+
+function RegistrationAvailability({ attendance, busy }: { readonly attendance: AttendanceFields; readonly busy: boolean }) {
+  const { options, optionsLoading, optionsError, attendance: mode, attendanceModes } = attendance;
+  if (optionsLoading) return <p className="registration-unavailable" role="status">Checking registration details…</p>;
+  if (optionsError) return <div className="registration-unavailable" role="alert">
+    <p>{optionsError}</p>
+    <Button onPress={attendance.onRetryOptions} isDisabled={busy}>Try again</Button>
   </div>;
-  if (!face.faceEnabled) return <p className="registration-unavailable" role="status">
-    AI face registration is currently unavailable. Please try again later or contact the school.
+  if (!policyVersions(options)) return <p className="registration-unavailable" role="alert">
+    The current terms could not be loaded. Please try again later or contact the school.
+  </p>;
+  if (mode === 'FACE' && !options.faceEnabled) return <p className="registration-unavailable" role="status">
+    AI face registration is currently unavailable. {attendanceModes.length > 1
+      ? 'You can choose manual attendance instead.'
+      : 'Please try again later, or ask the school to create your account with manual attendance.'}
+  </p>;
+  if (mode !== 'MANUAL' && !signupNotice(mode, options)) return <p className="registration-unavailable" role="status">
+    Face registration details are unavailable. Please try again later or contact the school.
   </p>;
   return null;
 }

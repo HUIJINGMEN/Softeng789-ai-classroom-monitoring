@@ -1,0 +1,15 @@
+/* Modal sets no text colour, so pair the theme's panel with the theme's text colour. */
+.policy-modal { color: var(--text); }
+/* Modal adds no body padding; each dialog brings its own. */
+.policy-dialog { display: grid; gap: 14px; min-width: 0; overflow-wrap: anywhere; padding: 20px 26px 24px; }
+.policy-dialog h3 { margin: 0 0 6px; font-size: 1rem; }
+.policy-dialog p { margin: 0 0 8px; line-height: 1.55; }
+/* Text-style button that opens a policy on the portal and guardian pages. */
+.policy-link {
+  justify-self: start; padding: 0; border: 0; background: none; color: inherit; font: inherit;
+  text-decoration: underline; text-underline-offset: 3px; cursor: pointer;
+}
+.policy-link:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+@media (max-width: 480px) {
+  .policy-dialog { padding: 16px 16px 20px; }
+}

@@ -1,0 +1,125 @@
+import { useEffect, useState } from 'react';
+import './pending-registration.css';
+import { apiMessage } from '../../lib/apiClient';
+import { useWorkflowCapabilities } from '../../lib/workflowCapabilities';
+import { chooseManualAttendance, getRegistrationAttendance, type RegistrationAttendanceSummary } from '../../lib/studentApi';
+import PendingFaceCapture from './PendingFaceCapture';
+import { getSelfProfile, mainGuardian, requestContactVerification } from './profileApi';
+import { isMinor } from './profileFormModel';
+import { pendingFaceSetup, type FaceSetup } from './signupConsentModel';
+
+const STATUS: Record<FaceSetup | 'UNKNOWN', string> = {
+  NONE: 'Your registration uses manual attendance and does not need face photos.',
+  AWAITING_GUARDIAN: 'Waiting for your main guardian. Send them the guardian email: in it they give permission for this '
+    + 'signup and decide on face attendance. You can take your face photos here after they agree. No email is sent '
+    + 'until you ask for it.',
+  READY_TO_CAPTURE: 'Your guardian agreed to face attendance. Take your seven face photos so the school can check them '
+    + 'with your registration.',
+  PHOTOS_PENDING: 'Your face photos are waiting for the school to check them. They are not used for attendance yet.',
+  PHOTOS_EXPIRED: 'Your face photos expired before the school checked them. Take them again, or use manual attendance.',
+  UNKNOWN: 'Your face attendance status could not be read. Refresh this page to try again.',
+};
+
+const CAPTURE_LABEL: Partial<Record<FaceSetup, string>> = {
+  READY_TO_CAPTURE: 'Take face photos', PHOTOS_PENDING: 'Replace face photos', PHOTOS_EXPIRED: 'Take face photos again',
+};
+
+interface Props {
+  readonly studentId: string;
+  /** Changes when the profile was saved, so a new main guardian's effect on the registration is read again. */
+  readonly statusKey?: number;
+  /** Called after this panel changed the registration; the page then refreshes every reader of it. */
+  readonly onChanged?: () => void;
+  /** Changes when a saved profile replaced the main guardian's revision. */
+  readonly guardianChangeKey?: number;
+}
+
+/** The pending student's attendance path (contracts 4–6): status, their own capture, and switching to manual. */
+export default function PendingRegistration({ studentId, statusKey = 0, onChanged, guardianChangeKey = 0 }: Props) {
+  const [summary, setSummary] = useState<RegistrationAttendanceSummary | null>(null);
+  const [minor, setMinor] = useState<boolean | null>(null);
+  // A claimed account can keep a verified main guardian who still has to agree to face attendance for this signup.
+  const [guardianVerified, setGuardianVerified] = useState(false);
+  const availability = useWorkflowCapabilities();
+  const [load, setLoad] = useState(0);
+  const [capturing, setCapturing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  // The read the summary answers, and why the latest read failed. Capture can start only from the latest read, so an
+  // older permission never outlives a save, and a failed read keeps capture off until a retry succeeds.
+  const readKey = `${load}|${statusKey}|${guardianChangeKey}`;
+  const [readFor, setReadFor] = useState<string | null>(null);
+  const [readError, setReadError] = useState('');
+  useEffect(() => {
+    let cancelled = false;
+    setReadError('');
+    Promise.allSettled([getRegistrationAttendance(studentId), getSelfProfile()]).then(([status, profile]) => {
+      if (cancelled) return;
+      // A refusal closes the camera even when the profile read failed.
+      if (status.status === 'fulfilled' && status.value.captureAllowed !== true) setCapturing(false);
+      if (status.status === 'rejected' || profile.status === 'rejected') {
+        setReadError(apiMessage(status.status === 'rejected' ? status.reason : (profile as PromiseRejectedResult).reason));
+        return;
+      }
+      setSummary(status.value); setMinor(isMinor(profile.value.dateOfBirth));
+      setGuardianVerified(!!mainGuardian(profile.value)?.emailVerifiedAt); setReadFor(readKey);
+    });
+    return () => { cancelled = true; };
+  }, [studentId, load, statusKey, guardianChangeKey]);
+  // A minor's capture needs the guardian's consent for the current revision, so a new main guardian closes the camera at
+  // once and discards its photos, before the status read above answers. An adult's capture does not depend on it; an
+  // unread age closes it too.
+  useEffect(() => { if (guardianChangeKey > 0 && minor !== false) setCapturing(false); }, [guardianChangeKey]);
+  const current = readFor === readKey;
+  const refresh = () => { if (onChanged) onChanged(); else setLoad(count => count + 1); };
+  const setup = current && summary ? pendingFaceSetup(summary) : null;
+  const captureLabel = setup && setup !== 'UNKNOWN' && summary?.captureAllowed ? CAPTURE_LABEL[setup] : undefined;
+  const faceSelected = setup !== null && setup !== 'NONE' && setup !== 'UNKNOWN';
+
+  async function emailGuardian() {
+    setBusy(true); setError(''); setMessage('');
+    try {
+      await requestContactVerification('GUARDIAN_VERIFICATION');
+      setMessage('Email requested for your main guardian. After they agree, refresh this page to take your photos.');
+    } catch (failure) { setError(apiMessage(failure)); }
+    finally { setBusy(false); }
+  }
+
+  async function useManual() {
+    setBusy(true); setError(''); setMessage('');
+    try { await chooseManualAttendance(studentId); setCapturing(false); setMessage('Manual attendance selected.'); refresh(); }
+    catch (failure) { setError(apiMessage(failure)); }
+    finally { setBusy(false); }
+  }
+
+  if (capturing && minor !== null) return <PendingFaceCapture studentId={studentId} minor={minor}
+    onCancel={() => setCapturing(false)}
+    onSubmitted={() => { setCapturing(false); setMessage('Photos sent. The school checks them with your registration.'); refresh(); }} />;
+
+  return <div className="pending-registration">
+    {!current && !readError && <p role="status">Checking your registration…</p>}
+    {!current && readError && <>
+      <p role="alert">Your registration status could not be read, so face photos stay off until it loads. {readError}</p>
+      <button type="button" className="btn" onClick={() => setLoad(count => count + 1)}>Try again</button>
+    </>}
+    {setup && <p>{STATUS[setup]}</p>}
+    {setup === 'AWAITING_GUARDIAN' && (guardianVerified
+      ? <button type="button" className="btn btn--primary" disabled={busy || !availability.capabilities?.accountEmail}
+          onClick={() => void emailGuardian()}>Email my main guardian about face attendance</button>
+      : <p>Use "Send main guardian verification" in your profile above.</p>)}
+    {setup === 'AWAITING_GUARDIAN' && guardianVerified && availability.capabilities?.accountEmail === false
+      && <p>Guardian email is unavailable in this environment. Contact the school. No email has been sent.</p>}
+    {captureLabel && <button type="button" className="btn btn--primary" disabled={busy} onClick={() => { setMessage(''); setCapturing(true); }}>{captureLabel}</button>}
+    {faceSelected && <>
+      <p>Using manual attendance removes your pending ClassLens photos and ends your face consent for this signup. If the
+        CARES laboratory service was used, its stored photos must be deleted by laboratory staff. You can ask about face
+        attendance after approval.</p>
+      <button type="button" className="btn" disabled={busy} onClick={() => void useManual()}>
+        {busy ? 'Updating…' : setup === 'PHOTOS_PENDING' ? 'Remove photos and use manual attendance' : 'Use manual attendance'}</button>
+    </>}
+    {message && <p role="status">{message}</p>}
+    {error && <p role="alert">{error}</p>}
+    <button type="button" className="btn" onClick={() => window.location.reload()}>Refresh approval status</button>
+  </div>;
+}

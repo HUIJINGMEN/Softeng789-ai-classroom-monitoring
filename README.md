@@ -27,18 +27,22 @@ before starting this backend version. See the [2A implementation guide](docs/pha
 and [한국어 실행·테스트 가이드](docs/phase2a-student-checkin.ko.md). Face matches do not automatically record attendance.
 
 Student self-registration collects account details and at least one complete parent/guardian phone
-and email pair, followed by seven-photo AI face registration and administrator review. The registration
-page has no level, course or attendance-method selector: new students start with level **Not set** and
-no class enrolments; administrators assign these later. Two unchecked policy acknowledgements link
-to the face-processing and contact-information details. The existing adult-only face-registration
-restriction remains. Registration photos expire after seven days and are erased after a decision;
+and email pair, and the student accepts the terms and privacy notice. An adult completes seven-photo AI
+face registration; a student who does not want face recognition asks the school, which creates the account
+with manual attendance. A student under 18 consents at signup and takes the photos while the registration
+is pending, after the main guardian's signup permission and separate face-data consent; with
+`MINOR_FACE_ENABLED` off, minors sign up with manual attendance. The registration page has no level or
+course selector: the administrator sets the level, classes, guardian check and photo decision in one
+approval. See the [Phase 4D guide](docs/phase4d-signup-consent.md) ([한국어](docs/phase4d-signup-consent.ko.md)).
+Registration photos expire after seven days and are erased after a decision;
 only approved encrypted profiles become available for photo attendance. Flyway V11 adds parent
 contacts and versioned contact-policy acceptance; historical levels and course assignments are preserved.
 
-Registration capture includes a mirrored face outline, animated direction cues and optional automatic
-capture. After consent, choose **Start auto capture** and hold each aligned pose for one second.
-A check mark and optional sound follow server acceptance; a rejected photo pauses automatic capture.
-Manual capture and retakes remain available. Local pose guidance reuses the same-origin MediaPipe
+Registration capture includes a mirrored face outline and animated direction cues. With the local
+provider it captures automatically when you hold each aligned pose for one second; after a rejected photo
+it waits two seconds and tries again. A check mark and optional sound follow server acceptance.
+**Capture photo** and retakes remain available; with CARES, capture is manual with pose prompts. Pending
+capture and teacher-supervised enrollment use the same camera. Local pose guidance reuses the same-origin MediaPipe
 assets prepared by `npm --prefix frontend run setup:webcam`; unavailable assets fall back to manual
 capture. Guidance is approximate and does not establish liveness or replace server quality/identity checks.
 
