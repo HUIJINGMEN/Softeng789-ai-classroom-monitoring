@@ -72,7 +72,12 @@ class AccountLinkIntegrationTest {
         requests.request(email, purpose); worker.deliverNext(); return inbox.take(email);
     }
 
-    @Test void localAssistanceActivatesStaffWithSingleUseBoundProofAndNeverEmails() {
+    private org.springframework.test.web.servlet.ResultActions inspectLink(String token) throws Exception {
+        return mvc.perform(post("/api/auth/account-links/inspect").with(csrf()).contentType("application/json")
+                .content("{\"token\":\"" + token + "\"}"));
+    }
+
+    @Test void localAssistanceActivatesStaffWithSingleUseBoundProofAndNeverEmails() throws Exception {
         var admin = account("ADMIN", true);
         var teacher = account("TEACHER", false);
         var result = assisted.issue(admin.getId(), AssistedAccountActivation.Kind.STAFF, teacher.getId());
@@ -85,6 +90,7 @@ class AccountLinkIntegrationTest {
         });
         assertThatThrownBy(() -> inbox.take(teacher.getEmail())).isInstanceOf(IllegalStateException.class);
         assertThat(proofs.inspect(token).purpose()).isEqualTo(AccountLinkPurpose.STAFF_ACTIVATION);
+        inspectLink(token).andExpect(status().isOk()).andExpect(jsonPath("$.existingAccount").doesNotHaveJsonPath());
         var activated = auth.registerTeacher(new RegisterTeacherRequest(teacher.getStaffNumber(), teacher.getEmail(),
                 "Invited staff", "new-password", token));
         assertThat(activated.role()).isEqualTo("TEACHER");
@@ -103,7 +109,7 @@ class AccountLinkIntegrationTest {
         assertThat(passwords.matches("old-password", staff.findById(teacher.getId()).orElseThrow().getPasswordHash())).isTrue();
     }
 
-    @Test void preProvisionedStudentProofPreservesApprovalAndCannotBeSwappedAcrossAccounts() {
+    @Test void preProvisionedStudentProofPreservesApprovalAndCannotBeSwappedAcrossAccounts() throws Exception {
         var admin = account("ADMIN", true);
         var student = new io.github.huijingmen.softeng789.classroommonitoring.entity.Student();
         student.setStudentNumber(UUID.randomUUID().toString());
@@ -114,6 +120,7 @@ class AccountLinkIntegrationTest {
         var result = assisted.issue(admin.getId(), AssistedAccountActivation.Kind.STUDENT, student.getId());
         String token = result.link().substring(result.link().indexOf("#account-link=") + "#account-link=".length());
         assertThat(proofs.inspect(token).role()).isEqualTo("STUDENT");
+        inspectLink(token).andExpect(status().isOk()).andExpect(jsonPath("$.existingAccount").value(true));
         assertThat(students.findById(student.getId()).orElseThrow().getApprovalStatus()).isEqualTo("PENDING");
         assertThat(students.findById(student.getId()).orElseThrow().getPasswordHash()).isNull();
         final var existing = student;
@@ -122,6 +129,7 @@ class AccountLinkIntegrationTest {
         var template = new TransactionTemplate(transactions);
         template.executeWithoutResult(status -> proofs.consumeRegistration(token, AccountLinkPurpose.STUDENT_REGISTRATION,
                 existing.getUniversityEmail(), existing.getId(), "STUDENT"));
+        inspectLink(token).andExpect(status().isBadRequest()).andExpect(jsonPath("$.existingAccount").doesNotHaveJsonPath());
         assertThatThrownBy(() -> proofs.inspect(token)).isInstanceOf(ResponseStatusException.class);
     }
 
@@ -224,9 +232,10 @@ class AccountLinkIntegrationTest {
         worker.cleanup(); assertThat(links.count()).isZero();
     }
 
-    @Test void proofConsumptionRollsBackTogetherWithFailedRegistration() {
+    @Test void proofConsumptionRollsBackTogetherWithFailedRegistration() throws Exception {
         String email = UUID.randomUUID() + "@student.test";
         String token = issue(email, AccountLinkPurpose.STUDENT_REGISTRATION);
+        inspectLink(token).andExpect(status().isOk()).andExpect(jsonPath("$.existingAccount").value(false));
         assertThatThrownBy(() -> new TransactionTemplate(transactions).execute(status -> {
             proofs.consumeRegistration(token, AccountLinkPurpose.STUDENT_REGISTRATION, email, null, "STUDENT");
             throw new IllegalStateException("later persistence failed");

@@ -1,6 +1,7 @@
 package io.github.huijingmen.softeng789.classroommonitoring.auth.accountlinks;
 import io.github.huijingmen.softeng789.classroommonitoring.dto.*;
 import io.github.huijingmen.softeng789.classroommonitoring.service.SessionAuthService;
+import com.fasterxml.jackson.annotation.*;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import jakarta.servlet.http.HttpServletResponse;
@@ -21,8 +22,43 @@ public class StudentSignupController {
         this.face=face; this.proofs=proofs; this.profiles=profiles; this.verification=verification; this.sessions=sessions;
     }
     public record ContactRequest(@NotNull AccountLinkPurpose purpose) {}
-    public record Confirmation(String token,
-            boolean signupPermission, @Size(max=80) String noticeVersion, boolean faceConsent, boolean withdrawalConfirmed) {
+    // Field binding distinguishes an omitted choice from an explicit null.
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public static final class Confirmation {
+        @JsonProperty private String token;
+        @JsonProperty private boolean signupPermission;
+        @JsonProperty @Size(max=80) private String noticeVersion;
+        @JsonProperty @JsonSetter(nulls=Nulls.FAIL) private Boolean faceConsent;
+        @JsonProperty private boolean withdrawalConfirmed;
+        @JsonProperty private boolean guardianAttested;
+        @JsonProperty @Size(max=80) private String termsVersion;
+        @JsonProperty @Size(max=80) private String privacyVersion;
+        @JsonProperty @Size(max=80) private String faceNoticeVersion;
+        @JsonCreator
+        public Confirmation() {}
+        @JsonCreator(mode=JsonCreator.Mode.DISABLED)
+        public Confirmation(String token, boolean signupPermission, String noticeVersion, Boolean faceConsent,
+                boolean withdrawalConfirmed, boolean guardianAttested, String termsVersion, String privacyVersion,
+                String faceNoticeVersion) {
+            this.token=token;
+            this.signupPermission=signupPermission;
+            this.noticeVersion=noticeVersion;
+            this.faceConsent=faceConsent;
+            this.withdrawalConfirmed=withdrawalConfirmed;
+            this.guardianAttested=guardianAttested;
+            this.termsVersion=termsVersion;
+            this.privacyVersion=privacyVersion;
+            this.faceNoticeVersion=faceNoticeVersion;
+        }
+        public String token() { return token; }
+        public boolean signupPermission() { return signupPermission; }
+        public String noticeVersion() { return noticeVersion; }
+        public Boolean faceConsent() { return faceConsent; }
+        public boolean withdrawalConfirmed() { return withdrawalConfirmed; }
+        public boolean guardianAttested() { return guardianAttested; }
+        public String termsVersion() { return termsVersion; }
+        public String privacyVersion() { return privacyVersion; }
+        public String faceNoticeVersion() { return faceNoticeVersion; }
         @Override public String toString() { return "ContactConfirmation[redacted]"; }
     }
     private UUID self(String header) {
@@ -51,7 +87,7 @@ public class StudentSignupController {
     public void confirm(@Valid @RequestBody Confirmation request) {
         var purpose=proofs.inspect(request.token()).purpose();
         if(purpose==AccountLinkPurpose.GUARDIAN_FACE_CONSENT || purpose==AccountLinkPurpose.GUARDIAN_FACE_WITHDRAWAL)
-            face.confirm(request.token(),request.faceConsent(),request.withdrawalConfirmed(),request.noticeVersion());
-        else verification.confirm(request.token(),request.signupPermission(),request.noticeVersion());
+            face.confirm(request.token(),Boolean.TRUE.equals(request.faceConsent()),request.withdrawalConfirmed(),request.noticeVersion());
+        else verification.confirm(request);
     }
 }

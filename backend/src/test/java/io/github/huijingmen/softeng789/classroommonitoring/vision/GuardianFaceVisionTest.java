@@ -502,8 +502,8 @@ class GuardianFaceVisionTest {
                 new io.github.huijingmen.softeng789.classroommonitoring.dto.StudentProfileInput.GuardianInput(
                         "Guardian","Parent",UUID.randomUUID()+"@guardian.test","0211234567")));
         var request=new io.github.huijingmen.softeng789.classroommonitoring.dto.RegisterStudentRequest(
-                student.getUniversityEmail(),"Claimed Student","",List.of(),"testing-password",false,
-                StudentLevel.LEVEL_4,"MANUAL",false,null,proof,input,true,"registration-guardian-contact-v1");
+                student.getUniversityEmail(),"Claimed Student","",null,"testing-password",false,
+                null,"MANUAL",false,null,proof,input,true,"registration-guardian-contact-v1","terms-v1","privacy-v1");
         var result=registration.registerStudent(request,null,List.of());
         var claimed=students.findById(result.id()).orElseThrow();
         assertThat(result.id()).isEqualTo(student.getId());assertThat(claimed.getApprovalStatus()).isEqualTo("PENDING");

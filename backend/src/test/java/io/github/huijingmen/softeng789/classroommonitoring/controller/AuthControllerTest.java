@@ -52,7 +52,6 @@ class AuthControllerTest {
 
     @Test
     void acceptsBrowserMultipartContentTypeWithBoundaryAndCharset() throws Exception {
-        UUID classId = UUID.randomUUID();
         UUID studentId = UUID.randomUUID();
         String registrationJson = """
                 {
@@ -60,15 +59,14 @@ class AuthControllerTest {
                   "universityEmail": "ana.ngata@aucklanduni.ac.nz",
                   "fullName": "Ana Ngata",
                   "course": "SOFTENG 789",
-                  "classOfferingIds": ["%s"],
                   "password": "correct-horse-battery",
                   "consentGiven": true,
-                  "level": "LEVEL_1",
+                  "attendanceMode": "FACE", "termsVersion": "terms-v1", "privacyVersion": "privacy-v1",
                   "profile":{"dateOfBirth":"2000-01-01","guardians":[{"name":"Main Guardian","relationship":"Parent","phone":"+64 21 123 4567","email":"parent@example.test"}]},
                   "contactPolicyAccepted": true, "contactPolicyVersion": "registration-guardian-contact-v1",
                   "emailProof": "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ"
                 }
-                """.formatted(classId);
+                """;
 
         MockMultipartFile registration = new MockMultipartFile(
                 "registration",
@@ -114,11 +112,11 @@ class AuthControllerTest {
     void manualRegistrationNeedsNoBiometricConsentOrPhotoParts() throws Exception {
         String registrationJson = """
                 {"studentNumber":"manual-test", "universityEmail":"manual@test.test",
-                 "fullName":"Manual Student", "course":"TEST", "classOfferingIds":["%s"],
-                 "password":"correct-horse-battery", "consentGiven":false, "level":"LEVEL_1",
+                 "fullName":"Manual Student", "course":"TEST", "attendanceMode":"MANUAL",
+                 "password":"correct-horse-battery", "consentGiven":false, "termsVersion":"terms-v1", "privacyVersion":"privacy-v1",
                  "profile":{"dateOfBirth":"2000-01-01","guardians":[{"name":"Main Guardian","relationship":"Parent","phone":"+64 21 123 4567","email":"parent@example.test"}]},
                  "contactPolicyAccepted":true,"contactPolicyVersion":"registration-guardian-contact-v1"}
-                """.formatted(UUID.randomUUID());
+                """;
         when(authService.registerStudent(any(), org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull()))
                 .thenReturn(new AuthResponse("test-session", "STUDENT", UUID.randomUUID(),
                         "Manual Student", "manual@test.test", "PENDING"));

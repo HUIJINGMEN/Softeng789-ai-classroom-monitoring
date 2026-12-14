@@ -6,6 +6,7 @@ import io.github.huijingmen.softeng789.classroommonitoring.dto.UpdateStudentStat
 import io.github.huijingmen.softeng789.classroommonitoring.service.SessionAuthService;
 import io.github.huijingmen.softeng789.classroommonitoring.service.StudentService;
 import jakarta.validation.Valid;
+import io.github.huijingmen.softeng789.classroommonitoring.auth.accountlinks.SignupApproval;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -17,11 +18,10 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Admin's registration review queue — approving a student activates the account and their requested classes. */
+/** Admin's registration review queue — approving a student activates the account and the selected classes. */
 @RestController
 @RequestMapping("/api/admin/students")
 public class AdminStudentController {
-    public record Approval(boolean identityConfirmed) {}
     private final StudentService studentService;
     private final SessionAuthService sessionAuthService;
 
@@ -42,10 +42,10 @@ public class AdminStudentController {
     public StudentResponse approveStudent(
             @PathVariable UUID id,
             @RequestHeader(value = "Authorization", required = false) String authorization,
-            @RequestBody(required = false) Approval request
+            @Valid @RequestBody SignupApproval request
     ) {
         UUID admin = sessionAuthService.requireAdmin(authorization);
-        return studentService.approveStudent(id, admin, request != null && request.identityConfirmed());
+        return studentService.approveStudent(id, admin, request);
     }
 
     @PostMapping("/{id}/reject")

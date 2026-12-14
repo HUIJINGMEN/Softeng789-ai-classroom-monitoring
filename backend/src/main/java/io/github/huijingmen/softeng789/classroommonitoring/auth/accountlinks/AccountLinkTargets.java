@@ -13,10 +13,12 @@ import org.springframework.stereotype.Component;
 public class AccountLinkTargets {
     private final StudentRepository students;
     private final GuardianFacePolicy face;
+    private final SignupConsentPolicy signup;
     private final TeacherRepository staff;
     private final io.github.huijingmen.softeng789.classroommonitoring.repository.StudentGuardianRepository guardians;
     public AccountLinkTargets(StudentRepository students, TeacherRepository staff,
-            io.github.huijingmen.softeng789.classroommonitoring.repository.StudentGuardianRepository guardians, GuardianFacePolicy face) {
+            io.github.huijingmen.softeng789.classroommonitoring.repository.StudentGuardianRepository guardians, GuardianFacePolicy face, SignupConsentPolicy signup) {
+        this.signup=signup;
         this.face=face; this.students=students; this.staff=staff; this.guardians=guardians;
     }
     record Target(UUID id, String role, String passwordHash) {
@@ -89,7 +91,7 @@ public class AccountLinkTargets {
                     || !guardian.getEmail().equalsIgnoreCase(row.getEmail())
                     || guardian.getRevision()==null || guardian.needsCompletion()
                     || !guardian.getRevision().toString().equals(row.getSubjectRevision())
-                    || guardian.getEmailVerifiedAt()!=null) return null;
+                    || (guardian.getEmailVerifiedAt()!=null && !signup.needsFaceVisit(student.getId()))) return null;
         }
         return new Target(student.getId(),"STUDENT",student.getPasswordHash());
     }

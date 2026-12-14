@@ -1,5 +1,6 @@
 package io.github.huijingmen.softeng789.classroommonitoring.auth.accountlinks;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
@@ -11,16 +12,20 @@ import static org.springframework.http.HttpStatus.BAD_REQUEST;
 
 @Service
 public class AccountLinkProofs {
+    private final jakarta.persistence.EntityManager em;
+    private final SignupConsentPolicy signup;
     private final AccountLinkRepository links;
     private final AccountLinkTargets targets;
     private final GuardianFacePolicy face;
     private final io.github.huijingmen.softeng789.classroommonitoring.repository.StudentRepository students;
     public AccountLinkProofs(AccountLinkRepository links, AccountLinkTargets targets, GuardianFacePolicy face,
-            io.github.huijingmen.softeng789.classroommonitoring.repository.StudentRepository students) {
+            io.github.huijingmen.softeng789.classroommonitoring.repository.StudentRepository students, SignupConsentPolicy signup, jakarta.persistence.EntityManager em) {
+        this.signup=signup; this.em=em;
         this.links=links; this.targets=targets; this.face=face; this.students=students;
     }
     public record Details(String email, AccountLinkPurpose purpose, String role, String studentName, String noticeVersion, java.util.List<String> studentNames,
-            String provider, Boolean localBackup) {
+            String provider, Boolean localBackup, boolean faceConsentOffered, String guardianFaceNoticeVersion,
+            @JsonInclude(JsonInclude.Include.NON_NULL) Boolean existingAccount) {
         @Override public String toString() { return "AccountLinkDetails[redacted]"; }
     }
 
@@ -29,12 +34,15 @@ public class AccountLinkProofs {
         var row = validate(lookup(token, false));
         if(row.getPurpose()==AccountLinkPurpose.GUARDIAN_FACE_CONSENT)
             return new Details(null,row.getPurpose(),null,students.findById(row.getSubjectId()).orElseThrow().getFullName(),
-                    face.guardianNotice(),null,face.providerName(),face.localBackup());
+                    face.guardianNotice(),null,face.providerName(),face.localBackup(),false,null,null);
         if(row.getPurpose()==AccountLinkPurpose.GUARDIAN_FACE_WITHDRAWAL)
             return new Details(null,row.getPurpose(),null,null,GuardianFacePolicy.WITHDRAWAL_NOTICE,
-                    face.mailbox(row.getEmail()).stream().map(id -> students.findById(id).orElseThrow().getFullName()).toList(),null,null);
+                    face.mailbox(row.getEmail()).stream().map(id -> students.findById(id).orElseThrow().getFullName()).toList(),null,null,false,null,null);
         return new Details(row.getPurpose()==AccountLinkPurpose.GUARDIAN_VERIFICATION ? null : row.getEmail(),
-                row.getPurpose(),row.getAccountRole(),targets.subjectName(row),null,null,null,null);
+                row.getPurpose(),row.getAccountRole(),targets.subjectName(row),null,null,null,null,
+                row.getPurpose()==AccountLinkPurpose.GUARDIAN_VERIFICATION && signup.offered(row.getSubjectId()),
+                row.getPurpose()==AccountLinkPurpose.GUARDIAN_VERIFICATION ? face.guardianNotice() : null,
+                row.getPurpose()==AccountLinkPurpose.STUDENT_REGISTRATION ? row.getAccountId()!=null : null);
     }
 
     @Transactional(readOnly = true)
@@ -65,7 +73,9 @@ public class AccountLinkProofs {
     }
     @Transactional(propagation=Propagation.MANDATORY)
     public AccountLink consumeContact(String token) {
-        var row=validate(lookup(token,true));
+        var row=lookup(token,false);
+        em.refresh(row,jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+        validate(row);
         requireContact(row); row.consume(); return row;
     }
     private void requireContact(AccountLink row) {
