@@ -12,7 +12,7 @@ interface Props {
 }
 
 const HINTS: Partial<Record<ProfileField, string>> = {
-  dateOfBirth: 'Students under 18 use manual attendance and need a parent or guardian’s permission.',
+  dateOfBirth: 'Students under 18 need a parent or guardian’s permission. Face attendance also needs the guardian’s separate consent.',
 };
 const PLACEHOLDERS: Partial<Record<ProfileField, string>> = {
   phone: '+64 21 123 4567', contactEmail: 'you@example.com',
