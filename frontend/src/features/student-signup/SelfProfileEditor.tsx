@@ -45,14 +45,15 @@ export type MainGuardianFaceImpact = 'NONE' | 'KEEPS' | 'ENDS' | 'MAY_END';
  * Contract 10: a pending minor on the face path who replaces the main guardian's email, name or relationship keeps
  * their own face consent only while that guardian has not acted. Once the guardian verified, agreed or photos are
  * waiting, the save ends face consent for this signup for good. `setup` is null outside a pending registration and
- * UNKNOWN while its status is loading or could not be read.
+ * UNKNOWN while its status is loading or could not be read; then the student is always warned and must acknowledge,
+ * because the saved guardian fields alone cannot show whether the guardian acted (terms, a grant or photos).
  */
 export function mainGuardianFaceImpact(main: GuardianView | null, draft: ProfileDraft, minor: boolean,
   setup: FaceSetup | 'UNKNOWN' | null): MainGuardianFaceImpact {
   if (!main || !minor || setup === null || setup === 'NONE') return 'NONE';
   if (mainGuardianReset(main, draft.guardians[0]) === 'none') return 'NONE';
+  if (setup === 'UNKNOWN') return 'MAY_END';
   const acted = !!main.emailVerifiedAt || !!main.signupConsentedAt || GUARDIAN_ACTED_SETUPS.includes(setup);
-  if (setup === 'UNKNOWN') return acted ? 'MAY_END' : 'NONE';
   return acted ? 'ENDS' : 'KEEPS';
 }
 
@@ -63,9 +64,9 @@ const FACE_IMPACT_TEXT: Record<Exclude<MainGuardianFaceImpact, 'NONE'>, string> 
     + 'permanently ends your face consent for this signup, deletes any face photos waiting for the school and switches '
     + 'your registration to manual attendance. Face attendance cannot be turned back on before approval; you can ask '
     + 'about it after approval.',
-  MAY_END: 'Your face attendance status could not be read. If your signup uses face attendance, saving a new email, '
-    + 'name or relationship for your main guardian permanently ends your face consent for this signup, deletes any face '
-    + 'photos waiting for the school and switches your registration to manual attendance.',
+  MAY_END: 'Your face attendance status could not be read. If your signup uses face attendance and your main guardian '
+    + 'has already responded, saving a new email, name or relationship for them permanently ends your face consent for '
+    + 'this signup, deletes any face photos waiting for the school and switches your registration to manual attendance.',
 };
 
 interface Props {

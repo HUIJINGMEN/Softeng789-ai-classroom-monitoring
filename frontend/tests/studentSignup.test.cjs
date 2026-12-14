@@ -424,7 +424,8 @@ test('contract 10: a pending minor keeps face consent for a guardian correction 
   assert.equal(faceImpact({ ...unverified, signupConsentedAt: 'now' }, name, true, 'AWAITING_GUARDIAN'), 'ENDS');
   assert.equal(faceImpact(unverified, email, true, 'PHOTOS_PENDING'), 'ENDS', 'waiting photos mean the guardian agreed');
   assert.equal(faceImpact(verifiedMain, email, true, 'UNKNOWN'), 'MAY_END', 'an unread status still warns');
-  assert.equal(faceImpact(unverified, email, true, 'UNKNOWN'), 'NONE');
+  assert.equal(faceImpact(unverified, email, true, 'UNKNOWN'), 'MAY_END',
+    'saved guardian fields cannot show terms, grants or photos, so an unread status always warns');
   assert.equal(faceImpact(verifiedMain, draftWith({ phone: '021 999 0000' }), true, 'READY_TO_CAPTURE'), 'NONE',
     'a phone change keeps the revision');
   assert.equal(faceImpact(verifiedMain, email, true, 'NONE'), 'NONE', 'manual attendance has no face consent to lose');
@@ -465,6 +466,12 @@ test('the editor warns before a save ends face attendance and saves only after t
   // An unread status warns conditionally and still asks for the acknowledgement.
   view = render(saved, true, changed, false, { faceSetup: 'UNKNOWN' });
   assert.match(text(view), /could not be read\. If your signup uses face attendance/);
+  assert.ok(ack());
+  // The same holds for a guardian who has not verified yet: only a read status can show the guardian has not acted.
+  const notVerified = selfProfile({ guardians: [{ ...verifiedMain, emailVerifiedAt: null, signupConsentedAt: null, relationshipConfirmedAt: null }] });
+  view = render(notVerified, true, withGuardians(notVerified, [{ ...api.profileDraft(notVerified).guardians[0], email: 'new@example.test' }]),
+    false, { faceSetup: 'UNKNOWN' });
+  assert.match(text(view), /could not be read/);
   assert.ok(ack());
   // A correction before the guardian acts keeps face consent, so there is nothing to acknowledge.
   const unverified = { ...verifiedMain, emailVerifiedAt: null, signupConsentedAt: null, relationshipConfirmedAt: null };
@@ -956,7 +963,7 @@ function pendingRegistration(summary, guardianVerified, accountEmail = true, man
   };
   const read = value => (typeof value === 'function' ? value() : value);
   const profile = () => selfProfile({ guardians: [{ ...verifiedMain, emailVerifiedAt: read(guardianVerified) ? 'now' : null }],
-    ...profileOverrides });
+    ...read(profileOverrides) });
   const Pending = load('PendingRegistration.tsx', {
     react, 'react/jsx-runtime': jsx, './PendingFaceCapture': 'PendingFaceCapture',
     '../../lib/apiClient': { apiMessage: error => error.message },
@@ -1013,12 +1020,65 @@ test('a new main guardian revision closes a minor\'s open camera at once, before
   h.render({ guardianChangeKey: 1 });
   assert.notEqual(h.render({ guardianChangeKey: 1 }).type, 'PendingFaceCapture');
   // An adult's capture does not depend on the guardian, so the camera stays open.
-  const photos = { attendanceMode: 'FACE', faceReviewState: 'PENDING', captureAllowed: true, faceSetup: 'PHOTOS_PENDING' };
-  const adult = pendingRegistration(photos, true, true, [], { dateOfBirth: '1990-01-01' });
+  const expired = { attendanceMode: 'FACE', faceReviewState: 'EXPIRED', captureAllowed: true, faceSetup: 'PHOTOS_EXPIRED' };
+  const adult = pendingRegistration(expired, true, true, [], { dateOfBirth: '1990-01-01' });
   adult.render(); await settle();
-  nodes(adult.render()).find(node => node.type === 'button' && node.props.children === 'Replace face photos').props.onClick();
+  nodes(adult.render()).find(node => node.type === 'button' && node.props.children === 'Take face photos again').props.onClick();
   adult.render({ guardianChangeKey: 1 });
   assert.equal(adult.render({ guardianChangeKey: 1 }).type, 'PendingFaceCapture');
+});
+
+test('after a new main guardian, capture stays off until a fresh read succeeds; a failed read shows the error and a retry', async () => {
+  const ready = { attendanceMode: 'FACE_LATER', faceReviewState: 'PENDING', captureAllowed: true, faceSetup: 'READY_TO_CAPTURE' };
+  let status = () => ready; let profileFails = false;
+  const h = pendingRegistration(() => status(), true, true, [], () => { if (profileFails) throw new Error('profile down'); return {}; });
+  const button = (view, label) => nodes(view).find(node => node.type === 'button' && node.props.children === label);
+  const props = { statusKey: 1, guardianChangeKey: 1 };
+  h.render(); await settle();
+  button(h.render(), 'Take face photos').props.onClick();
+  assert.equal(h.render().type, 'PendingFaceCapture');
+  // A slow answer: the camera closes at once and the old permission cannot reopen it.
+  let fail;
+  status = () => new Promise((resolve, reject) => { fail = reject; });
+  h.render(props);
+  let view = h.render(props);
+  assert.notEqual(view.type, 'PendingFaceCapture');
+  assert.ok(text(view).includes('Checking your registration'));
+  assert.equal(button(view, 'Take face photos'), undefined);
+  // The status read fails: the error and a retry show, and capture stays off.
+  fail(new Error('status down')); await settle();
+  view = h.render(props);
+  assert.ok(text(view).includes('could not be read, so face photos stay off until it loads.'));
+  assert.ok(text(view).includes('status down'));
+  assert.equal(button(view, 'Take face photos'), undefined);
+  // The retry reads the status but not the profile: still off.
+  status = () => ready; profileFails = true;
+  button(view, 'Try again').props.onClick();
+  h.render(props); await settle();
+  view = h.render(props);
+  assert.ok(text(view).includes('profile down'));
+  assert.equal(button(view, 'Take face photos'), undefined);
+  // A retry that reads both shows what the server allows now.
+  profileFails = false;
+  button(view, 'Try again').props.onClick();
+  h.render(props); await settle();
+  view = h.render(props);
+  assert.doesNotMatch(text(view), /could not be read/);
+  assert.ok(button(view, 'Take face photos'));
+});
+
+test('a status refusal closes the camera even when the profile read fails', async () => {
+  let status = { attendanceMode: 'FACE_LATER', faceReviewState: 'PENDING', captureAllowed: true, faceSetup: 'READY_TO_CAPTURE' };
+  let profileFails = false;
+  const h = pendingRegistration(() => status, true, true, [], () => { if (profileFails) throw new Error('profile down'); return {}; });
+  h.render(); await settle();
+  nodes(h.render()).find(node => node.type === 'button' && node.props.children === 'Take face photos').props.onClick();
+  status = { attendanceMode: 'MANUAL', faceReviewState: 'NOT_REQUESTED', captureAllowed: false, faceSetup: 'NONE' };
+  profileFails = true;
+  h.render({ statusKey: 1 }); await settle();
+  const view = h.render({ statusKey: 1 });
+  assert.notEqual(view.type, 'PendingFaceCapture');
+  assert.ok(text(view).includes('profile down'));
 });
 
 test('a minor waiting for a verified guardian can ask for the face consent email; nothing is sent automatically', async () => {

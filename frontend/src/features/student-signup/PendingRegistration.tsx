@@ -46,24 +46,34 @@ export default function PendingRegistration({ studentId, statusKey = 0, onChange
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  // The read the summary answers, and why the latest read failed. Capture can start only from the latest read, so an
+  // older permission never outlives a save, and a failed read keeps capture off until a retry succeeds.
+  const readKey = `${load}|${statusKey}|${guardianChangeKey}`;
+  const [readFor, setReadFor] = useState<string | null>(null);
+  const [readError, setReadError] = useState('');
   useEffect(() => {
     let cancelled = false;
-    Promise.all([getRegistrationAttendance(studentId), getSelfProfile()])
-      .then(([value, profile]) => {
-        if (cancelled) return;
-        setSummary(value); setMinor(isMinor(profile.dateOfBirth)); setGuardianVerified(!!mainGuardian(profile)?.emailVerifiedAt);
-        // A saved main guardian change can end the face path while the camera is open.
-        if (value.captureAllowed !== true) setCapturing(false);
-      })
-      .catch(failure => { if (!cancelled) setError(apiMessage(failure)); });
+    setReadError('');
+    Promise.allSettled([getRegistrationAttendance(studentId), getSelfProfile()]).then(([status, profile]) => {
+      if (cancelled) return;
+      // A refusal closes the camera even when the profile read failed.
+      if (status.status === 'fulfilled' && status.value.captureAllowed !== true) setCapturing(false);
+      if (status.status === 'rejected' || profile.status === 'rejected') {
+        setReadError(apiMessage(status.status === 'rejected' ? status.reason : (profile as PromiseRejectedResult).reason));
+        return;
+      }
+      setSummary(status.value); setMinor(isMinor(profile.value.dateOfBirth));
+      setGuardianVerified(!!mainGuardian(profile.value)?.emailVerifiedAt); setReadFor(readKey);
+    });
     return () => { cancelled = true; };
-  }, [studentId, load, statusKey]);
+  }, [studentId, load, statusKey, guardianChangeKey]);
   // A minor's capture needs the guardian's consent for the current revision, so a new main guardian closes the camera at
   // once and discards its photos, before the status read above answers. An adult's capture does not depend on it; an
   // unread age closes it too.
   useEffect(() => { if (guardianChangeKey > 0 && minor !== false) setCapturing(false); }, [guardianChangeKey]);
+  const current = readFor === readKey;
   const refresh = () => { if (onChanged) onChanged(); else setLoad(count => count + 1); };
-  const setup = summary ? pendingFaceSetup(summary) : null;
+  const setup = current && summary ? pendingFaceSetup(summary) : null;
   const captureLabel = setup && setup !== 'UNKNOWN' && summary?.captureAllowed ? CAPTURE_LABEL[setup] : undefined;
   const faceSelected = setup !== null && setup !== 'NONE' && setup !== 'UNKNOWN';
 
@@ -88,7 +98,11 @@ export default function PendingRegistration({ studentId, statusKey = 0, onChange
     onSubmitted={() => { setCapturing(false); setMessage('Photos sent. The school checks them with your registration.'); refresh(); }} />;
 
   return <div className="pending-registration">
-    {!summary && !error && <p role="status">Checking your registration…</p>}
+    {!current && !readError && <p role="status">Checking your registration…</p>}
+    {!current && readError && <>
+      <p role="alert">Your registration status could not be read, so face photos stay off until it loads. {readError}</p>
+      <button type="button" className="btn" onClick={() => setLoad(count => count + 1)}>Try again</button>
+    </>}
     {setup && <p>{STATUS[setup]}</p>}
     {setup === 'AWAITING_GUARDIAN' && (guardianVerified
       ? <button type="button" className="btn btn--primary" disabled={busy || !availability.capabilities?.accountEmail}
