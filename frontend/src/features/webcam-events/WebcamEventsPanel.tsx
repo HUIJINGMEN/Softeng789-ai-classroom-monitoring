@@ -24,7 +24,8 @@ export default function WebcamEventsPanel({ studentId }: Readonly<{ studentId?: 
   const session = useRef<ReturnType<typeof createVisionCameraSession> | null>(null);
   const [provider, setProvider] = useState<CameraProvider | null>(null);
   const [localBackup, setLocalBackup] = useState(false);
-  const usesCares = provider !== 'local';
+  const usesCares = provider === 'cares';
+  const usesLocal = provider === 'local';
   const timeline = useRef(new ObservationTimeline());
   const reference = useRef<Pose | null>(null);
   const latest = useRef<{ pose: Pose; at: number } | null>(null);
@@ -59,7 +60,7 @@ export default function WebcamEventsPanel({ studentId }: Readonly<{ studentId?: 
     const abort = new AbortController();
     setWorkspaceError(''); setVideoWorkspaceError('');
     setWorkspace(null); setVideoWorkspace(null);
-    setProvider(null); setLocalBackup(false);
+    setProvider(null); setLocalBackup(false); setConsent(false);
     getProfile(studentId).then(value => {
       if (abort.signal.aborted) return;
       setProvider(cameraProviderFor(value)); setLocalBackup(value.localBackup === true);
@@ -218,7 +219,7 @@ export default function WebcamEventsPanel({ studentId }: Readonly<{ studentId?: 
           <legend>Before you start</legend>
           <p>Audio is off. No video is recorded by this app. Keep other people out of view unless they agree.</p>
           <label><input type="checkbox" checked={adult} onChange={e => { setAdult(e.target.checked); if (!e.target.checked) { stop(); setEvents([]); } }} /> I am 18 or older and volunteering to test this feature.</label>
-          <label><input type="checkbox" checked={consent} onChange={e => { setConsent(e.target.checked); if (!e.target.checked) { stop(); setEvents([]); } }} /> {usesCares ? `I agree to send sampled camera images to the CARES laboratory AI service for face detection and pose estimation.${localBackup ? ' If CARES is unavailable, the ClassLens server detects faces instead.' : ''} I can stop at any time.` : 'I agree to local camera analysis. I can stop or withdraw at any time.'}</label>
+          {provider && <label><input type="checkbox" checked={consent} onChange={e => { setConsent(e.target.checked); if (!e.target.checked) { stop(); setEvents([]); } }} /> {usesCares ? `I agree to send sampled camera images to the CARES laboratory AI service for face detection and pose estimation.${localBackup ? ' If CARES is unavailable, the ClassLens server detects faces instead.' : ''} I can stop at any time.` : 'I agree to camera analysis in this browser. Analysis does not upload images. I can stop at any time.'}</label>}
         </fieldset>
         {studentId && <div className="webcam-events__session">
           <label htmlFor="webcam-session">Class session for sharing</label>
@@ -235,7 +236,7 @@ export default function WebcamEventsPanel({ studentId }: Readonly<{ studentId?: 
         {error && <p className="webcam-events__error" role="alert">{error}</p>}
       </div>
     </div>
-    {!usesCares && <div className="webcam-events__reference">
+    {usesLocal && <div className="webcam-events__reference">
       <div><h3>Head direction reference</h3><p>{calibrated ? 'Reference set for this camera session.' : 'Look straight at the camera, then set your forward position.'}</p></div>
       <button className="btn" type="button" onClick={calibrate} disabled={!active || sample?.count !== 1 || !latest.current}>Set forward reference</button>
     </div>}
@@ -257,7 +258,7 @@ export default function WebcamEventsPanel({ studentId }: Readonly<{ studentId?: 
       {!events.length ? <p className="webcam-events__empty">{active ? 'No sustained observations yet.' : 'Start the camera to see observations here.'}</p> : <ol className="webcam-events__history">{events.map((event, index) => <li key={`${event.at}-${index}`}><strong>{labels[event.kind]}</strong><span>{Math.round((event.at - startedAt) / 1000)}s after start · observed for {(event.durationMs / 1000).toFixed(1)}s</span></li>)}</ol>}
       <small>Kept in this page's memory. Starting again or leaving clears this list. Sharing is optional below.</small>
       <details className="webcam-events__details"><summary>Detection details and reference settings</summary>
-        {!usesCares && <p>{calibrated ? 'Reference set. Slowly turn or tilt your head to test direction changes.' : 'Look straight at the camera, then choose Set forward reference to test head direction.'} Preview is not mirrored. Reference resets when the test stops.</p>}
+        {usesLocal && <p>{calibrated ? 'Reference set. Slowly turn or tilt your head to test direction changes.' : 'Look straight at the camera, then choose Set forward reference to test head direction.'} Preview is not mirrored. Reference resets when the test stops.</p>}
         {sample && <div className="webcam-events__readout">
           <span>{usesCares ? 'Laboratory round trip' : 'Inference'}: {Math.round(sample.inferenceMs)} ms</span>
           {delta && <span>Change from reference: yaw {delta.yaw.toFixed(0)}° · pitch {delta.pitch.toFixed(0)}° · roll {delta.roll.toFixed(0)}°</span>}
@@ -294,7 +295,8 @@ export default function WebcamEventsPanel({ studentId }: Readonly<{ studentId?: 
     <section id="camera-experiments" className="webcam-events__card webcam-events__experiments" aria-labelledby="camera-experiments-title">
     <div className="webcam-events__card-heading"><h2 id="camera-experiments-title">Experimental tools</h2></div>
     <details className="webcam-events__details"><summary>Experimental eye and head observations · local only · {experimentEnabled ? 'On' : 'Off'}</summary>
-      {usesCares ? <p>The local eye/head experiment is retained but inactive while CARES is selected.</p> : <LocalEyeHeadPanel sample={sample} camera={camera} onEnabledChange={setExperimentEnabled} />}
+      {usesLocal ? <LocalEyeHeadPanel sample={sample} camera={camera} onEnabledChange={setExperimentEnabled} />
+        : <p>The eye and head experiment is available only with browser-local analysis.</p>}
     </details>
     </section>
     </div>

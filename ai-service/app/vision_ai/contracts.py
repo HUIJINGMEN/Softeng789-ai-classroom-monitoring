@@ -12,9 +12,11 @@ from typing_extensions import NotRequired, TypeAliasType, TypedDict
 Unit = Annotated[FiniteFloat, Field(ge=0, le=1)]
 Score = Annotated[FiniteFloat, Field(ge=-1, le=1)]
 Version = Annotated[str, Field(min_length=1, max_length=255)]
-Provider = Literal['cares', 'local', 'cares+local']
+Provider = Literal['cares', 'local', 'cares+local', 'openvino']
 LocalTemplates = Annotated[list[Annotated[list[FiniteFloat], Field(min_length=128, max_length=128)]],
                            Field(min_length=1, max_length=7)]
+OpenVinoTemplates = Annotated[list[Annotated[list[FiniteFloat], Field(min_length=256, max_length=256)]],
+                              Field(min_length=1, max_length=7)]
 # Joint ordering and units remain the laboratory's layout, not inferred action labels.
 Keypoints = TypeAliasType('Keypoints', list[FiniteFloat | 'Keypoints'])
 
@@ -40,7 +42,7 @@ class CombinedTemplates(TypedDict):
     local: LocalTemplates
 
 
-EnrollmentTemplates = LocalTemplates | CaresReference | CombinedTemplates
+EnrollmentTemplates = LocalTemplates | OpenVinoTemplates | CaresReference | CombinedTemplates
 
 
 @with_config(ConfigDict(strict=True, extra='forbid'))
@@ -107,6 +109,31 @@ class PoseResult(TypedDict):
     height: Annotated[int, Field(gt=0)]
     keypoints: Keypoints
     events: Annotated[list[object], Field(max_length=0)]
+
+
+@with_config(ConfigDict(strict=True, extra='forbid'))
+class PoseJoint(TypedDict):
+    x: Unit
+    y: Unit
+    score: Unit
+
+
+@with_config(ConfigDict(strict=True, extra='forbid'))
+class PersonPose(TypedDict):
+    keypoints: Annotated[list[PoseJoint | None], Field(min_length=17, max_length=17)]
+
+
+@with_config(ConfigDict(strict=True, extra='forbid'))
+class RtmPoseResult(TypedDict):
+    provider: Literal['rtmpose']
+    schema: Literal['coco17-normalized-v1']
+    width: Annotated[int, Field(gt=0)]
+    height: Annotated[int, Field(gt=0)]
+    people: Annotated[list[PersonPose], Field(max_length=16)]
+    events: Annotated[list[object], Field(max_length=0)]
+
+
+ClassroomPoseResult = Annotated[PoseResult | RtmPoseResult, Field(discriminator='provider')]
 
 
 @with_config(ConfigDict(strict=True, extra='forbid'))

@@ -83,4 +83,8 @@ class VisionContractTests(unittest.TestCase):
         paths = app.openapi()['paths']
         for endpoint in ['enroll', 'check-capture', 'recognize', 'pose', 'frame']:
             schema = paths['/v2/face/' + endpoint]['post']['responses']['200']['content']['application/json']['schema']
-            self.assertIn('$ref', schema)
+            if endpoint == 'pose':
+                self.assertEqual(set(schema['discriminator']['mapping']), {'cares', 'rtmpose'})
+                self.assertTrue(all('$ref' in shape for shape in schema['oneOf']))
+            else:
+                self.assertIn('$ref', schema)

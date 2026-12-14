@@ -49,6 +49,6 @@ public class CaresVisionController {
             throw new ResponseStatusException(PAYLOAD_TOO_LARGE, "Use a non-empty image of at most 7 MB.");
     }
     private void requireConsent(boolean consent) {
-        if (!consent) throw new ResponseStatusException(BAD_REQUEST, "Confirm consent to send camera images to the laboratory AI service.");
+        if (!consent) throw new ResponseStatusException(BAD_REQUEST, "Confirm consent for camera capture and AI pose processing.");
     }
 }

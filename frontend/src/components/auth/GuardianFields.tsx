@@ -1,6 +1,6 @@
 import { IconChevronDown, IconPlus } from '../icons';
 import {
-  GUARDIAN_FIELDS, MAX_GUARDIANS, emptyGuardian, guardianIssue, guardianLabel, type GuardianDraft, type GuardianField,
+  GUARDIAN_FIELDS, MAX_GUARDIANS, emptyGuardian, guardianIssues, guardianLabel, type GuardianDraft, type GuardianField,
 } from '../../features/student-signup';
 import { Input } from './untitled-ui/Input';
 import { Button } from './untitled-ui/Button';
@@ -20,6 +20,11 @@ interface Props {
 const PLACEHOLDERS: Partial<Record<GuardianField, string>> = {
   relationship: 'Mother, father, carer…', email: 'parent@example.com', phone: '+64 21 123 4567',
 };
+/** The student fills this form in, so it speaks to them; the shared wording is for staff. */
+const LABELS: Partial<Record<GuardianField, string>> = { relationship: 'Relationship to you' };
+const FIELD_ERRORS: Partial<Record<GuardianField, string>> = {
+  name: 'Enter their full name.', relationship: 'Enter their relationship to you.', phone: 'Enter a valid phone number (7–15 digits).',
+};
 const FIELD_ROWS = [GUARDIAN_FIELDS.slice(0, 2), GUARDIAN_FIELDS.slice(2)];
 
 /**
@@ -31,7 +36,11 @@ export default function GuardianFields({
 }: Props) {
   const activeIndex = Math.max(0, guardians.findIndex(guardian => guardian.id === activeGuardianId));
   const active = guardians[activeIndex];
-  const issue = showErrors && active ? guardianIssue(active, activeIndex, studentEmails) : null;
+  const issues = showErrors && active ? guardianIssues(active, activeIndex, studentEmails) : [];
+  const errorFor = (field: GuardianField) => {
+    const issue = issues.find(item => item.field === field);
+    return issue && (FIELD_ERRORS[field] ?? issue.message);
+  };
   const justAdded = activeIndex > 0 && !!active && !active.name && !active.email;
   function update(field: GuardianField, value: string) {
     onChange(guardians.map(guardian => guardian.id === active?.id ? { ...guardian, [field]: value } : guardian));
@@ -64,12 +73,12 @@ export default function GuardianFields({
     <ol className="registration-parents__list">
       {active && <li className="registration-parent" key={active.id}>
         {FIELD_ROWS.map(row => <div className="registration-pair" key={row[0].key}>
-          {row.map(field => <Input key={field.key} label={field.label} name={`guardian-${active.id}-${field.key}`}
+          {row.map(field => <Input key={field.key} label={LABELS[field.key] ?? field.label} name={`guardian-${active.id}-${field.key}`}
             type={field.type} inputMode={field.type === 'tel' ? 'tel' : undefined}
             autoComplete={`section-guardian-${active.id} ${field.autoComplete}`}
             autoFocus={justAdded && field.key === 'name'} value={active[field.key]} onChange={value => update(field.key, value)}
             placeholder={PLACEHOLDERS[field.key]} maxLength={field.maxLength} isRequired isDisabled={disabled}
-            error={issue?.field === field.key ? issue.message : undefined} />)}
+            error={errorFor(field.key)} />)}
         </div>)}
       </li>}
     </ol>

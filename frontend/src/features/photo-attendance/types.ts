@@ -1,6 +1,6 @@
 export interface FaceProfile {
   enabled: boolean; consentActive: boolean; enrolled: boolean; expiresAt: string | null; noticeVersion: string;
-  provider?: 'cares' | 'local';
+  provider?: 'cares' | 'local' | 'openvino';
   /** CARES with an encrypted local backup template, used while the laboratory is unavailable. */
   localBackup?: boolean;
 }
@@ -16,6 +16,6 @@ export interface PhotoFace {
 }
 export interface PhotoReview {
   id: string; state: 'PENDING' | 'REVIEWED'; expiresAt: string;
-  result: { recognition: { faces: PhotoFace[]; modelVersion: string; thresholdVersion: string; provider?: 'cares' | 'local' | 'cares+local'; fallback?: boolean }; roster: RosterStudent[] };
+  result: { recognition: { faces: PhotoFace[]; modelVersion: string; thresholdVersion: string; provider?: 'cares' | 'local' | 'cares+local' | 'openvino'; fallback?: boolean }; roster: RosterStudent[] };
 }
 export interface FaceDecision { faceId: string; studentId: string | null; status: 'PRESENT' | 'LATE' | 'EXCLUDE' }

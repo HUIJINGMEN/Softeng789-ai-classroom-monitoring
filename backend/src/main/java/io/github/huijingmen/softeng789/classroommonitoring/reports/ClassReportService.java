@@ -55,12 +55,19 @@ public class ClassReportService {
         ReportSectionReview.requireCurrentPolicy(draft.document().sections());
         Section old = section(draft.document(), topic);
         boolean factual = topic == Topic.ATTENDANCE || topic == Topic.PAYMENTS || topic == Topic.ABSENCES
-                || (topic == Topic.LEARNING && draft.document().snapshot().feedbackCount() == 0);
+                || (topic == Topic.LEARNING && draft.document().snapshot().feedbackCount() <= 1);
         var generated = factual ? ClassReportRecordsDraft.generate(draft.document(), old) : ai.generateClass(draft.document(), old);
         String text = generated.summary();
-        if (topic == Topic.LEARNING && !"RECORDS".equals(generated.provider()))
-            text += "\n\nStrengths\n" + generated.strengths() + "\n\nNext steps\n" + generated.nextSteps();
-        Section next = new Section(topic, old.title(), old.evidence(), old.fingerprint(), text, generated.provider(), false, false, null, null);
+        String provider = generated.provider();
+        if (topic == Topic.LEARNING && !factual) {
+            text = ClassReportRecordsDraft.learningSummary(draft.document().snapshot().feedbackCount());
+            if ("RECORDS".equals(provider) || "DEMO".equals(provider)) {
+                provider = "RECORDS";
+            } else {
+                text += "\n\nSuggested next steps\n" + generated.nextSteps();
+            }
+        }
+        Section next = new Section(topic, old.title(), old.evidence(), old.fingerprint(), text, provider, false, false, null, null);
         return transactions.execute(status -> {
             access.requireCallerForWrite(caller);
             var report = editable(id, version, caller);

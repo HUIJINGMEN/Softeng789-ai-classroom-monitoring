@@ -13,7 +13,10 @@ import numpy as np
 from PIL import Image
 from fastapi.testclient import TestClient
 from app.main import app
-from app.vision_ai.legacy_local.face_engine import LegacyLocalFaceEngine, classify, decode_image, model_file, normalized, POSES
+from app.vision_ai.embedding_pipeline import classify, model_file, normalized
+from app.vision_ai.enrollment_capture import POSES
+from app.vision_ai.image_input import decode_image
+from app.vision_ai.legacy_local.face_engine import LegacyLocalFaceEngine
 
 
 def photo(width=320, height=240):

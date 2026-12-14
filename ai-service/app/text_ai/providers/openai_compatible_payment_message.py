@@ -4,7 +4,8 @@ import httpx
 from pydantic import ValidationError
 
 from app.text_ai.settings import PrivateLlmSettings
-from app.text_ai.schemas.payment_message import PaymentMessageContent, PaymentMessageRequest, PaymentMessageResponse
+from app.text_ai.schemas.payment_message import PaymentMessageRequest, PaymentMessageResponse, PaymentMessageStyle
+from app.text_ai.payment_message_copy import render_payment_message
 from app.text_ai.providers.openai_compatible_client import OpenAIChatClient
 from app.text_ai.providers.openai_compatible_runtime import runtime_options
 from app.text_ai.payment_message_contracts import InvalidPaymentMessage, PaymentMessageProviderUnavailable
@@ -33,11 +34,11 @@ class OpenAICompatiblePaymentMessageGenerator:
         except ValueError as exc:
             raise InvalidPaymentMessage("Qwen returned an unreadable payment note.") from exc
         try:
-            validated = PaymentMessageContent.model_validate_json(content)
+            style = PaymentMessageStyle.model_validate_json(content)
         except ValidationError as exc:
             raise InvalidPaymentMessage("Qwen returned an invalid payment note.") from exc
         return PaymentMessageResponse(
-            **validated.model_dump(),
+            message=render_payment_message(request, style.closing),
             tone=request.tone,
             provider=f"QWEN:{self._settings.model}",
         )
@@ -49,9 +50,8 @@ class OpenAICompatiblePaymentMessageGenerator:
         payload: dict[str, object] = {
             "model": self._settings.model,
             "messages": build_payment_messages(request),
-            "temperature": 0.45,
-            "top_p": 0.8,
-            "max_tokens": 220,
+            "temperature": 0,
+            "max_tokens": 64,
             "stream": False,
             "response_format": {
                 "type": "json_schema",

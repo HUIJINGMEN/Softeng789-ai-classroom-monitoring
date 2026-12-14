@@ -1,0 +1,11 @@
+# Optional CPU runtime in an isolated dependency directory.
+# Use the verified MMAction2 v1.2.0 source tree; its wheel omits required modules.
+torch==2.7.1
+torchvision==0.22.1
+mmcv-lite==2.1.0
+mmengine==0.10.7
+av==16.1.0
+numpy==2.2.6
+einops==0.8.1
+scipy==1.15.3
+importlib-metadata==8.7.0

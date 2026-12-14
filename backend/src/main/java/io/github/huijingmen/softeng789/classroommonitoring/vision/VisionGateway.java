@@ -41,6 +41,8 @@ public class VisionGateway {
             "FACE_TOO_SMALL", "Your face is too small in the image. Move closer to the camera.",
             "BLUR", "The face image is blurry. Hold still and wait for the camera to focus.",
             "LIGHTING", "The face is too dark or too bright. Use even light from in front of you.",
+            "POSE_MISMATCH", "Your head position does not match the prompt. Follow the arrow and keep both eyes visible.",
+            "POSE_UNCERTAIN", "We could not check the head position. Face the camera clearly and follow the prompt.",
             "INCONSISTENT_IDENTITY", "This capture did not match capture 1 (Front) closely enough. Turn less and keep both eyes visible; check that the front capture is clear.",
             "INVALID_IMAGE", "The image could not be read. Capture a new photo.");
     private final RestClient client;
@@ -61,8 +63,15 @@ public class VisionGateway {
         if (!enabled()) throw new ResponseStatusException(SERVICE_UNAVAILABLE, "Photo attendance is not configured. Use manual attendance.");
     }
     public JsonNode enroll(List<byte[]> images) {
+        return enroll(images, false);
+    }
+    public JsonNode enrollRegistration(List<byte[]> images) {
+        return enroll(images, true);
+    }
+    private JsonNode enroll(List<byte[]> images, boolean registration) {
         var body = new SensitiveMultipartBody();
         body.add("poses", "[\"front\",\"slight_left\",\"left\",\"slight_right\",\"right\",\"chin_up\",\"chin_down\"]");
+        if (registration) body.add("registration", "true");
         for (int i = 0; i < images.size(); i++) body.add("images", resource(images.get(i), "capture-" + i + ".jpg"));
         return call("/v2/face/enroll", body);
     }
@@ -72,8 +81,12 @@ public class VisionGateway {
         return call("/v2/face/recognize", body);
     }
     public JsonNode checkCapture(byte[] photo) {
+        return checkRegistrationCapture(photo, null);
+    }
+    public JsonNode checkRegistrationCapture(byte[] photo, String pose) {
         var body = new SensitiveMultipartBody();
         body.add("image", resource(photo, "capture.jpg"));
+        if (pose != null) body.add("expectedPose", pose);
         return call("/v2/face/check-capture", body);
     }
     public JsonNode pose(byte[] photo) {

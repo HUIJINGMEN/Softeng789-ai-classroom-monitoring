@@ -7,10 +7,12 @@ import tools.jackson.databind.node.ObjectNode;
 import io.github.huijingmen.softeng789.classroommonitoring.entity.*;
 import io.github.huijingmen.softeng789.classroommonitoring.repository.*;
 import io.github.huijingmen.softeng789.classroommonitoring.service.StaffAccessService;
+import io.github.huijingmen.softeng789.classroommonitoring.service.SessionClock;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import java.security.MessageDigest;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.function.Supplier;
@@ -70,7 +72,8 @@ public class VisionService {
 
     /** Read-only facade for kiosk eligibility and revision checks; no biometric material is returned. */
     public boolean kioskProfileMatches(UUID studentId, String revision) {
-        return tx.execute(s -> em.createQuery("select p.revision, p.modelVersion, p.noticeVersion from FaceProfile p where p.studentId = :id and "
+        return tx.execute(s -> (!adultOnlyPilot() || eligibleAdult(em.find(Student.class, studentId)))
+                && em.createQuery("select p.revision, p.modelVersion, p.noticeVersion from FaceProfile p where p.studentId = :id and "
                 + FaceProfile.READY_PREDICATE, Object[].class).setParameter("id", studentId).setParameter("now", Instant.now())
                 .getResultList().stream().anyMatch(row -> row[0].toString().equals(revision)
                         && consentCovers((String) row[1], (String) row[2])));
@@ -80,9 +83,12 @@ public class VisionService {
         if (studentIds.isEmpty()) return Set.of();
         return tx.execute(s -> {
             Set<UUID> result = new HashSet<>();
-            em.createQuery("select p.studentId, p.modelVersion, p.noticeVersion from FaceProfile p where p.studentId in :ids and "
-                    + FaceProfile.READY_PREDICATE, Object[].class)
-                    .setParameter("ids", studentIds).setParameter("now", Instant.now()).getResultList()
+            var query = em.createQuery("select p.studentId, p.modelVersion, p.noticeVersion from FaceProfile p where p.studentId in :ids and "
+                    + FaceProfile.READY_PREDICATE + (adultOnlyPilot()
+                    ? " and exists (select st.id from Student st where st.id = p.studentId and st.dateOfBirth <= :adultCutoff)" : ""), Object[].class)
+                    .setParameter("ids", studentIds).setParameter("now", Instant.now());
+            if (adultOnlyPilot()) query.setParameter("adultCutoff", adultCutoff());
+            query.getResultList()
                     .stream().filter(row -> consentCovers((String) row[1], (String) row[2]))
                     .forEach(row -> result.add((UUID) row[0]));
             return result;
@@ -90,6 +96,7 @@ public class VisionService {
     }
     public Profile profile(UUID studentId) {
         return tx.execute(s -> {
+            if (adultOnlyPilot() && !eligibleAdult(em.find(Student.class, studentId))) return emptyProfile();
             var rows = em.createQuery("select case when " + FaceProfile.ACTIVE_PREDICATE + " then true else false end, "
                     + "case when " + FaceProfile.READY_PREDICATE + " then true else false end, p.expiresAt, p.modelVersion, p.noticeVersion "
                     + "from FaceProfile p where p.studentId = :id", Object[].class)
@@ -277,7 +284,7 @@ public class VisionService {
                 .getResultList().forEach(p -> readyProfiles.put(p.studentId, p));
         for (Student student : students) {
             FaceProfile p = readyProfiles.get(student.getId());
-            if (!isUsableProfile(p)) continue;
+            if ((adultOnlyPilot() && !eligibleAdult(student)) || !isUsableProfile(p)) continue;
             subjects.addObject().put("studentId", student.getId().toString()).put("modelVersion", p.modelVersion)
                     .set("templates", decode(crypto.decrypt("template:" + student.getId(), p.encryptedTemplates)));
             roster.addObject().put("studentId", student.getId().toString()).put("name", student.getFullName())
@@ -321,6 +328,19 @@ public class VisionService {
     }
     private void requireEligible(Student s) {
         if (!"ACTIVE".equals(s.getStatus()) || !"APPROVED".equals(s.getApprovalStatus())) throw new ResponseStatusException(CONFLICT, "Only approved, active students can enroll.");
+        if (adultOnlyPilot() && !eligibleAdult(s)) throw new ResponseStatusException(FORBIDDEN,
+                "This face pilot is for adults only. Verify the date of birth before enrolling, or use manual attendance.");
+    }
+    private boolean adultOnlyPilot() { return VisionProviderPolicy.OPENVINO.equals(provider.provider()); }
+    private static LocalDate adultCutoff() {
+        LocalDate today = LocalDate.now(SessionClock.AUCKLAND);
+        LocalDate cutoff = today.minusYears(18);
+        // Match signup's birth.plusYears(18) convention for leap-day birthdays.
+        return today.getMonthValue() == 2 && today.getDayOfMonth() == 28 && !today.isLeapYear() && cutoff.isLeapYear()
+                ? cutoff.plusDays(1) : cutoff;
+    }
+    private static boolean eligibleAdult(Student student) {
+        return student != null && student.getDateOfBirth() != null && !student.getDateOfBirth().isAfter(adultCutoff());
     }
     private FaceProfile activeProfile(UUID id) {
         FaceProfile p = profiles.findById(id).orElseThrow(this::stale);

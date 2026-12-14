@@ -68,3 +68,9 @@ class FeedbackSummaryContent(BaseModel):
 
 class FeedbackSummaryResponse(FeedbackSummaryContent):
     provider: str = Field(min_length=1, max_length=160)
+
+
+class ClassLearningAdvice(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    nextSteps: str = Field(min_length=1, max_length=800)
