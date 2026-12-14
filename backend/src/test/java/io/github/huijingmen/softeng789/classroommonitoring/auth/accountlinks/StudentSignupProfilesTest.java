@@ -15,6 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 import static org.assertj.core.api.Assertions.*;
 
 @SpringBootTest(properties={
+    "app.vision.minor-face-enabled=false",
     "spring.datasource.url=jdbc:h2:mem:signup-profile-test;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE",
     "spring.datasource.driver-class-name=org.h2.Driver","spring.datasource.username=sa",
     "spring.datasource.password=","spring.jpa.hibernate.ddl-auto=create-drop"})
@@ -376,7 +377,7 @@ class StudentSignupProfilesTest {
             assertThatThrownBy(() -> profiles.update(id,acceptedUpdate(version,input(true,"guardian@example.test"))))
                     .isInstanceOfSatisfying(org.springframework.web.server.ResponseStatusException.class,error -> {
                         assertThat(error.getStatusCode().value()).isEqualTo(400);
-                        assertThat(error.getReason()).contains("Switch to manual attendance");
+                        assertThat(error.getReason()).contains("Use manual attendance and withdraw face-data consent");
                     });
             em.clear();
             var stored=students.findById(id).orElseThrow();
@@ -390,7 +391,9 @@ class StudentSignupProfilesTest {
         }
     }
     @Test void approvedFaceStudentMayLeaveUnknownDobNullOrSetAdultDob() {
-        var s=approved();s.setConsentGiven(true);students.saveAndFlush(s);pendingFaceMetadata(s);
+        var s=approved();pendingFaceMetadata(s);
+        // AuthService applies request consent after saving registration metadata.
+        s.setConsentGiven(true);students.saveAndFlush(s);
         var contacts=input(false,null).guardians();
         var result=profiles.update(s.getId(),acceptedUpdate(s.getVersion(),approvedInput(null,contacts)));
         assertThat(result.dateOfBirth()).isNull();

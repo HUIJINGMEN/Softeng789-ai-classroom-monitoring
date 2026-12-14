@@ -11,10 +11,12 @@ import { useLeaveGuard, type ExitGuard } from '../hooks/useLeaveGuard';
 import type { UserRole } from '../types';
 import { studentRegistrationPayload } from '../components/auth/studentRegistrationModel';
 import type { RegistrationOptions } from '../components/auth/registrationVision';
-import { AccountLinkRequestForm, ContactVerification, passwordIssue, type AccountLinkDetails } from '../features/account-access';
+import {
+  AccountLinkRequestForm, ContactVerification, GuardianFaceLink, passwordIssue, type AccountLinkDetails,
+} from '../features/account-access';
 import { emptyProfileDraft, isMinor, profileIssue, schoolDate, type ProfileDraft } from '../features/student-signup';
 
-type Mode = 'login' | 'register' | 'recover';
+type Mode = 'login' | 'register' | 'recover' | 'guardian-withdrawal';
 
 interface Props {
   readonly auth: Auth;
@@ -205,6 +207,14 @@ export default function AuthPage({ auth, initialMode = 'login', onBack, verifica
   if (verification && (verification.purpose === 'STUDENT_EMAIL' || verification.purpose === 'GUARDIAN_VERIFICATION')) {
     return <ContactVerification token={verification.token} details={verification} />;
   }
+  // Guardian face-data links record consent or withdrawal only; signup permission is a different link.
+  if (verification && (verification.purpose === 'GUARDIAN_FACE_CONSENT' || verification.purpose === 'GUARDIAN_FACE_WITHDRAWAL')) {
+    return <GuardianFaceLink token={verification.token} details={verification} />;
+  }
+
+  if (mode === 'guardian-withdrawal') {
+    return <AccountLinkRequestForm purpose="GUARDIAN_FACE_WITHDRAWAL" onBack={() => switchMode('login')} />;
+  }
 
   if (mode === 'login') {
     return <LoginForm
@@ -220,6 +230,7 @@ export default function AuthPage({ auth, initialMode = 'login', onBack, verifica
       onSwitchToRegister={() => switchMode('register')}
       onForgotPassword={() => switchMode('recover')}
       onBack={onBack}
+      onGuardianWithdrawal={() => switchMode('guardian-withdrawal')}
     />;
   }
 

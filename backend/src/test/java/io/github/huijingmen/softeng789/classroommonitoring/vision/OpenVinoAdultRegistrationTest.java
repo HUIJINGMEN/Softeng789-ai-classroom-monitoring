@@ -30,7 +30,8 @@ import static org.springframework.http.HttpStatus.FORBIDDEN;
     "spring.datasource.url=jdbc:h2:mem:openvino-adult-test;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE",
     "spring.datasource.driver-class-name=org.h2.Driver", "spring.datasource.username=sa",
     "spring.datasource.password=", "spring.jpa.hibernate.ddl-auto=create-drop",
-    "cv.encryption-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", "cv.provider=openvino", "cv.fallback-provider=none"
+    "cv.encryption-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", "cv.provider=openvino", "cv.fallback-provider=none",
+    "app.vision.minor-face-enabled=true"
 })
 @ActiveProfiles("postgres")
 class OpenVinoAdultRegistrationTest {
@@ -80,10 +81,19 @@ class OpenVinoAdultRegistrationTest {
         var student = students.findById(id).orElseThrow();
         student.setDateOfBirth(LocalDate.now(SessionClock.AUCKLAND).minusYears(16));
         students.save(student);
+        assertThat(vision.profile(id).enabled()).isFalse();
         assertThat(vision.faceReadyStudentIds(List.of(id))).isEmpty();
         assertThat(vision.kioskProfileMatches(id, face.revision.toString())).isFalse();
         assertThatExceptionOfType(ResponseStatusException.class)
                 .isThrownBy(() -> vision.consent(id, new VisionService.Consent(true, true, vision.notice())))
                 .satisfies(error -> assertThat(error.getStatusCode()).isEqualTo(FORBIDDEN));
+
+        student = students.findById(id).orElseThrow();
+        student.setDateOfBirth(null);
+        students.save(student);
+        assertThat(vision.profile(id).enabled()).isFalse();
+        assertThat(vision.profile(id).enrolled()).isFalse();
+        assertThat(vision.faceReadyStudentIds(List.of(id))).isEmpty();
+        assertThat(vision.kioskProfileMatches(id, face.revision.toString())).isFalse();
     }
 }

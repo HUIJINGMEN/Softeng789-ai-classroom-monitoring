@@ -103,3 +103,6 @@ body[data-theme='dark'] .vision-panel select { color-scheme: light; }
   .mobile-attendance-capture > .vision-panel { margin: 0 10px 12px; padding: 12px; }
   .mobile-attendance-capture .vision-panel .btn { white-space: normal; max-width: 100%; }
 }
+/* Phase 4C: withdrawal sits apart from the consent actions; its long label must wrap on phones. */
+.vision-withdrawal { margin-top: 16px; padding-top: 12px; border-top: 1px solid #e2e8f0; }
+.vision-panel .vision-withdrawal .btn { white-space: normal; max-width: 100%; text-align: left; }
