@@ -94,6 +94,8 @@ export default function SelfProfileEditor({ pending = false, statusKey = 0, onSa
   const [faceSetup, setFaceSetup] = useState<FaceSetup | 'UNKNOWN' | null>(pending ? 'UNKNOWN' : null);
   // The acknowledgement covers the exact main guardian draft it was given for.
   const [faceLossAckFor, setFaceLossAckFor] = useState<string | null>(null);
+  // The action in flight, so only the button that was pressed says what is happening.
+  const [action, setAction] = useState<'save' | VerificationPurpose | null>(null);
   const active = useRef(true);
   const submitting = useRef(false);
   const availability = useWorkflowCapabilities();
@@ -126,11 +128,11 @@ export default function SelfProfileEditor({ pending = false, statusKey = 0, onSa
   const faceLossKey = draft ? JSON.stringify(draft.guardians[0] ?? null) : '';
   const faceLossNeedsAck = faceImpact === 'ENDS' || faceImpact === 'MAY_END';
   const faceLossAcknowledged = faceLossAckFor === faceLossKey;
-  const run = async (action: () => Promise<void>) => {
+  const run = async (kind: 'save' | VerificationPurpose, work: () => Promise<void>) => {
     if (submitting.current) return;
-    submitting.current = true; setBusy(true); setError(''); setMessage('');
-    try { await action(); } catch (failure) { if (active.current) setError(apiMessage(failure)); }
-    finally { submitting.current = false; if (active.current) setBusy(false); }
+    submitting.current = true; setBusy(true); setAction(kind); setError(''); setMessage('');
+    try { await work(); } catch (failure) { if (active.current) setError(apiMessage(failure)); }
+    finally { submitting.current = false; if (active.current) { setBusy(false); setAction(null); } }
   };
   const save = (event: FormEvent) => {
     event.preventDefault();
@@ -141,7 +143,7 @@ export default function SelfProfileEditor({ pending = false, statusKey = 0, onSa
     if (faceLossNeedsAck && !faceLossAcknowledged) {
       setError('Confirm that you understand this change ends face attendance for this signup.'); return;
     }
-    void run(async () => {
+    void run('save', async () => {
       const value = await saveSelfProfile(saved.version, draft, policyNeeded);
       if (!active.current) return;
       setSaved(value); setDraft(profileDraft(value)); setPolicyAccepted(false); setFaceLossAckFor(null);
@@ -150,7 +152,7 @@ export default function SelfProfileEditor({ pending = false, statusKey = 0, onSa
       onSaved?.({ mainGuardianChanged: (mainGuardian(saved)?.revision ?? null) !== (mainGuardian(value)?.revision ?? null) });
     });
   };
-  const send = (purpose: VerificationPurpose) => void run(async () => {
+  const send = (purpose: VerificationPurpose) => void run(purpose, async () => {
     await requestContactVerification(purpose);
     if (active.current) setMessage('Verification requested. Check the recipient’s inbox and spam folder.');
   });
@@ -195,7 +197,8 @@ export default function SelfProfileEditor({ pending = false, statusKey = 0, onSa
             </details>
           </div>}
         </fieldset>
-        <button className="btn btn--primary" type="submit" disabled={busy || !dirty}>Save profile</button>
+        <button className="btn btn--primary" type="submit" disabled={busy || !dirty}>
+          {action === 'save' ? 'Saving…' : 'Save profile'}</button>
       </form>
       <section className="self-profile-status" aria-label="Verification status">
         <p>Login email: {saved.emailVerifiedAt ? 'Verified' : 'Not verified'}</p>
@@ -208,9 +211,10 @@ export default function SelfProfileEditor({ pending = false, statusKey = 0, onSa
         {availability.error && <p role="alert">{availability.error}</p>}
         <div className="self-profile-actions">
           {!saved.emailVerifiedAt && <button type="button" className="btn" disabled={busy || dirty || !emailAvailable}
-            onClick={() => send('STUDENT_EMAIL')}>Verify login email</button>}
+            onClick={() => send('STUDENT_EMAIL')}>{action === 'STUDENT_EMAIL' ? 'Requesting email…' : 'Verify login email'}</button>}
           {minor && main && !main.emailVerifiedAt && <button type="button" className="btn" disabled={busy || dirty || !emailAvailable}
-            onClick={() => send('GUARDIAN_VERIFICATION')}>Send main guardian verification</button>}
+            onClick={() => send('GUARDIAN_VERIFICATION')}>
+            {action === 'GUARDIAN_VERIFICATION' ? 'Requesting email…' : 'Send main guardian verification'}</button>}
         </div>
         {dirty && <p>Save your changes before requesting verification.</p>}
       </section>

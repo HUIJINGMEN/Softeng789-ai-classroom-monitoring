@@ -69,7 +69,11 @@ export default function AdminRegistrations() {
     void refresh();
   }, [refresh]);
 
+  // A second click or Enter before the busy state renders must not send a second decision.
+  const deciding = useRef(false);
   const approve = async (id: string, approval: StudentApprovalRequest) => {
+    if (deciding.current) return;
+    deciding.current = true;
     setActionError('');
     setBusy({ id, action: 'approve' });
     try {
@@ -79,11 +83,14 @@ export default function AdminRegistrations() {
     } catch (error) {
       setActionError(apiMessage(error));
     } finally {
+      deciding.current = false;
       setBusy(null);
     }
   };
 
   const reject = async (id: string) => {
+    if (deciding.current) return;
+    deciding.current = true;
     setActionError('');
     setBusy({ id, action: 'reject' });
     try {
@@ -93,6 +100,7 @@ export default function AdminRegistrations() {
     } catch (error) {
       setActionError(apiMessage(error));
     } finally {
+      deciding.current = false;
       setBusy(null);
     }
   };

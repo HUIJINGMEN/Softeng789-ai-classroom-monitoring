@@ -100,14 +100,19 @@ export default function PendingRegistration({ studentId, statusKey = 0, onChange
     && (minor ? !minorFaceAvailable(options) : !options.faceEnabled);
   const captureLabel = !closed && setup && setup !== 'UNKNOWN' && summary?.captureAllowed ? CAPTURE_LABEL[setup] : undefined;
 
+  // The guardian email and the manual switch do not conflict, so each locks only itself.
+  const [emailing, setEmailing] = useState(false);
+  const emailRequest = useRef(false);
   async function emailGuardian() {
-    setBusy(true); setError(''); setMessage('');
+    if (emailRequest.current) return;
+    emailRequest.current = true;
+    setEmailing(true); setError(''); setMessage('');
     try {
       await requestContactVerification('GUARDIAN_VERIFICATION');
       setMessage(closed ? 'Email requested for your main guardian. In it they give permission for this signup.'
         : 'Email requested for your main guardian. After they agree, refresh this page to take your photos.');
     } catch (failure) { setError(apiMessage(failure)); }
-    finally { setBusy(false); }
+    finally { emailRequest.current = false; setEmailing(false); }
   }
 
   // The switch is confirmed in a dialog first; only its confirm button sends the request, and only once at a time.
@@ -144,8 +149,9 @@ export default function PendingRegistration({ studentId, statusKey = 0, onChange
     </>}
     {setup && <p>{closed ? CLOSED[minor ? 'minor' : 'adult'] : STATUS[setup]}</p>}
     {setup === 'AWAITING_GUARDIAN' && (guardianVerified
-      ? <button type="button" className="btn btn--primary" disabled={busy || !availability.capabilities?.accountEmail}
-          onClick={() => void emailGuardian()}>{closed ? 'Email my main guardian' : 'Email my main guardian about face attendance'}</button>
+      ? <button type="button" className="btn btn--primary" disabled={emailing || !availability.capabilities?.accountEmail}
+          onClick={() => void emailGuardian()}>
+          {emailing ? 'Requesting email…' : closed ? 'Email my main guardian' : 'Email my main guardian about face attendance'}</button>
       : <p>Use "Send main guardian verification" in your profile above.</p>)}
     {setup === 'AWAITING_GUARDIAN' && guardianVerified && availability.capabilities?.accountEmail === false
       && <p>Guardian email is unavailable in this environment. Contact the school. No email has been sent.</p>}

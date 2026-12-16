@@ -296,10 +296,10 @@ function editorHarness({ request } = {}) {
     '../../lib/workflowCapabilities': { useWorkflowCapabilities: () => ({ capabilities: { accountEmail: true } }) },
     '../../lib/studentApi': { getRegistrationAttendance() { throw Error('Unexpected API call'); } },
   });
-  // State order: saved, draft, error, message, busy, reload, policyAccepted, faceSetup, faceLossAckFor.
+  // State order: saved, draft, error, message, busy, reload, policyAccepted, faceSetup, faceLossAckFor, action.
   const render = (saved, pending, draftValue = api.profileDraft(saved), policyAccepted = false, extra = {}) => {
-    values.splice(0, values.length, saved, draftValue, '', '', false, 0, policyAccepted,
-      'faceSetup' in extra ? extra.faceSetup : (pending ? 'UNKNOWN' : null), extra.faceLossAckFor ?? null);
+    values.splice(0, values.length, saved, draftValue, '', '', !!extra.action, 0, policyAccepted,
+      'faceSetup' in extra ? extra.faceSetup : (pending ? 'UNKNOWN' : null), extra.faceLossAckFor ?? null, extra.action ?? null);
     cursor = 0; sets.length = 0;
     return editor.default({ pending, onSaved: extra.onSaved });
   };
@@ -1048,7 +1048,9 @@ function pendingRegistration(summary, guardianVerified, accountEmail = true, man
     '../../lib/studentApi': { getRegistrationAttendance: async () => read(summary),
       chooseManualAttendance: async id => { manualCalls.push(id); if (manualCalls.fail) throw new Error('Could not switch.'); } },
     './profileApi': { getSelfProfile: async () => profile(), mainGuardian: api.mainGuardian,
-      requestContactVerification: async purpose => { requests.push(purpose); } },
+      requestContactVerification: async purpose => {
+        requests.push(purpose); if (requests.wait) await requests.wait; if (requests.fail) throw new Error('Email unavailable.');
+      } },
   }).default;
   const render = (props = {}) => { cursor = 0; return Pending({ studentId: 'student-1', ...props }); };
   return { render, requests };
@@ -1080,6 +1082,49 @@ test('a face path that cannot complete never asks the student to wait for a face
   const openvino = pendingRegistration(expired, true, true, [], adult, { ...MINOR_FACE_ON, provider: 'openvino', minorFaceEnabled: false });
   openvino.render(); await settle();
   assert.ok(nodes(openvino.render()).some(node => node.type === 'button' && node.props.children === 'Take face photos again'));
+});
+
+test('only the pressed profile button shows its progress (U2)', () => {
+  const render = editorHarness();
+  const minorProfile = selfProfile({ guardians: [{ ...verifiedMain, emailVerifiedAt: null }] });
+  const label = (view, pattern) => nodes(view).filter(node => node.type === 'button').map(node => text(node.props.children))
+    .find(value => pattern.test(value));
+  const saving = render(minorProfile, true, api.profileDraft(minorProfile), false, { action: 'save' });
+  assert.equal(label(saving, /Sav/), '"Saving…"');
+  assert.equal(label(saving, /guardian verification|Requesting/), '"Send main guardian verification"');
+  const emailing = render(minorProfile, true, api.profileDraft(minorProfile), false, { action: 'GUARDIAN_VERIFICATION' });
+  assert.equal(label(emailing, /Requesting/), '"Requesting email…"');
+  assert.equal(label(emailing, /Verify login email/), '"Verify login email"', 'the other email button keeps its label');
+  assert.equal(label(emailing, /Save/), '"Save profile"');
+});
+
+test('the guardian email button shows progress and sends one request however fast it is pressed (U2)', async () => {
+  const waiting = { attendanceMode: 'FACE_LATER', faceReviewState: 'PENDING', captureAllowed: false, faceSetup: 'AWAITING_GUARDIAN' };
+  const h = pendingRegistration(waiting, true);
+  h.render(); await settle();
+  const button = () => nodes(h.render()).find(node => node.type === 'button' && /main guardian|Requesting email/.test(text(node.props.children)));
+  let release; h.requests.wait = new Promise(resolve => { release = resolve; }); h.requests.fail = true;
+  const click = button().props.onClick; click(); click();
+  assert.equal(h.requests.length, 1, 'a double click sends one request');
+  assert.deepEqual([button().props.children, button().props.disabled], ['Requesting email…', true]);
+  assert.ok(nodes(h.render()).some(node => node.type === 'button' && node.props.children === 'Use manual attendance'
+    && !node.props.disabled), 'the manual switch does not conflict with the email');
+  release(); await settle();
+  assert.ok(text(h.render()).includes('Email unavailable.'));
+  h.requests.wait = null; h.requests.fail = false;
+  button().props.onClick(); await settle();
+  assert.equal(h.requests.length, 2, 'a failed request can be tried again');
+});
+
+test('approve and reject send one decision however fast they are pressed (U2)', async () => {
+  const calls = []; let release;
+  const h = queueHarness([Promise.resolve([queueRow('a')])], { approve: async id => { calls.push(id); await new Promise(resolve => { release = resolve; }); } });
+  h.render(); await settleOnce(); h.render();
+  nodes(h.render()).find(node => node.props?.['aria-label'] === "Approve a's registration").props.onClick();
+  const review = nodes(h.render()).find(node => node.type === 'auth/RegistrationReview');
+  review.props.onApprove({ identityConfirmed: true }); review.props.onApprove({ identityConfirmed: true });
+  assert.deepEqual(calls, ['a']);
+  release(); await settleOnce();
 });
 
 test('the pending switch to manual attendance asks first: cancel sends nothing, confirm sends one request (U3)', async () => {
