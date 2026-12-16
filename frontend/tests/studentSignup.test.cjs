@@ -643,6 +643,18 @@ test('the approval dialog waits for photos and classes, then sends one request w
     guardianConfirmation: 'EMAIL_ATTESTATION', facePhotosApproved: true, photoRevision: 'rev-7' }]);
 });
 
+test('the approval dialog shows the course codes the student requested, or says there were none', async () => {
+  const student = { id: 'student', fullName: 'Adult', studentNumber: null, universityEmail: 'adult@example.test',
+    attendanceMode: 'MANUAL', faceSetup: 'NONE', guardianCheck: { required: false, currentStep: 'READY' } };
+  const empty = { attendanceMode: 'MANUAL', state: 'NONE', expiresAt: null, photos: [] };
+  const requested = reviewHarness({ ...student, requestedClasses: ['ENG101', 'MATH120'] }, empty);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(text(requested.render()).includes('Requested classes: ENG101, MATH120'));
+  const none = reviewHarness(student, empty);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(text(none.render()).includes('Requested classes: none'));
+});
+
 test('a guardian step still pending keeps the dialog closed to approval whatever is chosen', async () => {
   const student = { id: 'student', fullName: 'Minor', studentNumber: null, universityEmail: 'minor@example.test',
     attendanceMode: 'MANUAL', faceSetup: 'NONE', guardianCheck: { required: true, currentStep: 'SIGNUP_PERMISSION_PENDING' } };
@@ -823,7 +835,10 @@ test('admin queue counts ready rows from the server summary and shows "Issued on
   assert.ok(text(rows[0]).includes('Issued on approval'));
   assert.equal(rows[1].props.className, 'registration-row registration-row--ready');
   assert.ok(text(rows[1]).includes('7 photos to review'));
+  // Requested course codes help the search but stay out of the full table; the approval dialog shows them.
   assert.equal(text(view).includes('Requested classes'), false);
+  const byCourse = renderQueue([{ ...pending[0], requestedClasses: ['ENG101'] }, { ...pending[1], requestedClasses: [] }], 'eng101');
+  assert.deepEqual(nodes(byCourse).filter(node => node.type === 'tr' && node.props.className).map(row => text(row).includes('Minor')), [true]);
   // Searching must not fail on a null Student ID.
   const searched = renderQueue(pending, 'adult@');
   assert.equal(nodes(searched).filter(node => node.type === 'tr' && node.props.className).length, 1);

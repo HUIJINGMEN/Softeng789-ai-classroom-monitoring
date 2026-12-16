@@ -125,7 +125,8 @@ export default function AdminRegistrations() {
       return [
         student.fullName,
         student.studentNumber ?? '',
-        student.universityEmail
+        student.universityEmail,
+        ...(student.requestedClasses ?? [])
       ].some((value) => value.toLowerCase().includes(normalized));
     });
   }, [pending, query, reviewState, isReadyToApprove]);

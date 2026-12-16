@@ -172,8 +172,10 @@ back.
 ## One-step approval
 
 The admin queue (`GET /api/admin/students/pending`) adds `faceSetup` and `guardianCheck {required,
-currentStep: DETAILS_REQUIRED | EMAIL_PENDING | SIGNUP_PERMISSION_PENDING | READY}` and drops
-`requestedClasses`. `GET /api/admin/students/{id}/registration-face` adds `photoRevision`.
+currentStep: DETAILS_REQUIRED | EMAIL_PENDING | SIGNUP_PERMISSION_PENDING | READY}` and keeps
+upstream's `requestedClasses`: the course codes of the student's pending class requests, empty when there are none.
+The approval dialog shows them as "Requested classes" (and the queue search matches them), but the administrator
+still picks the actual classes, sent as `classOfferingIds`. `GET /api/admin/students/{id}/registration-face` adds `photoRevision`.
 
 `POST /api/admin/students/{id}/approve`:
 

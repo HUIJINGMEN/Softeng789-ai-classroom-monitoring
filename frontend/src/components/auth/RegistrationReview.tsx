@@ -123,6 +123,7 @@ export default function RegistrationReview({ student, busy, error, onClose, onAp
       <p>Student ID: {studentIdLabel(student.studentNumber)} · {student.universityEmail}</p>
       <p role="status">{guardianCheckStatus(student.guardianCheck).label}</p>
       <p>Face attendance: {faceSetupLabel(faceSetup)}</p>
+      <p>{`Requested classes: ${student.requestedClasses?.length ? student.requestedClasses.join(', ') : 'none'}`}</p>
 
       <label className="field">Level
         <select value={chosenLevel} disabled={busy || !prefill} onChange={event => setLevel(event.target.value)}>

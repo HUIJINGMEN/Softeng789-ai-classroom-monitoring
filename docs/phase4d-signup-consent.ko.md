@@ -162,8 +162,10 @@ Phase 4C의 모든 철회 경로(학생, 보호자 링크, 관리자 기록, 수
 ## 한 번에 승인
 
 관리자 대기 목록(`GET /api/admin/students/pending`)에 `faceSetup`과 `guardianCheck {required, currentStep:
-DETAILS_REQUIRED | EMAIL_PENDING | SIGNUP_PERMISSION_PENDING | READY}`가 추가되고 `requestedClasses`는
-빠집니다. `GET /api/admin/students/{id}/registration-face`에 `photoRevision`이 추가됩니다.
+DETAILS_REQUIRED | EMAIL_PENDING | SIGNUP_PERMISSION_PENDING | READY}`가 추가되고, upstream의
+`requestedClasses`는 그대로 둡니다. 학생이 기존에 요청한 수업의 과목 코드 목록이며 없으면 빈 배열입니다. 승인 창은 이를
+"Requested classes"로 보여 주고 대기 목록 검색에도 쓰지만, 실제 반은 관리자가 따로 골라 `classOfferingIds`로 보냅니다.
+`GET /api/admin/students/{id}/registration-face`에 `photoRevision`이 추가됩니다.
 
 `POST /api/admin/students/{id}/approve`:
 
