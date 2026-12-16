@@ -179,6 +179,22 @@ class AdminAssistantTest {
         var answer = ask(); assertThat(answer.rows()).hasSize(1);
         assertThat(answer.message()).contains("1 distinct students", "1 recorded absence", "1 completed-lesson marks");
     }
+    @Test void wholeLastWeekQueryDoesNotReadThisWeeksAbsencesEvenWhenTheModelIncludesThem() {
+        var thisMonday = today.with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY));
+        var lastMonday = thisMonday.minusWeeks(1);
+        int offset = Math.toIntExact(java.time.temporal.ChronoUnit.DAYS.between(today, thisMonday));
+        var previousWeek = lesson(offset - 1, 9, ClassroomSession.SessionStatus.COMPLETED);
+        var currentWeek = lesson(offset, 9, ClassroomSession.SessionStatus.COMPLETED);
+        mark(previousWeek, AttendanceRecord.AttendanceStatus.ABSENT);
+        mark(currentWeek, AttendanceRecord.AttendanceStatus.ABSENT);
+        when(planner.plan(any())).thenReturn(plan(Intent.ABSENCES, "", lastMonday, today));
+        for (String question : List.of("上周谁缺勤了？", "上周一共有谁缺勤")) {
+            var answer = assistant.ask(new Question(question, List.of(), null, null), authorization);
+            assertThat(answer.dateFrom()).isEqualTo(lastMonday);
+            assertThat(answer.dateTo()).isEqualTo(thisMonday.minusDays(1));
+            assertThat(answer.rows()).extracting(row -> row.source().id()).containsExactly(previousWeek.getId());
+        }
+    }
     @Test void schedulePreservesCourseDateTeacherRoomAndCancellation() {
         lesson(1,10,ClassroomSession.SessionStatus.CANCELLED);
         when(planner.plan(any())).thenReturn(plan(Intent.SCHEDULE,"",today.plusDays(1),today.plusDays(1)));

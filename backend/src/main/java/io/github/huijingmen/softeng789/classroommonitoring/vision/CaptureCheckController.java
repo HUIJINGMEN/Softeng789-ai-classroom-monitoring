@@ -31,37 +31,40 @@ public class CaptureCheckController {
     @PostMapping(path = "/api/auth/registration-capture-check", consumes = "multipart/form-data")
     public VisionGateway.CaptureCheck registration(@RequestPart MultipartFile image,
             @RequestParam boolean consentGiven, @RequestParam boolean adultConfirmed,
-            @RequestParam String noticeVersion, HttpServletRequest request) {
+            @RequestParam String noticeVersion, @RequestParam(required = false) String expectedPose,
+            HttpServletRequest request) {
         if (!consentGiven || !adultConfirmed || !registration.notice().equals(noticeVersion))
             throw new ResponseStatusException(BAD_REQUEST, "Confirm adult volunteer consent before checking photos, or choose manual attendance.");
-        return check(image, request);
+        return check(image, request, registration.capturePose(expectedPose));
     }
     @PostMapping(path = "/api/vision/students/{id}/capture-check", consumes = "multipart/form-data")
     public VisionGateway.CaptureCheck supervised(@PathVariable UUID id, @RequestPart MultipartFile image,
             @RequestHeader(value = "Authorization", required = false) String token, HttpServletRequest request) {
         UUID teacher = auth.requireTeacher(token); access.requireStudentAccess(teacher, id);
         if (!vision.profile(id).consentActive()) throw new ResponseStatusException(FORBIDDEN, "Active student consent is required.");
-        return check(image, request);
+        return check(image, request, null);
     }
-    @PostMapping(path="/api/auth/students/{id}/registration-capture-check",consumes="multipart/form-data")
-    public VisionGateway.CaptureCheck pending(@PathVariable UUID id,@RequestPart MultipartFile image,
-            @RequestHeader(value="Authorization",required=false) String token,HttpServletRequest request) {
-        auth.requireStudentSelf(token,id);
-        limiter.acquirePending(id,request.getRemoteAddr());
-        return registration.withCapturePermission(id,() -> check(image));
+    @PostMapping(path = "/api/auth/students/{id}/registration-capture-check", consumes = "multipart/form-data")
+    public VisionGateway.CaptureCheck pending(@PathVariable UUID id, @RequestPart MultipartFile image,
+            @RequestParam(required = false) String expectedPose,
+            @RequestHeader(value = "Authorization", required = false) String token, HttpServletRequest request) {
+        auth.requireStudentSelf(token, id);
+        limiter.acquirePending(id, request.getRemoteAddr());
+        return registration.withCapturePermission(id, () -> check(image, registration.capturePose(expectedPose)));
     }
-    private VisionGateway.CaptureCheck check(MultipartFile image, HttpServletRequest request) {
+    private VisionGateway.CaptureCheck check(MultipartFile image, HttpServletRequest request, String pose) {
+        // Use the peer address, never caller-provided forwarding headers.
         limiter.acquire(request.getRemoteAddr());
-        return check(image);
+        return check(image, pose);
     }
-    private VisionGateway.CaptureCheck check(MultipartFile image) {
+    private VisionGateway.CaptureCheck check(MultipartFile image, String pose) {
         gateway.requireEnabled();
         if (image.isEmpty() || image.getSize() > 7L * 1024 * 1024)
             throw new ResponseStatusException(PAYLOAD_TOO_LARGE, "Use a non-empty JPEG or PNG smaller than 7 MB.");
         return VisionGateway.captureResult(vision.infer(() -> {
             byte[] jpeg = images.normaliseToJpeg(image);
             if (jpeg.length > 7 * 1024 * 1024) throw new ResponseStatusException(PAYLOAD_TOO_LARGE, "Normalized photo exceeds 7 MB.");
-            return gateway.checkCapture(jpeg);
+            return pose == null ? gateway.checkCapture(jpeg) : gateway.checkRegistrationCapture(jpeg, pose);
         }));
     }
 }

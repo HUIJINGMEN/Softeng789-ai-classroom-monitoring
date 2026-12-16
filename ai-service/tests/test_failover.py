@@ -6,7 +6,7 @@ from uuid import uuid4
 from app.vision_ai import frame_analysis, provider_selection
 from app.vision_ai.cares.face_provider import VERSION as CARES_VERSION
 from app.vision_ai.cares.tcp_transport import CaresBusy, CaresProtocolError, CaresRejected, CaresUnavailable
-from app.vision_ai.failover import COMBINED_PREFIX, CaresHealth, FailoverFaceProvider, merge_results, split_subject
+from app.vision_ai.cares.failover import COMBINED_PREFIX, CaresHealth, FailoverFaceProvider, merge_results, split_subject
 from app.vision_ai.settings import fallback_provider
 
 LOCAL_VERSION = 'opencv-test-v1'

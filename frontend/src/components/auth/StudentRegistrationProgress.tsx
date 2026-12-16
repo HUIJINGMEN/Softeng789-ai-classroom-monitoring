@@ -1,10 +1,10 @@
 export type RegistrationStep = 1 | 2 | 3 | 4;
 
-const STEPS = ['Account', 'About you', 'Parent or guardian', 'Face photos'] as const;
+export const REGISTRATION_STEPS = ['Account', 'About you', 'Parent or guardian', 'Face photos'] as const;
 
 interface Props {
   readonly currentStep: RegistrationStep;
-  /** Students under 18 take no photos at signup (their guardian decides on face attendance first), so their registration has no face step. */
+  /** Manual attendance has no face step, and nor does a signup under 18: its photos come later, if at all. */
   readonly includeFace?: boolean;
 }
 
@@ -22,7 +22,7 @@ function CheckMark() {
  * Narrow screens keep the tracks and swap the names for a single "Step n of N" caption.
  */
 export default function StudentRegistrationProgress({ currentStep, includeFace = true }: Props) {
-  const steps = includeFace ? STEPS : STEPS.slice(0, -1);
+  const steps = includeFace ? REGISTRATION_STEPS : REGISTRATION_STEPS.slice(0, -1);
   return (
     <nav className="registration-steps" aria-label="Student registration progress">
       <ol className="registration-steps__list">

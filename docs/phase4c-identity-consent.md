@@ -67,8 +67,9 @@ Eligibility ends when:
   revision): a new grant for the new revision is needed;
 - the provider changes in a way the existing notices do not cover.
 
-A minor's consent under an adult notice never counts. The purge job erases templates that are no
-longer eligible, so these changes remove stored templates within a minute.
+A minor's consent under an adult notice never counts. Changing providers or turning off minor
+face attendance blocks use without deleting otherwise authorised templates. The purge job still
+erases expired templates and templates whose age or guardian permission has ended.
 
 ## Student flow
 
@@ -226,7 +227,7 @@ CARES laboratory's retention and deletion of stored photos, and the legal review
 
 | File | Default |
 | --- | --- |
-| `application.yml` | `true`, so the team can test the minor flow |
+| `application.yml` | `false`; explicitly enable for an authorised minor-flow test |
 | `application-production.yml` | `false` until the minor-face legal review is done |
 
 With the flag off, minor consent and guardian requests return 400, and no minor is eligible. Tests
@@ -316,7 +317,7 @@ Claude ran it on 2026-12-12 with real mail, without a camera.
 | Commit | `4538a81` (code as in `940cf32`; the later commit adds only these guides) |
 | Uncommitted changes | None in tracked files |
 | Database | The Phase 4B check database. Flyway applied V14 on first start (13 to 14) |
-| Settings | `CV_PROVIDER=local`; `MINOR_FACE_ENABLED` unset, so the code default `true` applies, except in check 9 |
+| Settings | `CV_PROVIDER=local`; explicitly set `MINOR_FACE_ENABLED=true` for the minor-flow checks, except in check 9 |
 | Mail | Real SMTP to the tester's own mailbox. The tester passed the one guardian consent link to the agent; no other link or token passed through the agent |
 | Browser | The desktop app's built-in browser with size emulation |
 | Sizes | Flows at 1440×1000 and 390×844. Overflow on each changed screen at 1180×820, 820×1180, 440×956, 402×874 and 360×780 as well |
@@ -349,7 +350,8 @@ Passed:
 9. With `MINOR_FACE_ENABLED=false` (restart), the minor's panel says face attendance is not
    available for students under 18 and offers no consent or guardian link, but keeps the
    withdrawal button. The session panel shows the same minor as "No active consent" with Enroll
-   face disabled; the stored consents are unchanged. The stack was then restarted with the default.
+   face disabled; the stored consents and otherwise authorised templates are unchanged. To
+   re-enable this in the test environment, restart with `MINOR_FACE_ENABLED=true`.
 10. Every screen above has no element outside the viewport at all seven sizes.
 
 Not run:

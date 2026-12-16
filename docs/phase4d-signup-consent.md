@@ -5,21 +5,24 @@
 ## Scope and ownership
 
 Phase 4D was rebuilt on Phase 4C (upstream PR #40, `f09b2a0`) as a split task. The earlier 4D build
-predates upstream PR #38 and was ported, not merged.
+predates upstream PR #38 and was ported, not merged. Version 2 (v2) merges upstream PR #41 (`ae473db`:
+the self-hosted vision API and its signup camera) into both parts and follows the sync decisions S1–S4.
 
-| Part | Implementer | Reviewer | Branch |
+| Part | Implementer | Reviewer | Branch (v1 → v2) |
 | --- | --- | --- | --- |
-| Backend and V15 migration | Codex | Claude (code and security review) | `codex-feat/signup-consent` |
-| Frontend | Claude | Codex | `claude-feat/signup-consent` |
-| Integration, UI check, these guides | Claude | Codex | `dojun-feat/signup-consent` |
+| Backend and V15 migration | Codex | Claude (code and security review) | `codex-feat/signup-consent` → `codex-feat/signup-consent-v2` |
+| Frontend | Claude | Codex | `claude-feat/signup-consent` → `claude-feat/signup-consent-v2` |
+| Integration, UI check, these guides | Claude | Codex | `dojun-feat/signup-consent` → `dojun-feat/signup-consent-v2` |
 
 Phase 4D adds:
 
 - acceptance of the terms and privacy notice at signup, by the student and by the main guardian;
-- face enrollment as the signup default, with a separate path for students under 18;
+- a choice of face or manual attendance at signup, with a separate face path for students under 18;
 - capture while the registration is pending, after the guardian's consent;
 - one admin approval that sets the Level, the classes, the guardian check and the photo decision;
-- one guided capture component for every enrollment camera.
+- one camera, from PR #41, for signup and pending capture; teacher-supervised enrollment keeps its own
+  camera and opens it only after a readiness check;
+- in v2, three small action-feedback changes (U1–U3).
 
 The Phase 4C rule still holds: no face processing for a student under 18 without the student's own
 consent, the main guardian's face-data consent and `MINOR_FACE_ENABLED`. Refusing or withdrawing face
@@ -29,10 +32,11 @@ processing always leaves manual attendance with the same class access.
 
 | | Decision |
 | --- | --- |
-| E1 | Built on the PR #40 head, `f09b2a0`. Review fixes to #40 are merged forward. |
-| E2 | Face enrollment is the signup default. An adult who signs up alone must consent and submit seven photos; the form says that a student who does not want face recognition asks the school, which creates the account with manual attendance. Claiming a school-created account may choose manual attendance. |
-| E3 | With `MINOR_FACE_ENABLED` off (production until the legal review), a minor signs up with manual attendance. After approval, once the flag is on, the student can opt in through the Phase 4C consent panel. |
-| E4 | Guided automatic capture runs with the `local` provider only. With CARES, capture stays manual with pose prompts until the teammate explains why the guide was turned off there. |
+| E1 | Built on the PR #40 head, `f09b2a0`. Review fixes to #40 are merged forward. v2 merges PR #41 (`ae473db`) as a merge commit. |
+| S1 | Every self-signup and claim, adult or minor, may choose manual attendance without photos. This replaces E2, under which a new adult had to choose face. |
+| S2 | `MINOR_FACE_ENABLED` defaults to `false`, as PR #41 set it, and stays off in production until the legal review. With it off a minor signs up with manual attendance and can opt in after approval through the Phase 4C consent panel once the flag is on. This replaces E3's local default of `true`. |
+| S3 | The PR #41 camera is the base for signup and pending capture. This replaces E4, under which only the `local` provider had a guide. See "Guided capture". |
+| S4 | OpenVINO is for adults only. Under OpenVINO a minor gets no face consent request, capture, photo submission or face approval, even with the flag on. The signup and the guardian's signup permission continue. |
 | M2 | Email attestation (`EMAIL_ATTESTATION`) is enough as the guardian check, also for a minor's face photos. Kept for the prototype; to be confirmed again before release. |
 | Contract 10 | A pending minor may correct the main guardian's details without losing face consent until that guardian acts. See "Correcting the main guardian". |
 
@@ -40,7 +44,8 @@ processing always leaves manual attendance with the same class access.
 
 `GET /api/auth/registration-options` adds `termsVersion` (`terms-v1`), `privacyVersion`
 (`privacy-v1`), `minorFaceEnabled` and `minorNoticeVersion` (the Phase 4C minor notice for the
-current provider).
+current provider). Since PR #41, `provider` can also be `openvino`. "Minor face available" below means
+the flag is on, the provider is `local` or CARES and face registration is configured.
 
 Every self-signup and claim must accept the current terms and privacy notice. The request must not
 contain `level` or `classOfferingIds`; the Level stays unset until approval, and a claim keeps the
@@ -48,15 +53,16 @@ school's Level and classes. A request without `attendanceMode` is refused.
 
 | Student | `attendanceMode` | Consent and photos |
 | --- | --- | --- |
-| Adult, new self-signup | `FACE` | Own consent, `adultConfirmed=true`, current adult notice, seven photos. `MANUAL` is refused with the E2 message |
-| Minor, new self-signup, flag on | `FACE_LATER` | Own consent under the current minor notice, `adultConfirmed=false`, no photos |
-| Minor, new self-signup, flag off | `MANUAL` | No consent, no photos. The face step says face attendance is not yet available for students under 18 |
-| Claim of a school-created account | `FACE` or `MANUAL` (adult); `MANUAL` or, with the flag on, `FACE_LATER` (minor) | As above |
+| Adult, new self-signup or claim | `FACE` or `MANUAL` | `FACE` (offered while face registration is available): own consent, `adultConfirmed=true`, current adult notice, seven photos. `MANUAL`: no face consent, no photos |
+| Minor, new self-signup or claim, minor face available | `FACE_LATER` or `MANUAL` | `FACE_LATER`: own consent under the current minor notice, `adultConfirmed=false`, no photos |
+| Minor, minor face not available (flag off, OpenVINO, or face not configured) | `MANUAL` | No consent, no photos. The form says face attendance is not available for students under 18 right now |
+
+The face step links to manual attendance ("Prefer not to use face photos?" and the camera's "Use manual
+attendance"), so a student can switch without leaving the form.
 
 `POST /api/auth/account-links/inspect` returns `existingAccount` for a valid `STUDENT_REGISTRATION`
-link: `true` when the link belongs to a school-created account, `false` for a new email. The form
-offers manual attendance only when it is `true`. The server checks the account link again at
-registration.
+link: `true` when the link belongs to a school-created account, `false` for a new email. Since S1 the
+form offers manual attendance either way. The server checks the account link again at registration.
 
 ## Guardian visit
 
@@ -66,8 +72,8 @@ student asks for it. One visit records:
 - that the visitor is the parent or legal guardian (`guardianAttested`);
 - signup permission under `guardian-signup-v1`;
 - acceptance of the current terms and privacy notice;
-- when face consent is offered (`faceConsentOffered`: a minor on `FACE_LATER`, flag on, own consent
-  not withdrawn), a required yes or no under the Phase 4C guardian notice for the current provider
+- when face consent is offered (`faceConsentOffered`: a minor on `FACE_LATER`, minor face available,
+  own consent not withdrawn), a required yes or no under the Phase 4C guardian notice for the current provider
   (`guardianFaceNoticeVersion`).
 
 A yes appends a Phase 4C `GuardianFaceConsent` grant (`GUARDIAN_VERIFICATION_LINK`) for the current
@@ -90,15 +96,23 @@ pending page ("Email my main guardian about face attendance").
 | `PHOTOS_PENDING` | Seven photos wait for the school's check |
 | `PHOTOS_EXPIRED` | The photos (an adult's or a minor's) expired before the check |
 
-For a minor, `captureAllowed` needs: pending, flag on, own consent not withdrawn, the main guardian's
+For a minor, `captureAllowed` needs: pending, minor face available, own consent not withdrawn, the main guardian's
 verified email, signup permission and attestation for the current revision, and an open Phase 4C grant
 for that revision under the current provider's guardian notice. The relationship is confirmed later,
 at approval. With those conditions a minor may also replace photos that are still waiting, or capture
 again after they expire. An adult may capture again only after the photos expire.
 
-The student captures on the pending page:
+When the face path can no longer finish (a minor while minor face is not available, or an adult while
+face registration is off), the pending page says so, hides the capture button and points to manual
+attendance. It never asks the student to wait for it. For a minor it says whether the main guardian's signup
+permission is still needed: a guardian who has not verified yet gives it through "Send main guardian verification",
+and a verified guardian is not offered another email, which the server refuses on a closed path.
 
-- `POST .../registration-capture-check`: one `image`, the same per-photo check as signup.
+The student captures on the pending page with the signup camera:
+
+- `POST .../registration-capture-check`: one `image`, the same per-photo check as signup (under
+  OpenVINO it also checks the expected pose). The pending check never sends the public signup's
+  `adultConfirmed`.
 - `POST .../registration-captures`: `metadata`, seven `images` (7 MiB in total), `consentGiven=true`,
   the current notice, and `adultConfirmed=true` for an adult. Poses run `front, slight_left, left,
   slight_right, right, chin_up, chin_down`.
@@ -109,8 +123,21 @@ The student captures on the pending page:
   student, 30 per IP and 120 in total. Counted in memory per server instance. Over a limit the server
   returns 429 problem+json, `Too many photo requests. Wait and try again.`, without `Retry-After`.
 
+On the pending page:
+
+- 413 or 429 on the submission: the seven photos stay, the server's message is shown and nothing is
+  sent again on its own.
+- 422 naming a photo (`Capture N of 7 …`): only that photo is reopened, with the server's detail.
+- 409 on the submission: the registration changed. The page reads the status again and closes the camera
+  when capture is no longer allowed.
+- 401, 403 or 409 on a per-photo check: the permission may be gone, so the camera closes at once and the page
+  reads the status again. Still allowed reopens it with the photos already taken; a refusal or a failed read
+  clears the consent tick and the photos, and a late check answer is ignored.
+- Any other failed per-photo check, including 429 and 503, stops automatic capture until the student
+  resumes it.
+
 "Use manual attendance" (`PUT .../registration-attendance/manual`) ends the signup-time consent and
-deletes the waiting photos.
+deletes the waiting photos. In v2 a confirmation comes first (U3).
 
 ## Correcting the main guardian
 
@@ -137,7 +164,8 @@ the registration again and closes an open camera when capture is no longer allow
 status closes it as soon as the status arrives, even if the profile read is slow or fails. Capture can start only from the latest read: while it
 loads the page says "Checking your registration…", and when it fails the page shows the error and "Try
 again", and face photos stay off until a read succeeds. Asking for the
-guardian email reports "Email requested", because the server only accepts the request (202).
+guardian email reports "Verification email requested. Ask your guardian to check their inbox and spam
+folder.", because the server only accepts the request (202).
 
 ## Withdrawal
 
@@ -149,8 +177,11 @@ back.
 ## One-step approval
 
 The admin queue (`GET /api/admin/students/pending`) adds `faceSetup` and `guardianCheck {required,
-currentStep: DETAILS_REQUIRED | EMAIL_PENDING | SIGNUP_PERMISSION_PENDING | READY}` and drops
-`requestedClasses`. `GET /api/admin/students/{id}/registration-face` adds `photoRevision`.
+currentStep: DETAILS_REQUIRED | EMAIL_PENDING | SIGNUP_PERMISSION_PENDING | READY}` and keeps
+upstream's `requestedClasses`: the course codes of the student's pending class requests, empty when there are none.
+Each queue row shows them as "Requested classes" (nothing when there are none), the approval dialog shows them
+(or "none"), and the queue search matches them, but the administrator still picks the actual classes, sent as
+`classOfferingIds`; they are never filled in from the request. `GET /api/admin/students/{id}/registration-face` adds `photoRevision`.
 
 `POST /api/admin/students/{id}/approve`:
 
@@ -173,10 +204,18 @@ currentStep: DETAILS_REQUIRED | EMAIL_PENDING | SIGNUP_PERMISSION_PENDING | READ
 The approval form loads the student's current Level and classes (a claim keeps the school's) and blocks
 approval until they and the open classes have loaded. The admin's confirmation tick is tied to the
 chosen Level, classes, guardian method, photo decision and photo revision; changing any of them clears
-it. The queue ignores a refresh that started before an approval or rejection. A pending photo set
+it, even a change back to the ticked values. The queue ignores a refresh that started before an approval or rejection. A pending photo set
 without all seven photos, or a face row state the form does not know, reads as "Face setup needs
 checking": approval stays blocked and "Reload photos" is offered, so photos nobody checked are never
-deleted by a manual approval.
+deleted by a manual approval. A fast double click or Enter sends one approval or rejection, and a toast
+confirms the decision after the review closes (U1, U2). A failed rejection shows its reason inside the
+reject dialog; closing it or opening another student's clears it.
+
+The queue also reads `registration-options` once. A minor's face step that waits for consent or photos while
+students under 18 cannot use face attendance, or expired photos while face registration is off, reads as "Face
+attendance unavailable", and the dialog says approval uses manual attendance. Photos already sent can still be
+decided. Until the options load, the queue keeps the ordinary wording, which no longer says "waiting" ("No guardian
+face consent yet").
 
 ## Approval notice
 
@@ -187,19 +226,52 @@ retried. Contacts are never logged.
 
 ## Guided capture
 
-Signup, a claim, pending capture and teacher-supervised enrollment share one capture component
-(`RegistrationCamera`):
+Signup, a claim and pending capture share the PR #41 camera (`RegistrationCamera`). The pending page
+passes its own check path and none of the public signup's consent fields.
 
-- With the `local` provider, the in-browser guide captures after a one-second hold in the right pose.
-  After a rejected photo it waits two seconds before trying again. If the guide fails, "Retry
-  automatic capture" and "Capture photo" remain.
-- With CARES, the guide is off: pose prompts and "Capture photo".
-- "Retake N", "Cancel retake" and "Retake all" work as before. Sound is off until turned on.
-- The server checks every photo either way. The guide does not verify liveness.
+- OpenVINO (adults only): capture is automatic and the server also checks each photo's pose. A
+  correctable rejection (blur, lighting, pose and similar) is tried again after a pause, with a direction
+  hint for the pose. A failed request stops automatic capture until "Resume auto capture". There is no
+  manual shutter.
+- `local`: "Start auto capture" runs the in-browser guide; "Capture photo" is there whenever automatic
+  capture is not running.
+- CARES: pose prompts and "Capture photo"; no automatic capture.
+- Per-photo retakes, "Cancel retake" and "Retake all photos" work with every provider. A final
+  submission that names a photo (`Capture N of 7 …`, 422) reopens only that photo.
+- The camera's "Use manual attendance" switches the signup form to manual attendance; on the pending page
+  it opens the U3 confirmation.
+- The server checks every photo either way. No guide verifies liveness.
 
-Teacher-supervised enrollment reads the student's face status when it opens and starts the camera only
-when face attendance is enabled and the student's consent is active. If the check fails, it offers "Try
-again" and "Close enrollment".
+Teacher-supervised enrollment keeps the PR #41 camera and API (`POST
+/api/vision/students/{id}/capture-check`, unchanged). Before the camera opens it reads the student's face
+profile again (`enrollmentReadiness`: face attendance enabled and consent active). A profile that is not
+ready gets the reason and no camera; a failed read offers only "Try again" and "Close enrollment". It
+asks for no signup adult confirmation and forces no pose check.
+
+## Action feedback (v2)
+
+v2 adds these three changes and nothing more; other convenience work moves to Phase 4E.
+
+- U1, results: an action whose result is easy to miss says so after the request ends, in a status line
+  beside the button or in the page's toast, and only once. The profile editor shows "Profile saved."
+  beside Save and email results beside the email buttons. An email request says "Verification email
+  requested. Ask your guardian to check their inbox and spam folder." ("Check your inbox and spam folder."
+  for the student's own email): the server only accepts it (202), so the page never says it was
+  delivered. The admin guardian review says "Relationship check recorded.", and approve or reject shows a
+  toast after the review closes. Failures keep their reason and a way to try again. Signup, the guardian
+  visit and assisted activation already change the screen or confirm, so they get nothing new.
+- U2, progress and single requests: the pressed button says what is happening ("Saving…", "Requesting
+  email…", "Submitting securely…", "Switching…", "Approving…", "Rejecting…"), and a guard sends one
+  request however fast the button or Enter is pressed. Only the same action and conflicting ones are
+  locked: the pending guardian email and the manual switch do not lock each other. After a failure or a
+  timeout the action can be tried again. Server checks are unchanged.
+- U3, manual switch confirmation: on the pending page, "Use manual attendance" (or the camera's link)
+  opens "Switch to manual attendance?" before the existing PUT. It says the signup face consent ends. It
+  says the waiting ClassLens photos are deleted only when photos are waiting ("Remove photos and switch"),
+  and then adds that copies the CARES laboratory service may keep are not deleted from here. Cancel, Esc
+  and the close button send nothing; confirm sends one request. A failure keeps the dialog open with the
+  reason and is never shown as done. The first signup's manual choice and the other withdrawal paths get
+  no such dialog.
 
 ## Policy texts
 
@@ -224,17 +296,27 @@ legacy-webcam overlay the same migration is V16.
 ## Known limits
 
 - M2: email attestation alone can enable a minor's face photos. Confirm again before release.
-- `MINOR_FACE_ENABLED` is `true` in `application.yml` and `false` in `application-production.yml`
-  until the minor-face legal review.
+- `MINOR_FACE_ENABLED` is `false` in `application.yml` and `application-production.yml` (S2) until the
+  minor-face legal review. Turn it on only for a local or test stack.
 - The policy texts are drafts.
 - With CARES, photos stored on the laboratory server are not deleted by withdrawal.
 - The legacy face-enrollment endpoints remain outside these rules (Phase 4C known limit).
-- The guide is off under CARES (E4).
+- CARES has no automatic capture (S3).
 - Capture limits are per server instance.
 - `VisionServiceTest.historyIsBoundedAndInvalidChangesDoNotLeaveEvents` can fail when two records share
   a time; its fix (`62db647`) is not in this branch.
 
 ## Validation
+
+v2 frontend, `claude-feat/signup-consent-v2` at `396ca98` (the last code commit before this record):
+
+| Check | Result |
+| --- | --- |
+| `cd frontend && npm test` | Passed: 643 run, 0 failed, including the module boundary check |
+| `cd frontend && npm run build`, `npx tsc --noEmit` | Passed |
+| Backend, AI service and script tests | Recorded by Codex's v2 handoff and by the v2 integration check |
+
+v1, before PR #41:
 
 | Check | Result |
 | --- | --- |
@@ -247,6 +329,9 @@ legacy-webcam overlay the same migration is V16.
 | PostgreSQL schema harness, including `SignupConsentPostgresTest` | Not run here: needs Docker (Ubuntu CI) |
 
 ## Integration check
+
+This is the v1 record. The v2 check runs on `dojun-feat/signup-consent-v2` after the cross-review and is
+recorded here then.
 
 Run on 2026-12-14 in the main checkout on `dojun-feat/signup-consent`. The stack ran the code of `7d0fe47`
 (Codex `6ea422e` + Claude `0620a75`); `cddb6fe` adds only the test fix `82fddf8`. Database

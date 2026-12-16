@@ -1,5 +1,5 @@
 export { default as PolicyDialog, PolicySections } from './PolicyDialog';
 export {
-  POLICY_PLACEHOLDERS, SCHOOL_ACCOUNT_ALTERNATIVE, faceProvider, faceProviderFromNotice, policyDocument,
+  MANUAL_ATTENDANCE_CHOICE, POLICY_PLACEHOLDERS, faceProvider, faceProviderFromNotice, policyDocument,
   type FaceProvider, type PolicyDocument, type PolicyKind,
 } from './policyContent';

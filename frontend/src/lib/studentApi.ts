@@ -63,6 +63,8 @@ export interface PendingStudentApiResponse {
   studentNumber: string | null;
   universityEmail: string;
   fullName: string;
+  /** Course codes requested at signup, empty when none. The administrator still chooses the actual classes at approval. */
+  requestedClasses?: string[];
   faceEnrollmentStatus: FaceEnrollmentStatus;
   consentGiven: boolean;
   createdAt: string;

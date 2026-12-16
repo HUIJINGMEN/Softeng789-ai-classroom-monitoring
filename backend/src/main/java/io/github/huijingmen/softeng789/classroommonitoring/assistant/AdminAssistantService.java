@@ -49,8 +49,9 @@ public class AdminAssistantService {
         var context = question.context();
         var hint = context == null ? null : new PlannerContext(context.intent(), context.studentName(), context.dateFrom(), context.dateTo(), context.courseQuery());
         // Inference must not hold a database connection or a transaction open.
-        return AssistantPlanPolicy.apply(question, planner.plan(new PlannerRequest(question.message(), LocalDate.now(ZONE),
-                question.history() == null ? List.of() : question.history(), hint)));
+        var today = LocalDate.now(ZONE);
+        return AssistantPlanPolicy.apply(question, planner.plan(new PlannerRequest(question.message(), today,
+                question.history() == null ? List.of() : question.history(), hint)), today);
     }
     private void validate(Plan plan) {
         if (plan.dateTo().isBefore(plan.dateFrom()) || ChronoUnit.DAYS.between(plan.dateFrom(), plan.dateTo()) > 30)

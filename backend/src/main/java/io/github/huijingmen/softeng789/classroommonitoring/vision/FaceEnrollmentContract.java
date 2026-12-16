@@ -3,7 +3,7 @@ package io.github.huijingmen.softeng789.classroommonitoring.vision;
 import tools.jackson.databind.JsonNode;
 
 /**
- * Encrypted profile payloads hold legacy vectors, an opaque laboratory reference, or both
+ * Encrypted profile payloads hold versioned local vectors, an opaque laboratory reference, or both
  * ({@code {"cares": reference, "local": vectors}}) when the local backup is enabled.
  */
 final class FaceEnrollmentContract {
@@ -18,8 +18,8 @@ final class FaceEnrollmentContract {
         if (VisionProviderPolicy.CARES_VERSION.equals(version)) return laboratoryReference(payload);
         if (VisionProviderPolicy.isCombined(version))
             return payload.isObject() && payload.size() == 2
-                    && laboratoryReference(payload.path("cares")) && localTemplates(payload.path("local"));
-        return localTemplates(payload);
+                    && laboratoryReference(payload.path("cares")) && vectors(payload.path("local"), 128);
+        return vectors(payload, VisionProviderPolicy.OPENVINO_VERSION.equals(version) ? 256 : 128);
     }
 
     private static boolean laboratoryReference(JsonNode payload) {
@@ -29,10 +29,10 @@ final class FaceEnrollmentContract {
                 && payload.path("subjectId").asText().matches("classlens_[0-9a-f]{32}");
     }
 
-    private static boolean localTemplates(JsonNode payload) {
+    private static boolean vectors(JsonNode payload, int dimensions) {
         if (!payload.isArray() || payload.size() != 7) return false;
         for (JsonNode vector : payload) {
-            if (!vector.isArray() || vector.size() != 128) return false;
+            if (!vector.isArray() || vector.size() != dimensions) return false;
             double norm = 0;
             for (JsonNode number : vector) {
                 if (!number.isNumber() || !Double.isFinite(number.asDouble())) return false;

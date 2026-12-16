@@ -296,10 +296,11 @@ function editorHarness({ request } = {}) {
     '../../lib/workflowCapabilities': { useWorkflowCapabilities: () => ({ capabilities: { accountEmail: true } }) },
     '../../lib/studentApi': { getRegistrationAttendance() { throw Error('Unexpected API call'); } },
   });
-  // State order: saved, draft, error, message, busy, reload, policyAccepted, faceSetup, faceLossAckFor.
+  // State order: saved, draft, error, message, busy, reload, policyAccepted, faceSetup, faceLossAckFor, action, outcomeFor.
   const render = (saved, pending, draftValue = api.profileDraft(saved), policyAccepted = false, extra = {}) => {
-    values.splice(0, values.length, saved, draftValue, '', '', false, 0, policyAccepted,
-      'faceSetup' in extra ? extra.faceSetup : (pending ? 'UNKNOWN' : null), extra.faceLossAckFor ?? null);
+    values.splice(0, values.length, saved, draftValue, extra.error ?? '', extra.message ?? '', !!extra.action, 0, policyAccepted,
+      'faceSetup' in extra ? extra.faceSetup : (pending ? 'UNKNOWN' : null), extra.faceLossAckFor ?? null, extra.action ?? null,
+      extra.outcomeFor ?? null);
     cursor = 0; sets.length = 0;
     return editor.default({ pending, onSaved: extra.onSaved });
   };
@@ -561,16 +562,17 @@ test('removing guardian 2 of 3 saves without the contact policy, and guardian 3 
   assert.equal('contactPolicyAccepted' in calls[0], false);
 });
 
-function guardianReviewHarness(profile, confirmed) {
-  const calls = [];
-  const values = [profile, '', confirmed, 'ENROLMENT_RECORD', false, 0]; let cursor = 0;
-  const react = { ...require('react'), useState: initial => [cursor < values.length ? values[cursor++] : initial, () => {}],
+function guardianReviewHarness(profile, confirmed, notice = '') {
+  const calls = []; const sets = [];
+  const values = [profile, '', confirmed, 'ENROLMENT_RECORD', false, 0, notice]; let cursor = 0;
+  const react = { ...require('react'), useState: initial => { const index = cursor++;
+    return [index < values.length ? values[index] : initial, next => sets.push([index, next])]; },
     useRef: initial => ({ current: initial }), useEffect() {} };
   const profileApi = { ...api, confirmGuardianRelationship: async (...args) => { calls.push(args); return profile; },
     getSignupReview() { throw Error('Unexpected load'); } };
   const Review = load('GuardianReview.tsx', { react, 'react/jsx-runtime': jsx, './profileApi': profileApi,
     '../../components/Modal': 'Modal', '../../lib/apiClient': { apiMessage: String } }).default;
-  return { view: Review({ studentId: 'student-1', onClose() {} }), calls };
+  return { view: Review({ studentId: 'student-1', onClose() {} }), calls, sets };
 }
 
 test('the admin confirms a minor’s main guardian only after the guardian verified and gave permission', async () => {
@@ -587,11 +589,15 @@ test('the admin confirms a minor’s main guardian only after the guardian verif
   button.props.onClick();
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(ready.calls, [['student-1', 'rev-1', 'ENROLMENT_RECORD']]);
+  assert.deepEqual(ready.sets.filter(([index]) => index === 6).map(([, value]) => value), ['', 'Relationship check recorded.'],
+    'the result is announced only after the request ends');
+  const recorded = guardianReviewHarness(selfProfile({ guardians: [verifiedMain] }), false, 'Relationship check recorded.');
+  assert.ok(nodes(recorded.view).some(node => node.props?.role === 'status' && node.props.children === 'Relationship check recorded.'));
   const adult = guardianReviewHarness(selfProfile({ dateOfBirth: '2000-01-01', studentNumber: '261208001' }), false);
   assert.ok(text(adult.view).includes('Adult: guardian checks are not required for approval.'));
 });
 
-function reviewHarness(student, faceReview, studentLookup = async () => ({ level: 'UNSET', courseOfferingIds: [] })) {
+function reviewHarness(student, faceReview, studentLookup = async () => ({ level: 'UNSET', courseOfferingIds: [] }), extra = {}) {
   const state = []; let cursor = 0; const effects = new Map(); const approvals = [];
   const react = { ...require('react'),
     useState(initial) { const index = cursor++; if (!(index in state)) state[index] = typeof initial === 'function' ? initial() : initial;
@@ -606,7 +612,7 @@ function reviewHarness(student, faceReview, studentLookup = async () => ({ level
     '../../lib/classAdminApi': { listActiveClasses: async () => [{ id: 'c1', courseCode: 'ENG101', offeringCode: 'A', academicTerm: '2027 T1' }] },
     '../../lib/studentApi': { getRegistrationFaceReview: async () => faceReview, getStudent: (...args) => studentLookup(...args) },
   }).default;
-  const render = () => { cursor = 0; return Review({ student, busy: false, error: '', onClose() {}, onApprove: value => approvals.push(value) }); };
+  const render = () => { cursor = 0; return Review({ student, busy: false, error: '', onClose() {}, onApprove: value => approvals.push(value), ...extra }); };
   return { render, approvals };
 }
 const footerIssue = view => nodes(view.props.footer).find(node => node.props?.className === 'registration-approval__issue');
@@ -637,6 +643,18 @@ test('the approval dialog waits for photos and classes, then sends one request w
     guardianConfirmation: 'EMAIL_ATTESTATION', facePhotosApproved: true, photoRevision: 'rev-7' }]);
 });
 
+test('the approval dialog shows the course codes the student requested, or says there were none', async () => {
+  const student = { id: 'student', fullName: 'Adult', studentNumber: null, universityEmail: 'adult@example.test',
+    attendanceMode: 'MANUAL', faceSetup: 'NONE', guardianCheck: { required: false, currentStep: 'READY' } };
+  const empty = { attendanceMode: 'MANUAL', state: 'NONE', expiresAt: null, photos: [] };
+  const requested = reviewHarness({ ...student, requestedClasses: ['ENG101', 'MATH120'] }, empty);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(text(requested.render()).includes('Requested classes: ENG101, MATH120'));
+  const none = reviewHarness(student, empty);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(text(none.render()).includes('Requested classes: none'));
+});
+
 test('a guardian step still pending keeps the dialog closed to approval whatever is chosen', async () => {
   const student = { id: 'student', fullName: 'Minor', studentNumber: null, universityEmail: 'minor@example.test',
     attendanceMode: 'MANUAL', faceSetup: 'NONE', guardianCheck: { required: true, currentStep: 'SIGNUP_PERMISSION_PENDING' } };
@@ -650,6 +668,41 @@ test('a guardian step still pending keeps the dialog closed to approval whatever
 const settleOnce = () => new Promise(resolve => setImmediate(resolve));
 const confirmBox = view => nodes(nodes(view).find(node => node.props?.className === 'registration-approval__confirm'))
   .find(node => node.type === 'input');
+
+test('changing an approval choice clears the confirmation, even when it is changed back', async () => {
+  const student = { id: 'student', fullName: 'Adult', studentNumber: null, universityEmail: 'adult@example.test',
+    attendanceMode: 'MANUAL', faceSetup: 'NONE', guardianCheck: { required: false, currentStep: 'READY' } };
+  const h = reviewHarness(student, { attendanceMode: 'MANUAL', state: 'NONE', expiresAt: null, photos: [] });
+  h.render(); await settleOnce(); h.render();
+  const level = value => nodes(h.render()).find(node => node.type === 'select').props.onChange({ target: { value } });
+  const toggle = (id, on) => nodes(h.render()).find(node => node.props?.onToggle).props.onToggle(id, on);
+  const tick = () => confirmBox(h.render()).props.onChange({ target: { checked: true } });
+  level('LEVEL_2'); toggle('c1', true); tick();
+  assert.equal(approveButton(h.render()).props.disabled, false);
+  level('LEVEL_3'); level('LEVEL_2');
+  assert.equal(confirmBox(h.render()).props.checked, false, 'a level changed back needs a new tick');
+  assert.equal(approveButton(h.render()).props.disabled, true);
+  tick(); toggle('c1', false); toggle('c1', true);
+  assert.equal(confirmBox(h.render()).props.checked, false, 'a class removed and added again needs a new tick');
+});
+
+test('the approval dialog says a closed face path is approved with manual attendance', async () => {
+  const student = { id: 'student', fullName: 'Minor', studentNumber: null, universityEmail: 'minor@example.test',
+    attendanceMode: 'FACE_LATER', faceSetup: 'AWAITING_GUARDIAN', guardianCheck: { required: true, currentStep: 'READY' } };
+  const review = { attendanceMode: 'FACE_LATER', state: 'PENDING', expiresAt: null, photos: [] };
+  const closed = reviewHarness(student, review, undefined, { faceOptions: { ...QUEUE_OPTIONS, minorFaceEnabled: false } });
+  // The photo section is a child component; render it from the props the dialog gives it.
+  const photoSection = tree => { const node = nodes(tree).find(item => item.props?.onDecision); return text(node.type(node.props)); };
+  closed.render(); await settleOnce();
+  let view = closed.render();
+  assert.ok(text(view).includes('Face attendance unavailable'));
+  assert.ok(photoSection(view).includes('no photos can be taken for this registration now'));
+  assert.ok(!photoSection(view).includes('or wait for the student'));
+  const unknown = reviewHarness(student, review);
+  unknown.render(); await settleOnce();
+  view = unknown.render();
+  assert.ok(photoSection(view).includes('or wait for the student'), 'unknown settings keep the ordinary wording');
+});
 
 test('a failed student lookup blocks approval until a reload succeeds, instead of approving with no classes', async () => {
   const student = { id: 'student', fullName: 'Claimed', studentNumber: '261208001', universityEmail: 'claimed@example.test',
@@ -713,8 +766,9 @@ test('changing level, classes, guardian check or photo decision after confirming
   }
 });
 
+const QUEUE_OPTIONS = { faceEnabled: true, noticeVersion: 'adult-v1', minorFaceEnabled: true, minorNoticeVersion: 'minor-v1', provider: 'local' };
 function queueHarness(responses, actions = {}) {
-  const state = [], effects = new Map(); let cursor = 0, tree; const list = [];
+  const state = [], effects = new Map(); let cursor = 0, tree; const list = []; const toasts = [];
   const react = { ...require('react'),
     useState(initial) { const index = cursor++; if (!(index in state)) state[index] = typeof initial === 'function' ? initial() : initial;
       return [state[index], next => { state[index] = typeof next === 'function' ? next(state[index]) : next; }]; },
@@ -725,21 +779,22 @@ function queueHarness(responses, actions = {}) {
   const mocks = { react, 'react/jsx-runtime': jsx,
     '../features/student-signup': { GuardianReview: 'GuardianReview', AdminGuardianWithdrawal: 'AdminGuardianWithdrawal',
       studentIdLabel: model.studentIdLabel, ...consent },
-    '../lib/apiClient': { apiMessage: String },
+    '../lib/apiClient': { apiMessage: String, request: async () => actions.options ?? QUEUE_OPTIONS },
     '../lib/format': { avatarTone: () => '', formatDateTime: () => '' },
     '../lib/studentApi': { listPendingStudents: () => { const next = responses[list.length]; list.push(next); return next; },
       approveStudent: actions.approve ?? (async () => {}), rejectStudent: actions.reject ?? (async () => {}) },
     '../lib/table': { sortRows: rows => rows, useSort: () => ({ sort: {}, toggle() {} }),
       usePagination: rows => ({ rows, pageCount: 1 }) },
     '../components/icons': { IconUserPlus: 'Icon' },
+    '../hooks/useToast': { useToast: () => ({ toast: toasts.at(-1) ?? '', showToast: message => toasts.push(message) }) },
   };
-  for (const name of ['Modal', 'Pager', 'PersonAvatar', 'SearchField', 'SelectMenu', 'SortableHeader', 'auth/RegistrationReview'])
+  for (const name of ['Modal', 'Pager', 'PersonAvatar', 'SearchField', 'SelectMenu', 'SortableHeader', 'Toast', 'auth/RegistrationReview'])
     mocks['../components/' + name] = name;
   const Page = load('../../pages/AdminRegistrations.tsx', mocks).default;
   const render = () => { cursor = 0; tree = Page(); return tree; };
   const rows = () => nodes(tree).filter(node => node.type === 'tr' && node.props.className).map(node => node.key);
   const button = label => nodes(tree).find(node => node.type === 'button' && [node.props.children].flat().join('') === label);
-  return { render, rows, button, requests: () => list.length };
+  return { render, rows, button, requests: () => list.length, toasts };
 }
 function deferred() { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; }
 const queueRow = id => ({ id, fullName: id, studentNumber: null, universityEmail: id + '@example.test', attendanceMode: 'MANUAL',
@@ -775,6 +830,38 @@ test('a queue load that started before a rejection cannot bring the rejected stu
   assert.deepEqual(h.rows(), ['b']);
 });
 
+test('a failed rejection shows its reason inside the dialog, and closing it or choosing another student clears it', async () => {
+  const h = queueHarness([Promise.resolve([queueRow('a'), queueRow('b')])], { reject: async () => { throw new Error('Rejection failed.'); } });
+  h.render(); await settleOnce(); h.render();
+  const open = id => nodes(h.render()).find(node => node.props?.['aria-label'] === `Reject ${id}'s registration`).props.onClick();
+  const modal = () => nodes(h.render()).find(node => node.type === 'Modal');
+  const alerts = () => nodes(modal()).filter(node => node.props?.role === 'alert').map(node => text(node));
+  const reject = async () => { nodes(modal().props.footer).find(node => node.props.className === 'btn btn--danger').props.onClick(); await settleOnce(); };
+  open('a'); await reject();
+  assert.ok(alerts().some(value => value.includes('Rejection failed.')), 'the reason is in the open dialog');
+  assert.equal(nodes(h.render()).some(node => node.props?.className === 'notice notice--warn'), false, 'not only behind it');
+  assert.deepEqual(h.toasts, [], 'no success toast');
+  nodes(modal().props.footer).find(node => node.type === 'button' && node.props.children === 'Cancel').props.onClick();
+  open('a'); assert.deepEqual(alerts(), [], 'Cancel clears it');
+  await reject(); modal().props.onClose();
+  open('b'); assert.deepEqual(alerts(), [], 'another student starts clean');
+});
+
+test('the queue reads the face settings once and shows a closed face path as manual approval', async () => {
+  const minor = { ...queueRow('minor'), attendanceMode: 'FACE_LATER', faceSetup: 'AWAITING_GUARDIAN',
+    guardianCheck: { required: true, currentStep: 'READY' } };
+  const h = queueHarness([Promise.resolve([minor])], { options: { ...QUEUE_OPTIONS, minorFaceEnabled: false } });
+  h.render(); await settleOnce();
+  const view = h.render();
+  const row = nodes(view).find(node => node.type === 'tr' && node.props.className);
+  assert.ok(text(row).includes('Face attendance unavailable'));
+  assert.ok(text(row).includes('approve with manual attendance'));
+  assert.ok(!text(row).includes('or wait'));
+  nodes(view).find(node => node.props?.['aria-label'] === "Approve minor's registration").props.onClick();
+  const review = nodes(h.render()).find(node => node.type === 'auth/RegistrationReview');
+  assert.equal(review.props.faceOptions.minorFaceEnabled, false, 'the dialog gets the same settings');
+});
+
 function renderQueue(pending, query = '') {
   let stateIndex = 0;
   const react = { ...require('react'), useState(initial) {
@@ -793,8 +880,9 @@ function renderQueue(pending, query = '') {
     '../lib/table': { sortRows: rows => rows, useSort: () => ({ sort: {}, toggle() {} }),
       usePagination: rows => ({ rows, pageCount: 1 }) },
     '../components/icons': { IconUserPlus: 'Icon' },
+    '../hooks/useToast': { useToast: () => ({ toast: '', showToast() {} }) },
   };
-  for (const name of ['Modal', 'Pager', 'PersonAvatar', 'SearchField', 'SelectMenu', 'SortableHeader', 'auth/RegistrationReview'])
+  for (const name of ['Modal', 'Pager', 'PersonAvatar', 'SearchField', 'SelectMenu', 'SortableHeader', 'Toast', 'auth/RegistrationReview'])
     mocks['../components/' + name] = name;
   return load('../../pages/AdminRegistrations.tsx', mocks).default();
 }
@@ -815,20 +903,29 @@ test('admin queue counts ready rows from the server summary and shows "Issued on
   assert.ok(text(rows[0]).includes('Issued on approval'));
   assert.equal(rows[1].props.className, 'registration-row registration-row--ready');
   assert.ok(text(rows[1]).includes('7 photos to review'));
+  // A row lists the course codes the student requested, and says nothing when there are none or the field is missing.
   assert.equal(text(view).includes('Requested classes'), false);
+  const byCourse = renderQueue([{ ...pending[0], requestedClasses: ['LEGACY999', 'ENG101'] }, { ...pending[1], requestedClasses: [] }], 'eng101');
+  const courseRows = nodes(byCourse).filter(node => node.type === 'tr' && node.props.className);
+  assert.equal(courseRows.length, 1, 'the search matches a requested code');
+  assert.ok(text(courseRows[0]).includes('Requested classes: LEGACY999, ENG101'));
+  const empty = nodes(renderQueue([{ ...pending[1], requestedClasses: [] }])).filter(node => node.type === 'tr' && node.props.className);
+  assert.equal(text(empty[0]).includes('Requested classes'), false);
   // Searching must not fail on a null Student ID.
   const searched = renderQueue(pending, 'adult@');
   assert.equal(nodes(searched).filter(node => node.type === 'tr' && node.props.className).length, 1);
 });
 
-function pendingCapture(minor, responses) {
-  const state = []; let cursor = 0; const effects = new Map(); const sent = [];
+function pendingCapture(minor, responses, { submit, statuses } = {}) {
+  const state = []; let cursor = 0; const effects = new Map(); const sent = []; let statusReads = 0;
   const react = { ...require('react'),
     useState(initial) { const index = cursor++; if (!(index in state)) state[index] = initial;
       return [state[index], next => { state[index] = typeof next === 'function' ? next(state[index]) : next; }]; },
+    useRef(initial) { return state[cursor++] ??= { current: initial }; },
     useEffect(callback, deps) { const index = cursor++; const key = JSON.stringify(deps);
       if (effects.get(index) !== key) { effects.set(index, key); callback(); } },
   };
+  const statusQueue = statuses ?? [{ captureAllowed: true, faceSetup: 'READY_TO_CAPTURE' }];
   const options = { faceEnabled: true, noticeVersion: 'adult-v1', minorFaceEnabled: true, minorNoticeVersion: 'minor-v1', provider: 'local' };
   // Each options request takes the next queued answer (a value or a promise); the last one repeats.
   const queue = responses ?? [options];
@@ -837,18 +934,34 @@ function pendingCapture(minor, responses) {
   const Capture = load('PendingFaceCapture.tsx', {
     react, 'react/jsx-runtime': jsx, '../../components/auth/RegistrationCamera': 'Camera',
     '../../lib/faceEnrollment': { hasRequiredEnrollmentCaptures: captures => captures.length === 7 },
-    '../../lib/apiClient': { apiMessage: String, request: async () => nextOptions() },
-    '../../lib/studentApi': { getRegistrationAttendance: async () => ({ captureAllowed: true, faceSetup: 'READY_TO_CAPTURE' }),
-      registrationCaptureCheckPath: id => '/check/' + id, submitRegistrationCaptures: async (...args) => { sent.push(args); } },
+    // Like the real apiMessage: the server's message, without an "Error:" prefix.
+    '../../lib/apiClient': { apiMessage: failure => failure?.message ?? String(failure), request: async () => nextOptions() },
+    '../../lib/studentApi': { getRegistrationAttendance: async () => {
+        const value = statusQueue[Math.min(statusReads++, statusQueue.length - 1)];
+        if (value instanceof Error) throw value;
+        return value;
+      },
+      registrationCaptureCheckPath: id => '/check/' + id,
+      submitRegistrationCaptures: async (...args) => { sent.push(args); if (submit) await submit(sent.length); } },
     '../legal-notices': { PolicyDialog: 'PolicyDialog', faceProvider: () => 'local' },
   }).default;
   const render = () => { cursor = 0; return Capture({ studentId: 'student-1', minor, onSubmitted() {}, onCancel() {} }); };
-  return { render, sent };
+  return { render, sent, statusReads: () => statusReads };
+}
+// The submit action sits in the camera's completion card, as it does at signup.
+const submitPhotos = view => nodes(view).find(node => node.type === 'button' && node.props.className?.includes('uui-button--primary'));
+async function consentedCapture(h) {
+  h.render(); await settle();
+  nodes(h.render()).find(node => node.type === 'input').props.onChange({ target: { checked: true } });
+  h.render(); await settle();
+  const camera = nodes(h.render()).find(node => node.type === 'Camera');
+  camera.props.onChange(Array.from({ length: 7 }, (_, i) => ({ photo: 'synthetic-' + i })));
+  return h.render();
 }
 const settle = async () => { for (let i = 0; i < 4; i++) await new Promise(resolve => setImmediate(resolve)); };
 
-test('pending recapture asks an adult to confirm being 18 or older and sends adultConfirmed only from that tick', async () => {
-  for (const [minor, label, notice] of [[false, 'I am 18 or older and agree to the face recognition policy.', 'adult-v1'],
+test('pending recapture uses the signup consent wording and sends adultConfirmed only from an adult tick', async () => {
+  for (const [minor, label, notice] of [[false, 'I agree to the face recognition policy.', 'adult-v1'],
     [true, 'I have read the notice and agree to use face attendance.', 'minor-v1']]) {
     const h = pendingCapture(minor);
     h.render(); await settle();
@@ -861,7 +974,8 @@ test('pending recapture asks an adult to confirm being 18 or older and sends adu
     assert.equal(camera.props.validationPath, '/check/student-1');
     camera.props.onChange(Array.from({ length: 7 }, (_, i) => ({ photo: 'synthetic-' + i })));
     view = h.render();
-    await nodes(view).find(node => node.type === 'button' && node.props.className === 'btn btn--primary').props.onClick();
+    assert.equal(nodes(view).filter(node => node.type === 'button' && /Submit/.test(text(node))).length, 1, 'one submit action');
+    await submitPhotos(view).props.onClick();
     assert.equal(h.sent.length, 1);
     assert.deepEqual([h.sent[0][0], h.sent[0][2], h.sent[0][3]], ['student-1', notice, !minor]);
   }
@@ -884,6 +998,115 @@ test('pending capture keeps the notice and consent closed until the notice, prov
   await settle(); view = h.render();
   assert.equal(box().props.disabled, false);
   assert.equal(link().props.disabled, false);
+});
+
+test('under OpenVINO the pending camera captures automatically and checks each pose on the pending path', async () => {
+  const h = pendingCapture(false, [{ faceEnabled: true, noticeVersion: 'adult-v1', provider: 'openvino' }]);
+  h.render(); await settle();
+  nodes(h.render()).find(node => node.type === 'input').props.onChange({ target: { checked: true } });
+  h.render(); await settle();
+  const view = h.render();
+  const camera = nodes(view).find(node => node.type === 'Camera');
+  assert.deepEqual([camera.props.visionProvider, camera.props.validationPath, camera.props.noticeVersion],
+    ['openvino', '/check/student-1', undefined], 'the pending check never carries the public signup consent fields');
+  assert.ok(text(view).includes('Photos are taken automatically.'));
+});
+
+test('a double click sends the photos once, and a failed send can be retried', async () => {
+  const h = pendingCapture(false, undefined, { submit: count => { if (count === 1) throw Object.assign(new Error('Service unavailable.'), { status: 503 }); } });
+  const view = await consentedCapture(h);
+  const first = submitPhotos(view).props.onClick(); const second = submitPhotos(view).props.onClick();
+  await Promise.all([first, second]); await settle();
+  assert.equal(h.sent.length, 1, 'the second click arrived before the busy state rendered');
+  const failed = h.render();
+  assert.ok(text(failed).includes('Service unavailable.'));
+  assert.equal(submitPhotos(failed).props.disabled, false, 'a failure is not shown as done, and the send can be retried');
+  submitPhotos(failed).props.onClick(); await settle();
+  assert.equal(h.sent.length, 2);
+});
+
+for (const [status, message] of [[413, 'The photos are too large. Retake them and try again.'],
+  [429, 'Too many photo requests. Wait and try again.']]) {
+  test(`a ${status} on the pending send keeps the photos and waits for the student to try again`, async () => {
+    const h = pendingCapture(false, undefined, { submit: count => {
+      if (count === 1) throw Object.assign(new Error(message), { status }); } });
+    submitPhotos(await consentedCapture(h)).props.onClick(); await settle();
+    const failed = h.render();
+    assert.ok(nodes(failed).some(node => node.props?.role === 'alert' && text(node).includes(message)));
+    assert.equal(nodes(failed).find(node => node.type === 'Camera').props.captures.length, 7, 'the photos stay for a retry');
+    await settle();
+    assert.equal(h.sent.length, 1, 'nothing is sent again on its own');
+    submitPhotos(h.render()).props.onClick(); await settle();
+    assert.equal(h.sent.length, 2);
+  });
+}
+
+test('a per-photo rejection keeps its "Capture N of 7" detail and reopens only that photo', async () => {
+  const detail = 'Capture 3 of 7: Face not centred. Retake this photo.';
+  const h = pendingCapture(false, undefined, { submit: () => { throw Object.assign(new Error(detail), { status: 422 }); } });
+  submitPhotos(await consentedCapture(h)).props.onClick(); await settle();
+  let camera = nodes(h.render()).find(node => node.type === 'Camera');
+  assert.deepEqual(plain(camera.props.rejection), { index: 2, message: detail });
+  assert.equal(nodes(h.render()).some(node => node.props?.role === 'alert'), false, 'the camera card shows the reason once');
+  camera.props.onChange(Array.from({ length: 7 }, (_, i) => ({ photo: 'retaken-' + i })));
+  camera = nodes(h.render()).find(node => node.type === 'Camera');
+  assert.equal(camera.props.rejection, null, 'the retaken photo clears the rejection');
+});
+
+test('a "Capture N of 7" reason stays visible when the camera is not showing its result card', async () => {
+  const detail = 'Capture 3 of 7: Face not centred. Retake this photo.';
+  const alertText = view => nodes(view).filter(node => node.props?.role === 'alert').map(node => text(node));
+  let h = pendingCapture(false, undefined, { submit: () => { throw Object.assign(new Error(detail), { status: 422 }); } });
+  submitPhotos(await consentedCapture(h)).props.onClick(); await settle();
+  nodes(h.render()).find(node => node.type === 'Camera').props.onRetakeChange(2);
+  assert.ok(alertText(h.render()).some(value => value.includes(detail)), 'while photo 3 is retaken the reason stays on the page');
+  h = pendingCapture(false, undefined, { submit: () => { throw Object.assign(new Error(detail), { status: 422 }); } });
+  submitPhotos(await consentedCapture(h)).props.onClick(); await settle();
+  nodes(h.render()).find(node => node.type === 'input').props.onChange({ target: { checked: false } });
+  assert.ok(alertText(h.render()).some(value => value.includes(detail)), 'withdrawing the tick hides the camera, not the reason');
+});
+
+test('a conflict on submission reads the latest permission and closes the camera when capture is no longer allowed', async () => {
+  const conflict = Object.assign(new Error('Your registration changed. Refresh and try again.'), { status: 409 });
+  for (const [after, open] of [[{ captureAllowed: false, faceSetup: 'NONE' }, false],
+    [{ captureAllowed: true, faceSetup: 'READY_TO_CAPTURE' }, true]]) {
+    const h = pendingCapture(true, undefined, { submit: () => { throw conflict; },
+      statuses: [{ captureAllowed: true, faceSetup: 'READY_TO_CAPTURE' }, { captureAllowed: true, faceSetup: 'READY_TO_CAPTURE' }, after] });
+    submitPhotos(await consentedCapture(h)).props.onClick(); await settle();
+    const reads = h.statusReads();
+    h.render(); await settle(); h.render(); await settle();
+    const view = h.render();
+    assert.equal(h.statusReads(), reads + 1, 'the latest status is read again');
+    assert.equal(nodes(view).some(node => node.type === 'Camera'), open, JSON.stringify(after));
+    assert.ok(text(view).includes('Your registration changed'));
+    if (open) assert.ok(submitPhotos(view), 'a still-allowed capture keeps the seven photos for another try');
+  }
+});
+
+test('a one-photo check that lost its permission closes the camera at once and reads the permission again', async () => {
+  const allowed = { captureAllowed: true, faceSetup: 'READY_TO_CAPTURE' };
+  for (const [after, open] of [[{ captureAllowed: false, faceSetup: 'NONE' }, false], [allowed, true],
+    [new Error('Status unavailable.'), false]]) {
+    const label = after instanceof Error ? 'read failure' : JSON.stringify(after);
+    const h = pendingCapture(true, undefined, { statuses: [allowed, allowed, after] });
+    h.render(); await settle();
+    nodes(h.render()).find(node => node.type === 'input').props.onChange({ target: { checked: true } });
+    h.render(); await settle();
+    nodes(h.render()).find(node => node.type === 'Camera').props.onChange([{ photo: 'kept-0' }]);
+    const reads = h.statusReads();
+    nodes(h.render()).find(node => node.type === 'Camera').props.onAccessLost('Consent changed.');
+    assert.equal(nodes(h.render()).some(node => node.type === 'Camera'), false, 'the camera closes before the answer: ' + label);
+    h.render(); await settle(); h.render(); await settle();
+    const view = h.render();
+    assert.equal(h.statusReads(), reads + 1, label);
+    const camera = nodes(view).find(node => node.type === 'Camera');
+    assert.equal(!!camera, open, label);
+    if (open) assert.equal(camera.props.captures.length, 1, 'a still-allowed capture keeps its photo');
+    else {
+      assert.equal(nodes(view).find(node => node.type === 'input').props.checked, false, 'a refusal clears the consent: ' + label);
+      assert.ok(nodes(view).some(node => node.props?.role === 'alert'), label);
+    }
+  }
 });
 
 test('a provider or backup change on the recheck drops the consent and stops the camera', async () => {
@@ -957,11 +1180,14 @@ test('a save that keeps the main guardian revision, such as a phone number or a 
   assert.deepEqual(saves, [{ mainGuardianChanged: false }]);
 });
 
-function pendingRegistration(summary, guardianVerified, accountEmail = true, manualCalls = [], profileOverrides = {}) {
+const MINOR_FACE_ON = { faceEnabled: true, noticeVersion: 'adult-v1', minorFaceEnabled: true, minorNoticeVersion: 'minor-v1', provider: 'local' };
+function pendingRegistration(summary, guardianVerified, accountEmail = true, manualCalls = [], profileOverrides = {},
+  options = MINOR_FACE_ON) {
   const state = []; let cursor = 0; const effects = new Map(); const requests = [];
   const react = { ...require('react'),
     useState(initial) { const index = cursor++; if (!(index in state)) state[index] = initial;
       return [state[index], next => { state[index] = typeof next === 'function' ? next(state[index]) : next; }]; },
+    useRef(initial) { return state[cursor++] ??= { current: initial }; },
     useEffect(callback, deps) { const index = cursor++; const key = JSON.stringify(deps);
       if (effects.get(index) !== key) { effects.set(index, key); callback(); } },
   };
@@ -970,17 +1196,273 @@ function pendingRegistration(summary, guardianVerified, accountEmail = true, man
   const profile = async () => selfProfile({ guardians: [{ ...verifiedMain, emailVerifiedAt: read(guardianVerified) ? 'now' : null }],
     ...(await read(profileOverrides)) });
   const Pending = load('PendingRegistration.tsx', {
-    react, 'react/jsx-runtime': jsx, './PendingFaceCapture': 'PendingFaceCapture',
-    '../../lib/apiClient': { apiMessage: error => error.message },
+    react, 'react/jsx-runtime': jsx, './PendingFaceCapture': 'PendingFaceCapture', './ManualSwitchDialog': 'ManualSwitchDialog',
+    '../../lib/apiClient': { apiMessage: error => error.message, request: async () => read(options) },
     '../../lib/workflowCapabilities': { useWorkflowCapabilities: () => ({ capabilities: { accountEmail }, error: '' }) },
     '../../lib/studentApi': { getRegistrationAttendance: async () => read(summary),
-      chooseManualAttendance: async id => { manualCalls.push(id); } },
+      chooseManualAttendance: async id => { manualCalls.push(id); if (manualCalls.fail) throw new Error('Could not switch.'); } },
     './profileApi': { getSelfProfile: async () => profile(), mainGuardian: api.mainGuardian,
-      requestContactVerification: async purpose => { requests.push(purpose); } },
+      requestContactVerification: async purpose => {
+        requests.push(purpose); if (requests.wait) await requests.wait; if (requests.fail) throw new Error('Email unavailable.');
+      } },
   }).default;
   const render = (props = {}) => { cursor = 0; return Pending({ studentId: 'student-1', ...props }); };
   return { render, requests };
 }
+
+test('a face path that cannot complete never asks the student to wait for a face consent or photos', async () => {
+  const waiting = { attendanceMode: 'FACE_LATER', faceReviewState: 'PENDING', captureAllowed: false, faceSetup: 'AWAITING_GUARDIAN' };
+  const ready = { ...waiting, captureAllowed: true, faceSetup: 'READY_TO_CAPTURE' };
+  for (const [summary, options] of [[waiting, { ...MINOR_FACE_ON, provider: 'openvino' }], [waiting, { ...MINOR_FACE_ON, minorFaceEnabled: false }],
+    [ready, { ...MINOR_FACE_ON, faceEnabled: false }]]) {
+    const h = pendingRegistration(summary, true, true, [], {}, options);
+    h.render(); await settle();
+    const view = h.render();
+    const label = JSON.stringify(options);
+    assert.ok(!text(view).includes('decide on face attendance'), label);
+    assert.ok(!text(view).includes('Your guardian agreed to face attendance'), label);
+    assert.ok(text(view).includes('Face attendance is not available for students under 18 right now'), label);
+    // This guardian verified the email and gave signup permission, so nothing is left to ask them by email.
+    assert.ok(text(view).includes('has already given permission for the signup'), label);
+    assert.ok(!text(view).includes('still needs to give permission'), label);
+    assert.equal(nodes(view).some(node => node.type === 'button' && /face photos/.test(text(node))), false, label);
+    assert.ok(nodes(view).some(node => node.type === 'button' && node.props.children === 'Use manual attendance'), label);
+    assert.equal(nodes(view).some(node => node.type === 'button' && /Email my main guardian/.test(text(node))), false,
+      'the server refuses a new email to a verified guardian on a closed face path');
+  }
+  // A guardian who has not verified yet still gives signup permission through the verification email.
+  const unverified = pendingRegistration(waiting, false, true, [],
+    { guardians: [{ ...verifiedMain, emailVerifiedAt: null, signupConsentedAt: null }] }, { ...MINOR_FACE_ON, minorFaceEnabled: false });
+  unverified.render(); await settle();
+  const pendingView = unverified.render();
+  assert.ok(text(pendingView).includes('still needs to give permission for the signup itself'));
+  assert.ok(text(pendingView).includes('Send main guardian verification'));
+  // An adult's face path closes only when face registration itself is off; OpenVINO serves adults.
+  const adult = { dateOfBirth: '2000-01-01' };
+  const expired = { attendanceMode: 'FACE', faceReviewState: 'EXPIRED', captureAllowed: true, faceSetup: 'PHOTOS_EXPIRED' };
+  const off = pendingRegistration(expired, true, true, [], adult, { ...MINOR_FACE_ON, faceEnabled: false });
+  off.render(); await settle();
+  assert.ok(text(off.render()).includes('AI face registration is currently unavailable'));
+  const openvino = pendingRegistration(expired, true, true, [], adult, { ...MINOR_FACE_ON, provider: 'openvino', minorFaceEnabled: false });
+  openvino.render(); await settle();
+  assert.ok(nodes(openvino.render()).some(node => node.type === 'button' && node.props.children === 'Take face photos again'));
+});
+
+test('only the pressed profile button shows its progress (U2)', () => {
+  const render = editorHarness();
+  const minorProfile = selfProfile({ guardians: [{ ...verifiedMain, emailVerifiedAt: null }] });
+  const label = (view, pattern) => nodes(view).filter(node => node.type === 'button').map(node => text(node.props.children))
+    .find(value => pattern.test(value));
+  const saving = render(minorProfile, true, api.profileDraft(minorProfile), false, { action: 'save' });
+  assert.equal(label(saving, /Sav/), '"Saving…"');
+  assert.equal(label(saving, /guardian verification|Requesting/), '"Send main guardian verification"');
+  const emailing = render(minorProfile, true, api.profileDraft(minorProfile), false, { action: 'GUARDIAN_VERIFICATION' });
+  assert.equal(label(emailing, /Requesting/), '"Requesting email…"');
+  assert.equal(label(emailing, /Verify login email/), '"Verify login email"', 'the other email button keeps its label');
+  assert.equal(label(emailing, /Save/), '"Save profile"');
+});
+
+test('the guardian email button shows progress and sends one request however fast it is pressed (U2)', async () => {
+  const waiting = { attendanceMode: 'FACE_LATER', faceReviewState: 'PENDING', captureAllowed: false, faceSetup: 'AWAITING_GUARDIAN' };
+  const h = pendingRegistration(waiting, true);
+  h.render(); await settle();
+  const button = () => nodes(h.render()).find(node => node.type === 'button' && /main guardian|Requesting email/.test(text(node.props.children)));
+  let release; h.requests.wait = new Promise(resolve => { release = resolve; }); h.requests.fail = true;
+  const click = button().props.onClick; click(); click();
+  assert.equal(h.requests.length, 1, 'a double click sends one request');
+  assert.deepEqual([button().props.children, button().props.disabled], ['Requesting email…', true]);
+  assert.ok(nodes(h.render()).some(node => node.type === 'button' && node.props.children === 'Use manual attendance'
+    && !node.props.disabled), 'the manual switch does not conflict with the email');
+  release(); await settle();
+  assert.ok(text(h.render()).includes('Email unavailable.'));
+  h.requests.wait = null; h.requests.fail = false;
+  button().props.onClick(); await settle();
+  assert.equal(h.requests.length, 2, 'a failed request can be tried again');
+});
+
+test('profile results appear beside the control that produced them, after the request ends (U1)', async () => {
+  const minorProfile = selfProfile({ guardians: [{ ...verifiedMain, emailVerifiedAt: null }] });
+  const draft = api.profileDraft(minorProfile);
+  const form = view => nodes(view).find(node => node.type === 'form');
+  const status = view => nodes(view).find(node => node.props?.['aria-label'] === 'Verification status');
+  const has = (view, role, words) => nodes(view).some(node => node.props?.role === role && node.props.children === words);
+  let render = editorHarness();
+  const saved = render(minorProfile, true, draft, false, { outcomeFor: 'save', message: 'Profile saved.' });
+  assert.ok(has(form(saved), 'status', 'Profile saved.'));
+  assert.ok(!has(status(saved), 'status', 'Profile saved.'));
+  const failed = render(minorProfile, true, draft, false, { outcomeFor: 'email', error: 'Too many requests.' });
+  assert.ok(has(status(failed), 'alert', 'Too many requests.'), 'a failed email shows its reason beside the email buttons');
+  assert.ok(!has(form(failed), 'alert', 'Too many requests.'));
+  const loadError = render(minorProfile, true, draft, false, { error: 'Profile could not be read.' });
+  assert.ok(has(loadError, 'alert', 'Profile could not be read.'));
+  assert.ok(!has(form(loadError), 'alert', 'Profile could not be read.') && !has(status(loadError), 'alert', 'Profile could not be read.'));
+  // The guardian email notice says the request was accepted, never that it was delivered.
+  render = editorHarness({ request: async () => undefined });
+  const view = render(minorProfile, true, draft);
+  nodes(view).find(node => node.type === 'button' && text(node.props.children) === '"Send main guardian verification"').props.onClick();
+  await settle();
+  assert.deepEqual(render.sets.filter(([index]) => index === 3).map(([, value]) => value),
+    ['', 'Verification email requested. Ask your guardian to check their inbox and spam folder.']);
+  assert.deepEqual(render.sets.filter(([index]) => index === 10).map(([, value]) => value), ['email']);
+});
+
+test('admin decisions are confirmed in the page toast only after they succeed (U1)', async () => {
+  let fail = true;
+  const h = queueHarness([Promise.resolve([queueRow('a'), queueRow('b')])], {
+    reject: async () => { if (fail) throw new Error('Registration changed.'); } });
+  h.render(); await settleOnce(); h.render();
+  nodes(h.render()).find(node => node.props?.['aria-label'] === "Approve a's registration").props.onClick();
+  nodes(h.render()).find(node => node.type === 'auth/RegistrationReview').props.onApprove({ identityConfirmed: true });
+  assert.deepEqual(h.toasts, [], 'nothing is announced while the request runs');
+  await settleOnce(); h.render();
+  assert.deepEqual(h.toasts, ["Approved a's registration."]);
+  assert.ok(nodes(h.render()).some(node => node.type === 'Toast' && node.props.message === "Approved a's registration."));
+  nodes(h.render()).find(node => node.props?.['aria-label'] === "Reject b's registration").props.onClick();
+  const confirmReject = () => nodes(nodes(h.render()).find(node => node.type === 'Modal').props.footer)
+    .find(node => node.type === 'button' && text(node.props.children).includes('Reject registration')).props.onClick();
+  confirmReject(); await settleOnce(); h.render();
+  assert.deepEqual(h.toasts, ["Approved a's registration."], 'a failed rejection is not announced as done');
+  fail = false;
+  confirmReject(); await settleOnce(); h.render();
+  assert.deepEqual(h.toasts.at(-1), "Rejected b's registration.");
+});
+
+test('approve and reject send one decision however fast they are pressed (U2)', async () => {
+  const calls = []; let release;
+  const h = queueHarness([Promise.resolve([queueRow('a')])], { approve: async id => { calls.push(id); await new Promise(resolve => { release = resolve; }); } });
+  h.render(); await settleOnce(); h.render();
+  nodes(h.render()).find(node => node.props?.['aria-label'] === "Approve a's registration").props.onClick();
+  const review = nodes(h.render()).find(node => node.type === 'auth/RegistrationReview');
+  review.props.onApprove({ identityConfirmed: true }); review.props.onApprove({ identityConfirmed: true });
+  assert.deepEqual(calls, ['a']);
+  release(); await settleOnce();
+  // The guard is per student: a decision on someone else is never dropped silently.
+  const rejected = []; let releaseA;
+  const two = queueHarness([Promise.resolve([queueRow('a'), queueRow('b')])], {
+    approve: () => new Promise(resolve => { releaseA = resolve; }), reject: async id => { rejected.push(id); } });
+  two.render(); await settleOnce(); two.render();
+  nodes(two.render()).find(node => node.props?.['aria-label'] === "Approve a's registration").props.onClick();
+  nodes(two.render()).find(node => node.type === 'auth/RegistrationReview').props.onApprove({ identityConfirmed: true });
+  nodes(two.render()).find(node => node.props?.['aria-label'] === "Reject b's registration").props.onClick();
+  const confirmReject = nodes(nodes(two.render()).find(node => node.type === 'Modal').props.footer)
+    .find(node => node.type === 'button' && text(node.props.children).includes('Reject registration')).props.onClick;
+  confirmReject(); confirmReject();
+  assert.deepEqual(rejected, ['b']);
+  releaseA(); await settleOnce();
+});
+
+// The pending panel renders the camera inside a fragment so that the switch dialog can sit beside it.
+function cameraOf(view) { return nodes(view).find(node => node.type === 'PendingFaceCapture'); }
+
+test('opening and cancelling the switch dialog from the camera keeps the camera where it is (U3)', async () => {
+  const ready = { attendanceMode: 'FACE', faceReviewState: 'PENDING', captureAllowed: true, faceSetup: 'READY_TO_CAPTURE' };
+  const manualCalls = [];
+  const h = pendingRegistration(ready, true, true, manualCalls, { dateOfBirth: '2000-01-01' });
+  h.render(); await settle();
+  nodes(h.render()).find(node => node.type === 'button' && node.props.children === 'Take face photos').props.onClick();
+  // React keeps a component's state only while its element type stays at the same place in the tree.
+  const shape = view => [String(view.type), [view.props.children].flat().map(child => child ? child.type : null)];
+  const closed = shape(h.render());
+  cameraOf(h.render()).props.onUseManualAttendance();
+  const open = shape(h.render());
+  nodes(h.render()).find(node => node.type === 'ManualSwitchDialog').props.onCancel();
+  const cancelled = shape(h.render());
+  assert.deepEqual(closed, [open[0], ['PendingFaceCapture', null]]);
+  assert.deepEqual(open[1], ['PendingFaceCapture', 'ManualSwitchDialog']);
+  assert.deepEqual(cancelled, closed);
+  assert.equal(manualCalls.length, 0);
+});
+
+test('the pending switch to manual attendance asks first: cancel sends nothing, confirm sends one request (U3)', async () => {
+  const pending = { attendanceMode: 'FACE', faceReviewState: 'PENDING', captureAllowed: true, faceSetup: 'PHOTOS_PENDING' };
+  const manualCalls = [];
+  const h = pendingRegistration(pending, true, true, manualCalls, { dateOfBirth: '2000-01-01' });
+  h.render(); await settle();
+  const dialog = () => nodes(h.render()).find(node => node.type === 'ManualSwitchDialog');
+  const open = () => nodes(h.render()).find(node => node.type === 'button'
+    && node.props.children === 'Remove photos and use manual attendance').props.onClick();
+  open();
+  assert.deepEqual(plain([dialog().props.photosPending, dialog().props.externalCopies]), [true, false]);
+  dialog().props.onCancel();
+  assert.equal(dialog(), undefined, 'Cancel, Esc and close all end in onCancel');
+  await settle();
+  assert.equal(manualCalls.length, 0);
+  open();
+  const confirm = dialog().props.onConfirm; confirm(); confirm();
+  await settle();
+  assert.equal(manualCalls.length, 1, 'a double click on confirm sends one request');
+  assert.equal(dialog(), undefined);
+  assert.ok(text(h.render()).includes('Manual attendance selected.'));
+});
+
+test('a failed switch keeps the dialog open with the reason and never reports it as done (U3)', async () => {
+  const ready = { attendanceMode: 'FACE_LATER', faceReviewState: 'PENDING', captureAllowed: true, faceSetup: 'READY_TO_CAPTURE' };
+  const manualCalls = []; manualCalls.fail = true;
+  const h = pendingRegistration(ready, true, true, manualCalls);
+  h.render(); await settle();
+  nodes(h.render()).find(node => node.type === 'button' && node.props.children === 'Use manual attendance').props.onClick();
+  let dialog = nodes(h.render()).find(node => node.type === 'ManualSwitchDialog');
+  assert.equal(dialog.props.photosPending, false, 'no photos are waiting, so none are said to be deleted');
+  dialog.props.onConfirm(); await settle();
+  const view = h.render();
+  dialog = nodes(view).find(node => node.type === 'ManualSwitchDialog');
+  assert.equal(dialog.props.error, 'Could not switch.');
+  assert.equal(dialog.props.busy, false, 'the switch can be tried again');
+  assert.ok(!text(view).includes('Manual attendance selected.'));
+  // The camera's own "Use manual attendance" link opens the same dialog.
+  manualCalls.fail = false; dialog.props.onCancel();
+  nodes(h.render()).find(node => node.type === 'button' && node.props.children === 'Take face photos').props.onClick();
+  cameraOf(h.render()).props.onUseManualAttendance();
+  assert.ok(nodes(h.render()).some(node => node.type === 'ManualSwitchDialog'));
+  assert.equal(manualCalls.length, 1);
+});
+
+test('an email answer that arrives after the switch or a guardian change never replaces what is shown now', async () => {
+  const waiting = { attendanceMode: 'FACE_LATER', faceReviewState: 'PENDING', captureAllowed: false, faceSetup: 'AWAITING_GUARDIAN' };
+  const emailButton = view => nodes(view).find(node => node.type === 'button' && /Email my main guardian/.test(text(node)));
+  for (const fail of [false, true]) {
+    const h = pendingRegistration(waiting, true, true, []);
+    h.render(); await settle();
+    const gate = deferred(); h.requests.wait = gate.promise; h.requests.fail = fail;
+    emailButton(h.render()).props.onClick();
+    nodes(h.render()).find(node => node.type === 'button' && node.props.children === 'Use manual attendance').props.onClick();
+    nodes(h.render()).find(node => node.type === 'ManualSwitchDialog').props.onConfirm(); await settle();
+    assert.ok(text(h.render()).includes('Manual attendance selected.'));
+    gate.resolve(); await settle();
+    const view = text(h.render());
+    assert.ok(view.includes('Manual attendance selected.'), 'fail=' + fail);
+    assert.ok(!view.includes('take your photos') && !view.includes('Email unavailable.'), 'fail=' + fail);
+  }
+  const changed = pendingRegistration(waiting, true, true, []);
+  changed.render(); await settle();
+  const gate = deferred(); changed.requests.wait = gate.promise;
+  emailButton(changed.render()).props.onClick();
+  changed.render({ guardianChangeKey: 1 });
+  gate.resolve(); await settle();
+  assert.ok(!text(changed.render({ guardianChangeKey: 1 })).includes('Verification email requested'), 'a new main guardian makes the answer stale');
+});
+
+test('the switch dialog names only what really happens to the photos (U3)', () => {
+  const Dialog = load('ManualSwitchDialog.tsx', { '../../components/Modal': 'Modal', 'react/jsx-runtime': jsx }).default;
+  const cancel = () => {};
+  const render = props => Dialog({ busy: false, error: '', onConfirm() {}, onCancel: cancel, ...props });
+  const footer = view => nodes(view.props.footer).filter(node => node.type === 'button').map(node => text(node.props.children));
+  const withPhotos = render({ photosPending: true, externalCopies: false });
+  assert.equal(withPhotos.props.title, 'Switch to manual attendance?');
+  assert.equal(withPhotos.props.role, 'alertdialog');
+  assert.equal(withPhotos.props.onClose, cancel, 'Esc and the close button cancel');
+  assert.match(withPhotos.props.subtitle, /photos waiting in ClassLens are deleted/);
+  assert.doesNotMatch(withPhotos.props.subtitle, /CARES/);
+  assert.deepEqual(footer(withPhotos), ['"Cancel"', '"Remove photos and switch"']);
+  const cares = render({ photosPending: true, externalCopies: true });
+  assert.match(cares.props.subtitle, /CARES laboratory service may keep copies/);
+  const none = render({ photosPending: false, externalCopies: true });
+  assert.doesNotMatch(none.props.subtitle, /deleted|CARES/);
+  assert.deepEqual(footer(none), ['"Cancel"', '"Switch to manual attendance"']);
+  const busy = render({ photosPending: true, externalCopies: false, busy: true });
+  assert.equal(busy.props.closeDisabled, true);
+  assert.ok(text(render({ photosPending: false, externalCopies: false, error: 'Could not switch.' })).includes('Could not switch.'));
+});
 
 test('a saved main guardian change makes the pending panel read the registration again and close an open camera', async () => {
   let current = { attendanceMode: 'FACE_LATER', faceReviewState: 'PENDING', captureAllowed: true, faceSetup: 'READY_TO_CAPTURE' };
@@ -990,13 +1472,13 @@ test('a saved main guardian change makes the pending panel read the registration
   const h = pendingRegistration(() => current, () => verified, true, manualCalls);
   h.render({ onChanged }); await settle();
   nodes(h.render({ onChanged })).find(node => node.type === 'button' && node.props.children === 'Take face photos').props.onClick();
-  assert.equal(h.render({ onChanged }).type, 'PendingFaceCapture');
+  assert.ok(cameraOf(h.render({ onChanged })));
   // The guardian had acted, so the server ended face consent when the profile was saved (contract 10).
   current = { attendanceMode: 'MANUAL', faceReviewState: 'NOT_REQUESTED', captureAllowed: false, faceSetup: 'NONE' };
   verified = false;
   h.render({ statusKey: 1, onChanged }); await settle();
   let view = h.render({ statusKey: 1, onChanged });
-  assert.notEqual(view.type, 'PendingFaceCapture', 'the camera closes once capture is no longer allowed');
+  assert.equal(cameraOf(view), undefined, 'the camera closes once capture is no longer allowed');
   assert.ok(text(view).includes('Your registration uses manual attendance and does not need face photos.'));
   // A correction before the guardian acted keeps the face path, waiting for the new guardian.
   current = { attendanceMode: 'FACE_LATER', faceReviewState: 'PENDING', captureAllowed: false, faceSetup: 'AWAITING_GUARDIAN' };
@@ -1006,6 +1488,7 @@ test('a saved main guardian change makes the pending panel read the registration
   assert.ok(text(view).includes('Send main guardian verification'), 'the new guardian is emailed from the profile');
   // A change made here asks the page to refresh every reader of the registration.
   nodes(view).find(node => node.type === 'button' && node.props.children === 'Use manual attendance').props.onClick();
+  nodes(h.render({ statusKey: 2, onChanged })).find(node => node.type === 'ManualSwitchDialog').props.onConfirm();
   await settle();
   assert.deepEqual(manualCalls, ['student-1']);
   assert.deepEqual(changes, ['changed']);
@@ -1020,17 +1503,17 @@ test('a new main guardian revision closes a minor\'s open camera at once, before
   const h = pendingRegistration(ready, true);
   h.render(); await settle();
   nodes(h.render()).find(node => node.type === 'button' && node.props.children === 'Take face photos').props.onClick();
-  assert.equal(h.render().type, 'PendingFaceCapture');
+  assert.ok(cameraOf(h.render()));
   // The status read has not answered yet, so the old summary still allows capture; the new revision alone closes it.
   h.render({ guardianChangeKey: 1 });
-  assert.notEqual(h.render({ guardianChangeKey: 1 }).type, 'PendingFaceCapture');
+  assert.equal(cameraOf(h.render({ guardianChangeKey: 1 })), undefined);
   // An adult's capture does not depend on the guardian, so the camera stays open.
   const expired = { attendanceMode: 'FACE', faceReviewState: 'EXPIRED', captureAllowed: true, faceSetup: 'PHOTOS_EXPIRED' };
   const adult = pendingRegistration(expired, true, true, [], { dateOfBirth: '1990-01-01' });
   adult.render(); await settle();
   nodes(adult.render()).find(node => node.type === 'button' && node.props.children === 'Take face photos again').props.onClick();
   adult.render({ guardianChangeKey: 1 });
-  assert.equal(adult.render({ guardianChangeKey: 1 }).type, 'PendingFaceCapture');
+  assert.ok(cameraOf(adult.render({ guardianChangeKey: 1 })));
 });
 
 test('after a new main guardian, capture stays off until a fresh read succeeds; a failed read shows the error and a retry', async () => {
@@ -1041,13 +1524,13 @@ test('after a new main guardian, capture stays off until a fresh read succeeds; 
   const props = { statusKey: 1, guardianChangeKey: 1 };
   h.render(); await settle();
   button(h.render(), 'Take face photos').props.onClick();
-  assert.equal(h.render().type, 'PendingFaceCapture');
+  assert.ok(cameraOf(h.render()));
   // A slow answer: the camera closes at once and the old permission cannot reopen it.
   let fail;
   status = () => new Promise((resolve, reject) => { fail = reject; });
   h.render(props);
   let view = h.render(props);
-  assert.notEqual(view.type, 'PendingFaceCapture');
+  assert.equal(cameraOf(view), undefined);
   assert.ok(text(view).includes('Checking your registration'));
   assert.equal(button(view, 'Take face photos'), undefined);
   // The status read fails: the error and a retry show, and capture stays off.
@@ -1082,7 +1565,7 @@ test('a status refusal closes the camera even when the profile read fails', asyn
   profileFails = true;
   h.render({ statusKey: 1 }); await settle();
   const view = h.render({ statusKey: 1 });
-  assert.notEqual(view.type, 'PendingFaceCapture');
+  assert.equal(cameraOf(view), undefined);
   assert.ok(text(view).includes('profile down'));
 });
 
@@ -1097,7 +1580,7 @@ test('a status refusal closes the camera before a slow profile read answers', as
   slowProfile = true;
   h.render({ statusKey: 1 }); await settle();
   let view = h.render({ statusKey: 1 });
-  assert.notEqual(view.type, 'PendingFaceCapture', 'closed while the profile read is still pending');
+  assert.equal(cameraOf(view), undefined, 'closed while the profile read is still pending');
   assert.ok(text(view).includes('Checking your registration'));
   finishProfile(); await settle();
   view = h.render({ statusKey: 1 });
@@ -1116,7 +1599,8 @@ test('a minor waiting for a verified guardian can ask for the face consent email
   await settle();
   assert.deepEqual(h.requests, ['GUARDIAN_VERIFICATION']);
   // The API only accepts the request (202), so the page does not claim the email was delivered.
-  assert.ok(text(h.render()).includes('Email requested for your main guardian'));
+  assert.ok(text(h.render()).includes('Verification email requested. Ask your guardian to check their inbox and spam folder.'
+    + ' After they agree, refresh this page to take your photos.'));
   assert.doesNotMatch(text(h.render()), /Email sent/);
   // An unverified guardian is emailed from the profile editor, so the page points there instead of a second button.
   const unverified = pendingRegistration(waiting, false);

@@ -104,18 +104,17 @@ export function withdrawnMessage(profile: FaceProfile): string {
 }
 
 export type EnrollmentReadiness =
-  | { readonly status: 'READY'; readonly provider: 'cares' | 'local' }
+  | { readonly status: 'READY' }
   | { readonly status: 'BLOCKED'; readonly message: string };
 
 /**
  * Supervised enrollment opens the camera only on a fresh profile that says face attendance is on and every required
  * consent is active. The roster row can be older than a withdrawal, so it never opens the camera on its own.
  */
-export function enrollmentReadiness(profile: Pick<FaceProfile, 'enabled' | 'consentActive' | 'provider'>): EnrollmentReadiness {
+export function enrollmentReadiness(profile: Pick<FaceProfile, 'enabled' | 'consentActive'>): EnrollmentReadiness {
   if (profile.enabled !== true) return { status: 'BLOCKED',
     message: 'Face attendance is not available right now. Use manual attendance for this student.' };
   if (profile.consentActive !== true) return { status: 'BLOCKED',
     message: 'This student has no active face-data consent now, so enrollment cannot start. Refresh the consent status.' };
-  // A missing or unknown provider keeps the manual camera, which runs no in-browser guide.
-  return { status: 'READY', provider: profile.provider === 'local' ? 'local' : 'cares' };
+  return { status: 'READY' };
 }

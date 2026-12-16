@@ -201,7 +201,7 @@ must not create unsupported praise or hide outstanding balances. A teacher note'
 scope must not be expanded to the full reporting period. These are prompt constraints,
 not a guarantee of factual accuracy; human review remains required.
 
-Class reports use the same endpoint with `audience: "CLASS"` (`"STUDENT"` remains the default). The class prompt uses constructive staff-facing wording and preserves the source note's time scope. Only class-wide feedback is supplied; student achievements stay in personal reports. Class attendance, payments and absence counts use deterministic snapshot wording (`RECORDS`); teacher feedback can use AI, with editable drafts and explicit approval.
+Class reports use the same endpoint with `audience: "CLASS"` (`"STUDENT"` remains the default). The backend writes attendance, payments, absence and teacher-feedback counts from saved records. Teacher-feedback counts refer to notes, not students. With at least two class teacher feedback notes, AI drafts only suggested next steps for staff review; it does not write a factual summary or strengths section. The notes stay available as source records without automatically quoting them in the draft. Student-specific feedback and achievements stay in personal reports.
 
 ## 6. Attendance-aware invoice message draft
 
@@ -227,9 +227,12 @@ usage first, then sends only the minimum non-identifying context to FastAPI
 due date and the requested `ENCOURAGE` or `NOTICE` tone. Names, email addresses, receipt images and
 payment evidence never leave the application boundary.
 
-The model returns one short plain-text draft. The administrator must review or edit it before
-delivery. Spring persists the reviewed wording separately from delivery state, renders that exact
-wording into the PDF, and records `lastEmailedAt` only after the SMTP gateway reports success.
+FastAPI renders the invoice amount and due date directly from the supplied records, separately
+from the lesson-package counts. Only the desired tone and whether the note contains a package
+record are sent to the language model, which selects an approved closing. The administrator must
+review or edit the resulting draft before delivery. Spring persists the reviewed wording separately
+from delivery state, renders that exact wording into the PDF, and records `lastEmailedAt` only
+after the SMTP gateway reports success.
 Malformed model output or an unavailable provider fails without silently inventing a message.
 
 ## Adapter implementation rules

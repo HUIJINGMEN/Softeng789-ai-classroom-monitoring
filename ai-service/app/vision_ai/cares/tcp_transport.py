@@ -10,7 +10,7 @@ import threading
 import time
 from uuid import uuid4
 
-from app.vision_ai.settings import CaresSettings
+from app.vision_ai.cares.settings import CaresSettings
 
 MAX_MESSAGE_BYTES = 8 * 1024 * 1024
 

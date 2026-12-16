@@ -32,6 +32,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     "spring.datasource.password=", "spring.jpa.hibernate.ddl-auto=create-drop",
     "app.vision.minor-face-enabled=true",
     "cv.provider=local",
+    // This suite stubs the face provider after Spring starts and never runs pose inference.
+    "cv.pose-provider=none",
     "cv.encryption-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 })
 @ActiveProfiles("postgres")
@@ -386,7 +388,25 @@ class GuardianFaceVisionTest {
                 .isInstanceOf(ResponseStatusException.class);
         p=profiles.findById(student.getId()).orElseThrow();p.modelVersion="test-model";profiles.saveAndFlush(p);
         blocked();
-        // Purge uses the same provider/guardian coverage predicate.
+        service.purge();
+        assertThat(profiles.findById(student.getId()).orElseThrow().encryptedTemplates).isEqualTo("test-placeholder");
+    }
+    @Test void turningOffMinorFaceUseDoesNotEraseTemplates() {
+        minorEnroll();
+        UUID id = student.getId();
+        var before = profiles.findById(id).orElseThrow();
+        var disabledPolicy = new GuardianFacePolicy(em, provider, false);
+        assertThat(disabledPolicy.eligible(id, before.noticeVersion, before.modelVersion)).isFalse();
+        new VisionPayloadRetention(profiles, reviews, checkinRows, em, manager, disabledPolicy).purge();
+        var after = profiles.findById(id).orElseThrow();
+        assertThat(after.encryptedTemplates).isNotBlank().isEqualTo(before.encryptedTemplates);
+        assertThat(after.revision).isEqualTo(before.revision);
+        assertThat(service.faceReadyStudentIds(List.of(id))).containsExactly(id);
+    }
+    @Test void lostGuardianPermissionStillErasesTemplatesWhileProviderIsUnavailable() {
+        minorEnroll();
+        clearRelationshipConfirmation();
+        configureProvider("cares","none");
         service.purge();
         assertThat(profiles.findById(student.getId()).orElseThrow().encryptedTemplates).isNull();
     }

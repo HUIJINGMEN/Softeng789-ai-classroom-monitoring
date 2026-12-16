@@ -227,12 +227,13 @@ const registrationModel = load(bundle('../../components/auth/studentRegistration
   ['../../features/student-signup', '../../features/legal-notices']),
   { '../../features/student-signup': signupModel, '../../features/legal-notices': policyContent });
 
-function registrationPage(initialMode = 'register', registrationOptions, verification) {
+function registrationPage(initialMode = 'register', registrationOptions, props = {}) {
   const state = []; let cursor = 0; const submitted = [];
   const effects = []; let mounted = false;
   const react = { ...require('react'), useEffect(fn) { if (registrationOptions && !mounted) effects.push(fn); },
     useState(initial) { const i = cursor++; if (!(i in state)) state[i] = typeof initial === 'function' ? initial() : initial;
-      return [state[i], next => { state[i] = typeof next === 'function' ? next(state[i]) : next; }]; } };
+      return [state[i], next => { state[i] = typeof next === 'function' ? next(state[i]) : next; }]; },
+    useRef(initial) { return state[cursor++] ??= { current: initial }; } };
   const component = load(bundle('../../pages/AuthPage.tsx', [
     'react', 'react/jsx-runtime', '../components/auth/LoginForm', '../components/auth/RegisterForm',
     '../components/auth/StudentFaceRegistrationStep', '../components/auth/studentRegistrationModel', '../lib/apiClient',
@@ -249,8 +250,8 @@ function registrationPage(initialMode = 'register', registrationOptions, verific
   }).default;
   const auth = { clearError() {}, error: '', busy: false,
     async registerStudent(payload, captures) { submitted.push({ payload, captures }); return true; } };
-  return { render() {
-    cursor = 0; const element = component({ auth, initialMode, verification });
+  return { auth, render() {
+    cursor = 0; const element = component({ auth, initialMode, ...props });
     mounted = true; effects.splice(0).forEach(fn => fn());
     return element;
   }, submitted };
@@ -289,7 +290,7 @@ function fillFaceRegistration(h) {
 test('face registration stays blocked while the feature is unavailable', async () => {
   const h = await loadedPage('register', { faceEnabled: false, noticeVersion: '', ...TERMS });
   fillFaceRegistration(h);
-  assert.deepEqual([...h.render().props.attendanceModes], ['FACE'], 'a new adult self-signup has no manual choice');
+  assert.deepEqual([...h.render().props.attendanceModes], ['FACE', 'MANUAL'], 'every adult signup may choose manual (S1)');
   await h.render().props.onSubmit({ preventDefault() {} });
   assert.equal(h.submitted.length, 0);
   assert.equal(h.render().type, 'RegisterForm');
@@ -321,16 +322,26 @@ test('face registration requires the capture step, current consent and all seven
   await h.render().props.onSubmit({ preventDefault() {} });
   assert.equal(h.submitted.length, 0);
   assert.match(h.render().props.errorMessage, /Confirm consent/);
-  h.render().props.onConsentChange(true);
+  assert.equal('onConsentChange' in h.render().props, false, 'the face step does not ask for consent a second time');
   h.render().props.onCapturesChange(Array(6).fill('capture'));
   await h.render().props.onSubmit({ preventDefault() {} });
   assert.equal(h.submitted.length, 0);
   h.render().props.onCapturesChange(Array(7).fill('capture'));
-  h.render().props.onConsentChange(false);
+  h.render().props.onBackToDetails();
+  assert.equal(h.render().type, 'RegisterForm');
+  assert.equal(h.render().props.initialSection, 'guardians', 'Back returns to the previous step, not the first one');
+  assert.equal(h.render().props.faceConsent, true);
+  await h.render().props.onSubmit({ preventDefault() {} });
+  assert.equal(h.render().type, 'FaceStep');
+  assert.equal(h.render().props.captures.length, 7, 'the photos survive a visit to an earlier step');
+  h.render().props.onBackToDetails();
+  h.render().props.onFaceConsentChange(false);
   await h.render().props.onSubmit({ preventDefault() {} });
   assert.equal(h.submitted.length, 0);
-  assert.equal(h.render().props.captures.length, 0);
-  h.render().props.onConsentChange(true);
+  assert.match(h.render().props.errorMessage, /accept the face recognition policy/);
+  h.render().props.onFaceConsentChange(true);
+  await h.render().props.onSubmit({ preventDefault() {} });
+  assert.equal(h.render().props.captures.length, 0, 'withdrawing consent discards the photos');
   h.render().props.onCapturesChange(Array(7).fill('capture'));
   await h.render().props.onSubmit({ preventDefault() {} });
   assert.equal(h.submitted.length, 1);
@@ -352,7 +363,75 @@ test('face registration requires the capture step, current consent and all seven
   assert.equal(captures.length, 7);
 });
 
-test('with the minor face flag off, a student under 18 submits manual attendance with no consent or photos', async () => {
+test('an adult can choose manual attendance, even after taking photos, and nothing biometric is sent', async () => {
+  // The first page has face registration unavailable: manual attendance must not depend on it.
+  for (const options of [{ faceEnabled: false, noticeVersion: '', ...TERMS }, FACE_OPTIONS]) {
+    const h = await loadedPage('register', options);
+    fillFaceRegistration(h);
+    if (options.faceEnabled) {
+      await h.render().props.onSubmit({ preventDefault() {} });
+      h.render().props.onCapturesChange(Array(3).fill('capture'));
+      h.render().props.onUseManualAttendance();
+      assert.equal(h.render().props.initialSection, 'guardians');
+    } else h.render().props.onAttendanceChange('MANUAL');
+    assert.equal(h.render().type, 'RegisterForm');
+    assert.equal(h.render().props.attendance, 'MANUAL');
+    assert.equal(h.render().props.faceConsent, false);
+    await h.render().props.onSubmit({ preventDefault() {} });
+    assert.equal(h.submitted.length, 1);
+    const { payload, captures } = h.submitted[0];
+    assert.equal(payload.attendanceMode, 'MANUAL');
+    assert.equal(payload.consentGiven, false);
+    assert.equal(payload.adultConfirmed, false);
+    assert.equal('noticeVersion' in payload, false);
+    assert.equal(captures.length, 0);
+  }
+});
+
+test('an email problem found at submission is corrected without retaking the photos', async () => {
+  const h = await loadedPage('register', FACE_OPTIONS);
+  fillFaceRegistration(h);
+  await h.render().props.onSubmit({ preventDefault() {} });
+  h.render().props.onCapturesChange(Array(7).fill('capture'));
+  h.auth.error = 'That email is already registered.';
+  h.render().props.onChangeEmail();
+  assert.equal(h.render().props.initialSection, 'account');
+  assert.match(h.render().props.errorMessage, /already registered/, 'the reason stays visible beside the email');
+  h.auth.error = ''; h.render().props.onEmailChange('other@example.test');
+  await h.render().props.onSubmit({ preventDefault() {} });
+  assert.equal(h.render().type, 'FaceStep');
+  await h.render().props.onSubmit({ preventDefault() {} });
+  assert.equal(h.submitted[0].payload.universityEmail, 'other@example.test');
+  assert.equal(h.submitted[0].captures.length, 7);
+});
+
+test('changing the date of birth to under 18 discards any face consent and photos', async () => {
+  const h = await loadedPage('register', FACE_OPTIONS);
+  fillFaceRegistration(h);
+  await h.render().props.onSubmit({ preventDefault() {} });
+  h.render().props.onCapturesChange(Array(7).fill('capture'));
+  h.render().props.onBackToDetails();
+  h.render().props.onProfileChange(studentProfile('2015-06-01'));
+  assert.equal(h.render().props.faceConsent, false);
+  h.render().props.onProfileChange(studentProfile('2000-01-01'));
+  h.render().props.onFaceConsentChange(true);
+  await h.render().props.onSubmit({ preventDefault() {} });
+  assert.equal(h.render().props.captures.length, 0);
+});
+
+test('leaving registration asks first once details are typed, and leaves only when confirmed', () => {
+  let left = 0;
+  const h = registrationPage('register', undefined, { onBack() { left++; } });
+  h.render().props.onBack(); assert.equal(left, 1, 'an untouched form closes straight away');
+  h.render().props.onFullNameChange('New Student');
+  h.render().props.onBack(); assert.equal(left, 1);
+  h.render().props.leavePrompt.onStay(); assert.equal(h.render().props.leavePrompt, null);
+  assert.equal(h.render().props.fullName, 'New Student');
+  h.render().props.onBack(); h.render().props.leavePrompt.onLeave();
+  assert.equal(left, 2); assert.equal(h.render().props.leavePrompt, null);
+});
+
+test('with the minor face flag off, a student under 18 submits manual attendance with no consent, camera or photos', async () => {
   // Face registration is unavailable here too: a minor's manual signup must not depend on it.
   const h = await loadedPage('register', { faceEnabled: false, noticeVersion: '', minorFaceEnabled: false, ...TERMS });
   fillRegistration(h, '2015-06-01');
@@ -372,10 +451,12 @@ test('with the minor face flag off, a student under 18 submits manual attendance
   assert.equal(captures.length, 0);
 });
 
-test('with the minor face flag on, a student under 18 consents under the minor notice and sends no photos', async () => {
+test('with the minor face flag on, a student under 18 starts on manual, may consent under the minor notice and sends no photos', async () => {
   const h = await loadedPage('register', { ...FACE_OPTIONS, minorFaceEnabled: true, minorNoticeVersion: 'minor-face-local-v1' });
   fillRegistration(h, '2015-06-01');
-  assert.deepEqual([...h.render().props.attendanceModes], ['FACE_LATER']);
+  assert.deepEqual([...h.render().props.attendanceModes], ['MANUAL', 'FACE_LATER']);
+  assert.equal(h.render().props.attendance, 'MANUAL', 'manual attendance is the default under 18');
+  h.render().props.onAttendanceChange('FACE_LATER');
   await h.render().props.onSubmit({ preventDefault() {} });
   assert.match(h.render().props.errorMessage, /face-data notice for students under 18/);
   assert.equal(h.submitted.length, 0);
@@ -395,19 +476,19 @@ test('face consent never carries over when the date of birth moves the student t
   fillFaceRegistration(h);
   assert.equal(h.render().props.faceConsent, true);
   h.render().props.onProfileChange(studentProfile('2015-06-01'));
-  assert.equal(h.render().props.attendance, 'FACE_LATER');
-  assert.equal(h.render().props.faceConsent, false);
-  // Changing the date of birth back does not restore the earlier tick.
+  assert.equal(h.render().props.attendance, 'MANUAL');
+  h.render().props.onAttendanceChange('FACE_LATER');
+  assert.equal(h.render().props.faceConsent, false, 'the adult tick does not carry over to the minor notice');
+  h.render().props.onFaceConsentChange(true);
+  // Changing the date of birth back does not restore the earlier tick, nor carry the minor one to the adult notice.
   h.render().props.onProfileChange(studentProfile('2000-01-01'));
   assert.equal(h.render().props.attendance, 'FACE');
   assert.equal(h.render().props.faceConsent, false);
 });
 
-test('a claim that switches to manual attendance and back must give face consent again', async () => {
-  const h = await loadedPage('register', FACE_OPTIONS,
-    { purpose: 'STUDENT_REGISTRATION', role: 'STUDENT', email: 'new@example.test', token: 'proof', existingAccount: true });
-  fillRegistration(h);
-  h.render().props.onFaceConsentChange(true);
+test('switching to manual attendance and back means giving face consent again', async () => {
+  const h = await loadedPage('register', FACE_OPTIONS);
+  fillFaceRegistration(h);
   assert.equal(h.render().props.faceConsent, true);
   h.render().props.onAttendanceChange('MANUAL');
   assert.equal(h.render().props.faceConsent, false);
@@ -415,9 +496,10 @@ test('a claim that switches to manual attendance and back must give face consent
   assert.equal(h.render().props.faceConsent, false);
 });
 
-test('only a link that claims a school-created account offers manual attendance to an adult', async () => {
-  const claim = await loadedPage('register', FACE_OPTIONS,
-    { purpose: 'STUDENT_REGISTRATION', role: 'STUDENT', email: 'new@example.test', token: 'proof', existingAccount: true });
+test('a link that claims a school-created account offers the same modes as a new signup and keeps the email proof', async () => {
+  const link = existingAccount => ({ verification: { purpose: 'STUDENT_REGISTRATION', role: 'STUDENT',
+    email: 'new@example.test', token: 'proof', ...(existingAccount ? { existingAccount } : {}) } });
+  const claim = await loadedPage('register', FACE_OPTIONS, link(true));
   fillRegistration(claim);
   assert.deepEqual([...claim.render().props.attendanceModes], ['FACE', 'MANUAL']);
   claim.render().props.onAttendanceChange('MANUAL');
@@ -426,10 +508,9 @@ test('only a link that claims a school-created account offers manual attendance 
   assert.equal(claim.submitted[0].payload.attendanceMode, 'MANUAL');
   assert.equal(claim.submitted[0].payload.emailProof, 'proof');
   assert.equal(claim.submitted[0].captures.length, 0);
-  const signup = await loadedPage('register', FACE_OPTIONS,
-    { purpose: 'STUDENT_REGISTRATION', role: 'STUDENT', email: 'new@example.test', token: 'proof' });
+  const signup = await loadedPage('register', FACE_OPTIONS, link(false));
   fillRegistration(signup);
-  assert.deepEqual([...signup.render().props.attendanceModes], ['FACE'], 'a missing existingAccount is a new signup');
+  assert.deepEqual([...signup.render().props.attendanceModes], ['FACE', 'MANUAL']);
 });
 
 test('student registration opens the original form directly while staff activation still verifies email', () => {

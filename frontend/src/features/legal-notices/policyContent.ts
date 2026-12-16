@@ -3,21 +3,29 @@
  * Every text is a draft pending privacy and legal review, and the placeholders must be filled in before release.
  */
 export type PolicyKind = 'terms' | 'privacy' | 'face-adult' | 'face-minor' | 'guardian-face';
-/** Where face data is processed: the local service, the CARES laboratory, or CARES with a local backup template. */
-export type FaceProvider = 'local' | 'cares' | 'cares-backup';
+/**
+ * Where face data is processed: the local service, the ClassLens OpenVINO service (adults only), the CARES laboratory,
+ * or CARES with a local backup template.
+ */
+export type FaceProvider = 'local' | 'openvino' | 'cares' | 'cares-backup';
 
 export interface PolicySection { readonly heading: string; readonly body: readonly string[] }
 export interface PolicyDocument { readonly title: string; readonly sections: readonly PolicySection[] }
 
 export const POLICY_PLACEHOLDERS = ['[School legal name]', '[School address]', '[Privacy officer email]', '[Data storage location]'] as const;
 
-/** The school's alternative to face registration at self-signup (decision E2, 2026-12-13). */
-export const SCHOOL_ACCOUNT_ALTERNATIVE = 'If you do not want face recognition, ask the school. It creates your account '
-  + 'with manual attendance.';
+/** Face attendance is optional at every signup (sync decision S1, 2026-12-16, following upstream #41). */
+export const MANUAL_ATTENDANCE_CHOICE = 'Face attendance is optional: you can choose manual attendance when you sign up.';
 
-export function faceProvider(provider?: 'cares' | 'local' | null, localBackup?: boolean | null): FaceProvider {
+export function faceProvider(provider?: 'cares' | 'local' | 'openvino' | null, localBackup?: boolean | null): FaceProvider {
+  if (provider === 'openvino') return 'openvino';
   if (provider !== 'cares') return 'local';
   return localBackup ? 'cares-backup' : 'cares';
+}
+
+/** Face data stays on the ClassLens server; only CARES sends photos to the laboratory. */
+function onClassLens(provider: FaceProvider) {
+  return provider === 'local' || provider === 'openvino';
 }
 
 /** The 4C notice versions name their provider, so a page that only has the version can still show the right text. */
@@ -29,8 +37,11 @@ export function faceProviderFromNotice(noticeVersion?: string | null): FaceProvi
 
 function processing(provider: FaceProvider, owner: 'your' | 'the student’s'): PolicySection {
   const subject = owner === 'your' ? 'that you are' : 'that the student is';
-  const where = provider === 'local'
-    ? [`Seven face photos create an encrypted face template on the ClassLens server. ClassLens uses it to suggest ${subject} present in class photos and at the entrance kiosk.`]
+  const where = onClassLens(provider)
+    ? [
+      `Seven face photos create an encrypted face template on the ClassLens server. ClassLens uses it to suggest ${subject} present in class photos and at the entrance kiosk.`,
+      ...(provider === 'openvino' ? ['The ClassLens visual service also checks the head position in each photo. It does not send photos to the CARES laboratory service.'] : []),
+    ]
     : [
       `Seven face photos are sent to the CARES laboratory server, which stores them under a random ClassLens reference, not ${owner} name or student ID. The laboratory service is used to suggest who is present in class photos and at the entrance kiosk.`,
       'The current connection to the laboratory has no way to delete those photos remotely. Withdrawal stops ClassLens from using them, but the laboratory keeps its stored copy; laboratory staff must handle requests to remove it.',
@@ -38,7 +49,8 @@ function processing(provider: FaceProvider, owner: 'your' | 'the student’s'): 
     ];
   return {
     heading: 'What face attendance does',
-    body: [...where, 'Teachers review attendance suggestions. No emotion, attention, sleep or fatigue is inferred, and a missing face is never treated as an absence.'],
+    body: [...where, 'Each photo is checked for quality as soon as it is taken; ClassLens does not save photos during that check.',
+      'Teachers review attendance suggestions. No emotion, attention, sleep or fatigue is inferred, and a missing face is never treated as an absence.'],
   };
 }
 
@@ -54,10 +66,9 @@ function alternative(provider: FaceProvider): PolicySection {
   return {
     heading: 'Manual attendance and withdrawal',
     body: [
-      'Manual attendance by the teacher gives the same access to classes. Signing up yourself includes face registration. '
-        + SCHOOL_ACCOUNT_ALTERNATIVE,
+      'Manual attendance by the teacher gives the same access to classes. ' + MANUAL_ATTENDANCE_CHOICE,
       'Consent can be withdrawn at any time from the student profile, through “Parent or guardian? Withdraw face-data consent” on the sign-in page, or by contacting the school. Withdrawal deletes ClassLens face templates and pending matches straight away; attendance that was already confirmed remains.'
-        + (provider === 'local' ? '' : ' Photos already stored on the CARES laboratory server are not deleted by withdrawal.'),
+        + (onClassLens(provider) ? '' : ' Photos already stored on the CARES laboratory server are not deleted by withdrawal.'),
     ],
   };
 }
@@ -120,7 +131,7 @@ const TERMS: PolicyDocument = {
     ] },
     { heading: 'Attendance and reports', body: [
       'Attendance suggestions from photos or the kiosk are checked by teachers. Reports are written and published by the school.',
-      'Signing up yourself includes face registration. ' + SCHOOL_ACCOUNT_ALTERNATIVE,
+      MANUAL_ATTENDANCE_CHOICE,
     ] },
     { heading: 'Fees and payments', body: [
       'A payment submitted in the app is recorded only after the school checks the actual cash or bank record.',
