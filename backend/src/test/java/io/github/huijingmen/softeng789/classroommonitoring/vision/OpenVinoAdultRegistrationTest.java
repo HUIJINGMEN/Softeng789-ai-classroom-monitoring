@@ -1,22 +1,23 @@
 package io.github.huijingmen.softeng789.classroommonitoring.vision;
 
+import io.github.huijingmen.softeng789.classroommonitoring.auth.accountlinks.GuardianFacePolicy;
 import io.github.huijingmen.softeng789.classroommonitoring.auth.accountlinks.SignupApproval;
+import io.github.huijingmen.softeng789.classroommonitoring.auth.accountlinks.SignupConsentPolicy;
 import io.github.huijingmen.softeng789.classroommonitoring.auth.accountlinks.SignupTestProfiles;
+import io.github.huijingmen.softeng789.classroommonitoring.dto.AuthResponse;
+import io.github.huijingmen.softeng789.classroommonitoring.dto.RegisterStudentRequest;
+import io.github.huijingmen.softeng789.classroommonitoring.dto.StudentProfileInput;
 import io.github.huijingmen.softeng789.classroommonitoring.entity.Course;
 import io.github.huijingmen.softeng789.classroommonitoring.entity.CourseOffering;
-import io.github.huijingmen.softeng789.classroommonitoring.repository.CourseOfferingRepository;
-import io.github.huijingmen.softeng789.classroommonitoring.repository.CourseRepository;
-import io.github.huijingmen.softeng789.classroommonitoring.dto.RegisterStudentRequest;
 import io.github.huijingmen.softeng789.classroommonitoring.entity.StudentLevel;
 import io.github.huijingmen.softeng789.classroommonitoring.entity.Teacher;
+import io.github.huijingmen.softeng789.classroommonitoring.repository.CourseOfferingRepository;
+import io.github.huijingmen.softeng789.classroommonitoring.repository.CourseRepository;
 import io.github.huijingmen.softeng789.classroommonitoring.repository.StudentRepository;
 import io.github.huijingmen.softeng789.classroommonitoring.repository.TeacherRepository;
 import io.github.huijingmen.softeng789.classroommonitoring.service.AuthService;
 import io.github.huijingmen.softeng789.classroommonitoring.service.SessionClock;
 import io.github.huijingmen.softeng789.classroommonitoring.service.StudentService;
-import io.github.huijingmen.softeng789.classroommonitoring.auth.accountlinks.GuardianFacePolicy;
-import io.github.huijingmen.softeng789.classroommonitoring.auth.accountlinks.SignupConsentPolicy;
-import io.github.huijingmen.softeng789.classroommonitoring.dto.StudentProfileInput;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Base64;
@@ -129,6 +130,56 @@ class OpenVinoAdultRegistrationTest {
         byte[] fixture = Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
         return POSES.stream().map(pose ->
                 (MultipartFile) new MockMultipartFile("images", pose + ".png", "image/png", fixture)).toList();
+    }
+
+    private AuthResponse expiredAdult() {
+        enableEnrollment();
+        var student = auth.registerStudent(adult(), metadata(), photos());
+        var row = pending.findById(student.id()).orElseThrow();
+        row.expiresAt = Instant.now().minusSeconds(1);
+        pending.saveAndFlush(row);
+        faces.purge();
+        return student;
+    }
+
+    @Test void pendingOpenVinoCheckRequiresPoseAndUsesTheRegistrationGateway() throws Exception {
+        var student = expiredAdult();
+        String check = "/api/auth/students/" + student.id() + "/registration-capture-check";
+        var image = new MockMultipartFile("image", "front.png", "image/png", photos().getFirst().getBytes());
+        String token = "Bearer " + student.token();
+        mvc.perform(multipart(check).file(image).with(browserSession(token))).andExpect(status().isBadRequest());
+        mvc.perform(multipart(check).file(image).param("expectedPose", "invalid").with(browserSession(token)))
+                .andExpect(status().isBadRequest());
+        verify(gateway, never()).checkRegistrationCapture(any(), any());
+        var result = json.createObjectNode().put("accepted", false);
+        result.putArray("reasons").add("POSE_MISMATCH");
+        when(gateway.checkRegistrationCapture(any(), eq("front"))).thenReturn(result);
+        mvc.perform(multipart(check).file(image).param("expectedPose", "front").with(browserSession(token)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.reasons[0]").value("POSE_MISMATCH"));
+        verify(gateway).checkRegistrationCapture(any(), eq("front"));
+        verify(gateway, never()).checkCapture(any());
+        var summary = faces.submitCaptures(student.id(), true, faces.notice(), true, metadata(), photos());
+        assertThat(summary.faceSetup()).isEqualTo("PHOTOS_PENDING");
+        verify(gateway, times(2)).enrollRegistration(anyList());
+        verify(gateway, never()).enroll(anyList());
+    }
+
+    @Test void signupAndPendingKeepSinglePhotoRetakeDetails() throws Exception {
+        var student = expiredAdult();
+        String message = "Capture 3 of 7 (Left): Retake 3";
+        when(gateway.enrollRegistration(anyList())).thenThrow(new ResponseStatusException(UNPROCESSABLE_ENTITY, message));
+        var first = multipart("/api/auth/register/student")
+                .file(new MockMultipartFile("registration", "", "application/json", json.writeValueAsBytes(adult())))
+                .with(csrf());
+        var retry = multipart("/api/auth/students/" + student.id() + "/registration-captures")
+                .param("consentGiven", "true").param("adultConfirmed", "true").param("noticeVersion", faces.notice())
+                .with(browserSession("Bearer " + student.token()));
+        for (var submission : List.of(first, retry)) {
+            submission.file(new MockMultipartFile("metadata", "", "text/plain", metadata().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            for (var photo : photos()) submission.file((MockMultipartFile) photo);
+            mvc.perform(submission).andExpect(status().is(422)).andExpect(jsonPath("$.detail").value(message));
+        }
+        assertThat(pending.findById(student.id()).orElseThrow().encryptedPayload).isNull();
     }
 
     @Test void adultRegistrationUsesNewPoseCheckedEnrollmentAndBecomesKioskReadyAfterApproval() {
