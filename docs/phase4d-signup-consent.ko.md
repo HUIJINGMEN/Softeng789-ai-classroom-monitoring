@@ -5,21 +5,25 @@
 ## 범위와 담당
 
 Phase 4D는 Phase 4C(upstream PR #40, `f09b2a0`) 위에서 백엔드와 프론트엔드를 나눠 다시 만들었습니다.
-예전 4D는 upstream PR #38 이전 코드를 기준으로 했기 때문에 병합하지 않고 동작만 옮겨 왔습니다.
+예전 4D는 upstream PR #38 이전 코드를 기준으로 했기 때문에 병합하지 않고 동작만 옮겨 왔습니다. 2판(v2)은
+upstream PR #41(`ae473db`: 자체 호스팅 비전 API와 그 가입 카메라)을 두 부분에 병합하고 동기화 결정 S1–S4를
+따릅니다.
 
-| 부분 | 구현 | 리뷰 | 브랜치 |
+| 부분 | 구현 | 리뷰 | 브랜치(v1 → v2) |
 | --- | --- | --- | --- |
-| 백엔드와 V15 마이그레이션 | Codex | Claude (코드·보안 리뷰) | `codex-feat/signup-consent` |
-| 프론트엔드 | Claude | Codex | `claude-feat/signup-consent` |
-| 통합, UI 확인, 이 가이드 | Claude | Codex | `dojun-feat/signup-consent` |
+| 백엔드와 V15 마이그레이션 | Codex | Claude (코드·보안 리뷰) | `codex-feat/signup-consent` → `codex-feat/signup-consent-v2` |
+| 프론트엔드 | Claude | Codex | `claude-feat/signup-consent` → `claude-feat/signup-consent-v2` |
+| 통합, UI 확인, 이 가이드 | Claude | Codex | `dojun-feat/signup-consent` → `dojun-feat/signup-consent-v2` |
 
 Phase 4D가 추가하는 것:
 
 - 가입할 때 학생과 주 보호자의 약관·개인정보 처리방침 동의
-- 가입 기본값으로 얼굴 등록, 18세 미만 학생을 위한 별도 경로
+- 가입할 때 얼굴 출석과 수동 출석 중 선택, 18세 미만 학생을 위한 별도 얼굴 경로
 - 보호자 동의 뒤 승인 대기 중 촬영
 - Level, 수업, 보호자 확인, 사진 결정을 한 번에 처리하는 관리자 승인
-- 모든 얼굴 등록 카메라가 함께 쓰는 하나의 촬영 컴포넌트
+- 가입과 승인 대기 중 촬영이 함께 쓰는 PR #41 카메라. 교사 감독 등록은 자체 카메라를 유지하고 준비 상태
+  확인 뒤에만 엽니다.
+- v2의 작은 동작 안내 개선 세 가지(U1–U3)
 
 Phase 4C 규칙은 그대로입니다. 18세 미만 학생의 얼굴은 학생 본인 동의, 주 보호자의 얼굴 데이터 동의,
 `MINOR_FACE_ENABLED`가 모두 있어야 처리합니다. 얼굴 처리를 거부하거나 철회해도 수업 이용은 같고 수동
@@ -29,17 +33,20 @@ Phase 4C 규칙은 그대로입니다. 18세 미만 학생의 얼굴은 학생 �
 
 | | 결정 |
 | --- | --- |
-| E1 | PR #40 head인 `f09b2a0`에서 시작했습니다. #40 리뷰 수정은 4D 브랜치로 병합해 옵니다. |
-| E2 | 가입 기본값은 얼굴 등록입니다. 스스로 가입하는 성인은 동의하고 사진 7장을 내야 합니다. 가입 화면은 얼굴 인식을 원하지 않으면 학교에 요청하라고 안내하고, 학교가 수동 출석으로 계정을 만듭니다. 학교가 만든 계정을 활성화(claim)할 때는 수동 출석을 고를 수 있습니다. |
-| E3 | `MINOR_FACE_ENABLED`가 꺼져 있으면(법률 검토 전 운영 환경) 미성년자는 수동 출석으로 가입합니다. 승인 뒤 플래그가 켜지면 Phase 4C 동의 패널로 얼굴 출석을 신청할 수 있습니다. |
-| E4 | 자동 촬영 가이드는 `local` provider에서만 실행합니다. CARES는 팀원이 가이드를 끈 이유를 설명할 때까지 포즈 안내와 수동 촬영을 유지합니다. |
+| E1 | PR #40 head인 `f09b2a0`에서 시작했습니다. #40 리뷰 수정은 4D 브랜치로 병합해 옵니다. v2는 PR #41(`ae473db`)을 merge commit으로 병합합니다. |
+| S1 | 모든 자가 가입과 계정 활성화(claim)는 성인·미성년자 모두 사진 없이 수동 출석을 고를 수 있습니다. 새 성인은 얼굴을 골라야 했던 E2를 대신합니다. |
+| S2 | `MINOR_FACE_ENABLED` 기본값은 PR #41대로 `false`이고, 운영 환경은 법률 검토 전까지 꺼 둡니다. 꺼져 있으면 미성년자는 수동 출석으로 가입하고, 승인 뒤 플래그가 켜지면 Phase 4C 동의 패널로 신청합니다. 로컬 기본값을 `true`로 둔 E3를 대신합니다. |
+| S3 | 가입과 승인 대기 중 촬영은 PR #41 카메라를 기준으로 합니다. `local`에서만 가이드를 쓰던 E4를 대신합니다. "촬영 가이드"를 보세요. |
+| S4 | OpenVINO는 성인 전용입니다. OpenVINO에서는 플래그가 켜져 있어도 미성년자에게 얼굴 동의 요청, 촬영, 사진 제출, 얼굴 승인이 없습니다. 가입과 보호자의 가입 허락은 그대로 진행됩니다. |
 | M2 | 보호자 확인은 이메일 확인(`EMAIL_ATTESTATION`)으로 충분하며, 미성년자 얼굴 사진에도 적용합니다. 프로토타입용이며 출시 전에 다시 확인합니다. |
 | 계약 10번 | 승인 대기 중인 미성년자는 주 보호자가 아직 활동하지 않았다면 얼굴 동의를 잃지 않고 주 보호자 정보를 고칠 수 있습니다. "주 보호자 정보 고치기"를 보세요. |
 
 ## 가입
 
 `GET /api/auth/registration-options`에 `termsVersion`(`terms-v1`), `privacyVersion`(`privacy-v1`),
-`minorFaceEnabled`, `minorNoticeVersion`(현재 provider의 Phase 4C 미성년자 고지)이 추가됩니다.
+`minorFaceEnabled`, `minorNoticeVersion`(현재 provider의 Phase 4C 미성년자 고지)이 추가됩니다. PR #41부터
+`provider`는 `openvino`일 수도 있습니다. 아래 "미성년자 얼굴 가능"은 플래그가 켜져 있고, provider가 `local`
+또는 CARES이며, 얼굴 등록이 구성된 경우를 뜻합니다.
 
 모든 자가 가입과 계정 활성화는 현재 약관과 개인정보 처리방침에 동의해야 합니다. 요청에는 `level`과
 `classOfferingIds`가 없어야 합니다. Level은 승인 전까지 정해지지 않고, 계정 활성화는 학교가 정한 Level과
@@ -47,14 +54,16 @@ Phase 4C 규칙은 그대로입니다. 18세 미만 학생의 얼굴은 학생 �
 
 | 학생 | `attendanceMode` | 동의와 사진 |
 | --- | --- | --- |
-| 성인, 새 자가 가입 | `FACE` | 본인 동의, `adultConfirmed=true`, 현재 성인 고지, 사진 7장. `MANUAL`은 E2 안내문과 함께 거절 |
-| 미성년자, 새 자가 가입, 플래그 켜짐 | `FACE_LATER` | 현재 미성년자 고지에 대한 본인 동의, `adultConfirmed=false`, 사진 없음 |
-| 미성년자, 새 자가 가입, 플래그 꺼짐 | `MANUAL` | 동의와 사진 없음. 얼굴 단계에 18세 미만은 아직 얼굴 출석을 쓸 수 없다고 표시 |
-| 학교가 만든 계정 활성화 | 성인은 `FACE` 또는 `MANUAL`, 미성년자는 `MANUAL` 또는 플래그가 켜졌을 때 `FACE_LATER` | 위와 같음 |
+| 성인, 새 자가 가입 또는 계정 활성화 | `FACE` 또는 `MANUAL` | `FACE`(얼굴 등록을 쓸 수 있을 때만): 본인 동의, `adultConfirmed=true`, 현재 성인 고지, 사진 7장. `MANUAL`: 얼굴 동의와 사진 없음 |
+| 미성년자, 새 자가 가입 또는 계정 활성화, 미성년자 얼굴 가능 | `FACE_LATER` 또는 `MANUAL` | `FACE_LATER`: 현재 미성년자 고지에 대한 본인 동의, `adultConfirmed=false`, 사진 없음 |
+| 미성년자, 미성년자 얼굴 불가(플래그 꺼짐, OpenVINO, 얼굴 미구성) | `MANUAL` | 동의와 사진 없음. 가입 화면에 지금은 18세 미만이 얼굴 출석을 쓸 수 없다고 표시 |
+
+얼굴 단계에는 수동 출석으로 가는 링크("Prefer not to use face photos?"와 카메라의 "Use manual attendance")가
+있어서 가입 화면을 떠나지 않고 바꿀 수 있습니다.
 
 `POST /api/auth/account-links/inspect`는 유효한 `STUDENT_REGISTRATION` 링크에 `existingAccount`를
-돌려줍니다. 학교가 만든 계정의 링크면 `true`, 새 이메일이면 `false`입니다. 가입 화면은 `true`일 때만 수동
-출석을 보여 줍니다. 서버는 가입 요청 때 계정 연결을 다시 확인합니다.
+돌려줍니다. 학교가 만든 계정의 링크면 `true`, 새 이메일이면 `false`입니다. S1부터 가입 화면은 어느 쪽이든
+수동 출석을 보여 줍니다. 서버는 가입 요청 때 계정 연결을 다시 확인합니다.
 
 ## 보호자 방문
 
@@ -64,8 +73,8 @@ Phase 4C 규칙은 그대로입니다. 18세 미만 학생의 얼굴은 학생 �
 - 방문자가 부모 또는 법정 보호자라는 확인(`guardianAttested`)
 - `guardian-signup-v1`에 따른 가입 허락
 - 현재 약관과 개인정보 처리방침 동의
-- 얼굴 동의가 제안된 경우(`faceConsentOffered`: `FACE_LATER`인 미성년자, 플래그 켜짐, 본인 동의가 철회되지
-  않음) 현재 provider의 Phase 4C 보호자 고지(`guardianFaceNoticeVersion`)에 대한 동의 또는 거부. 둘 중 하나를
+- 얼굴 동의가 제안된 경우(`faceConsentOffered`: `FACE_LATER`인 미성년자, 미성년자 얼굴 가능, 본인 동의가
+  철회되지 않음) 현재 provider의 Phase 4C 보호자 고지(`guardianFaceNoticeVersion`)에 대한 동의 또는 거부. 둘 중 하나를
   꼭 골라야 합니다.
 
 동의하면 현재 주 보호자 revision에 Phase 4C `GuardianFaceConsent` grant(`GUARDIAN_VERIFICATION_LINK`)를
@@ -87,14 +96,19 @@ Phase 4C 규칙은 그대로입니다. 18세 미만 학생의 얼굴은 학생 �
 | `PHOTOS_PENDING` | 사진 7장이 학교의 확인을 기다림 |
 | `PHOTOS_EXPIRED` | 사진(성인 또는 미성년자)이 확인 전에 만료됨 |
 
-미성년자의 `captureAllowed`에는 다음이 모두 필요합니다: 승인 대기, 플래그 켜짐, 철회되지 않은 본인 동의,
+미성년자의 `captureAllowed`에는 다음이 모두 필요합니다: 승인 대기, 미성년자 얼굴 가능, 철회되지 않은 본인 동의,
 현재 revision에 대한 주 보호자 이메일 인증·가입 허락·보호자 확인, 현재 provider의 보호자 고지로 받은 열린
 Phase 4C grant. 관계 확인은 승인 때 합니다. 이 조건을 갖춘 미성년자는 기다리는 사진을 바꾸거나 만료 뒤 다시
 촬영할 수도 있습니다. 성인은 사진이 만료된 뒤에만 다시 촬영할 수 있습니다.
 
-학생은 대기 화면에서 촬영합니다.
+얼굴 경로를 더 이상 끝낼 수 없으면(미성년자 얼굴 불가 상태의 미성년자, 얼굴 등록이 꺼진 상태의 성인) 대기
+화면이 그렇다고 알리고, 촬영 버튼을 숨기고, 수동 출석을 안내합니다. 끝낼 수 없는 얼굴 경로를 기다리라고 하지
+않습니다. 미성년자는 그래도 주 보호자의 가입 허락이 필요합니다("Email my main guardian").
 
-- `POST .../registration-capture-check`: `image` 한 장. 가입 때와 같은 사진별 검사입니다.
+학생은 대기 화면에서 가입과 같은 카메라로 촬영합니다.
+
+- `POST .../registration-capture-check`: `image` 한 장. 가입 때와 같은 사진별 검사이며, OpenVINO에서는
+  요구한 포즈도 검사합니다. 대기 중 검사는 공개 가입의 `adultConfirmed`를 보내지 않습니다.
 - `POST .../registration-captures`: `metadata`, `images` 7장(합계 7 MiB), `consentGiven=true`, 현재 고지,
   성인은 `adultConfirmed=true`. 포즈 순서는 `front, slight_left, left, slight_right, right, chin_up,
   chin_down`입니다.
@@ -104,8 +118,15 @@ Phase 4C grant. 관계 확인은 승인 때 합니다. 이 조건을 갖춘 미�
   서버 인스턴스별 메모리에서 셉니다. 넘으면 429 problem+json `Too many photo requests. Wait and try again.`을
   돌려주고 `Retry-After`는 없습니다.
 
+대기 화면에서는:
+
+- 제출이 413이나 429를 받으면 사진 7장을 그대로 두고 서버 안내를 보여 주며, 저절로 다시 보내지 않습니다.
+- 사진을 지목한 422(`Capture N of 7 …`)는 그 사진만 다시 찍게 하고 서버의 상세 문구를 유지합니다.
+- 409는 등록이 바뀌었다는 뜻입니다. 상태를 다시 읽고 더 이상 촬영할 수 없으면 카메라를 닫습니다.
+- 사진별 검사가 실패하면(429, 503 포함) 학생이 다시 시작할 때까지 자동 촬영을 멈춥니다.
+
 "Use manual attendance"(`PUT .../registration-attendance/manual`)는 가입 시점 동의를 끝내고 기다리던 사진을
-지웁니다.
+지웁니다. v2에서는 먼저 확인창을 띄웁니다(U3).
 
 ## 주 보호자 정보 고치기
 
@@ -128,7 +149,8 @@ face photos waiting for the school"을 체크해야 저장할 수 있습니다. 
 저장(전화번호, 보조 보호자)은 카메라를 닫지 않습니다. 저장할 때마다 대기 화면이 등록 상태를 다시 읽고, 더 이상
 촬영할 수 없으면 열려 있던 카메라를 닫습니다. 상태 응답이 촬영을 거부하면 프로필 조회가 늦거나 실패해도 그 즉시 카메라를 닫습니다.
 촬영은 가장 최근 조회 결과로만 시작할 수 있습니다. 조회하는 동안은 "Checking your registration…"이 보이고,
-조회가 실패하면 오류와 "Try again" 버튼이 나오며 조회에 성공할 때까지 촬영할 수 없습니다. 보호자 메일을 요청하면 "Email requested"라고 알립니다. 서버는
+조회가 실패하면 오류와 "Try again" 버튼이 나오며 조회에 성공할 때까지 촬영할 수 없습니다. 보호자 메일을 요청하면
+"Verification email requested. Ask your guardian to check their inbox and spam folder."라고 알립니다. 서버는
 요청을 접수(202)만 하기 때문입니다.
 
 ## 철회
@@ -165,6 +187,8 @@ DETAILS_REQUIRED | EMAIL_PENDING | SIGNUP_PERMISSION_PENDING | READY}`가 추가
 하나라도 바뀌면 풀립니다. 대기 목록은 승인이나 거절보다 먼저 시작한 새로고침 결과를 버립니다. 기다리는
 사진이 7장이 아니거나 화면이 모르는 얼굴 등록 상태면 "Face setup needs checking"으로 보고 승인을 막은 채
 "Reload photos"를 보여 줍니다. 그래서 아무도 확인하지 않은 사진이 수동 출석 승인으로 지워지는 일이 없습니다.
+빠르게 두 번 누르거나 Enter를 눌러도 승인이나 거절은 한 번만 보내고, 검토 창이 닫힌 뒤 Toast로 결과를
+알립니다(U1, U2).
 
 ## 승인 알림 메일
 
@@ -174,17 +198,46 @@ DETAILS_REQUIRED | EMAIL_PENDING | SIGNUP_PERMISSION_PENDING | READY}`가 추가
 
 ## 촬영 가이드
 
-가입, 계정 활성화, 승인 대기 중 촬영, 교사 감독 등록이 같은 촬영 컴포넌트(`RegistrationCamera`)를 씁니다.
+가입, 계정 활성화, 승인 대기 중 촬영이 PR #41 카메라(`RegistrationCamera`)를 함께 씁니다. 대기 화면은 자체
+검사 경로를 넘기고 공개 가입의 동의 필드는 넘기지 않습니다.
 
-- `local` provider에서는 브라우저 안 가이드가 맞는 자세로 1초 동안 멈추면 자동으로 찍습니다. 사진이
-  거부되면 2초 기다린 뒤 다시 시도합니다. 가이드가 실패하면 "Retry automatic capture"와 "Capture photo"가
-  남습니다.
-- CARES에서는 가이드가 꺼져 있고 포즈 안내와 "Capture photo"를 씁니다.
-- "Retake N", "Cancel retake", "Retake all"은 그대로입니다. 소리는 켜기 전까지 꺼져 있습니다.
-- 어느 쪽이든 서버가 모든 사진을 검사합니다. 가이드는 실제 사람인지 확인하지 않습니다.
+- OpenVINO(성인 전용): 자동으로만 찍고 서버가 사진마다 포즈도 검사합니다. 고칠 수 있는 거부(흐림, 조명,
+  포즈 등)는 잠시 뒤 다시 시도하며 포즈에는 방향 안내를 붙입니다. 요청이 실패하면 "Resume auto capture"를
+  누를 때까지 자동 촬영을 멈춥니다. 수동 셔터는 없습니다.
+- `local`: "Start auto capture"로 브라우저 안 가이드를 실행합니다. 자동 촬영이 돌지 않을 때는 "Capture
+  photo"를 쓸 수 있습니다.
+- CARES: 포즈 안내와 "Capture photo"를 쓰고 자동 촬영은 없습니다.
+- 사진별 재촬영, "Cancel retake", "Retake all photos"는 모든 provider에서 됩니다. 최종 제출이 사진을
+  지목하면(`Capture N of 7 …`, 422) 그 사진만 다시 엽니다.
+- 카메라의 "Use manual attendance"는 가입 화면에서는 수동 출석으로 바꾸고, 대기 화면에서는 U3 확인창을 엽니다.
+- 어느 쪽이든 서버가 모든 사진을 검사합니다. 어떤 가이드도 실제 사람인지 확인하지 않습니다.
 
-교사 감독 등록은 열릴 때 학생의 얼굴 상태를 읽고, 얼굴 출석이 켜져 있고 학생 동의가 유효할 때만 카메라를
-켭니다. 확인에 실패하면 "Try again"과 "Close enrollment"만 보여 줍니다.
+교사 감독 등록은 PR #41 카메라와 API(`POST /api/vision/students/{id}/capture-check`, 변경 없음)를 그대로
+씁니다. 카메라를 열기 전에 학생의 얼굴 프로필을 다시 읽습니다(`enrollmentReadiness`: 얼굴 출석 켜짐, 동의
+유효). 준비되지 않은 프로필은 이유를 보여 주고 카메라를 열지 않습니다. 조회에 실패하면 "Try again"과 "Close
+enrollment"만 보여 줍니다. 가입용 성인 확인이나 포즈 검사를 강제하지 않습니다.
+
+## 동작 안내(v2)
+
+v2는 아래 세 가지만 더합니다. 나머지 편의 기능은 Phase 4E로 넘깁니다.
+
+- U1 결과 안내: 결과를 알아보기 어려운 동작은 요청이 끝난 뒤 버튼 옆 상태 문구나 화면의 Toast로 한 번만
+  알립니다. 프로필 편집기는 "Profile saved."를 Save 옆에, 메일 결과를 메일 버튼 옆에 보여 줍니다. 메일 요청은
+  "Verification email requested. Ask your guardian to check their inbox and spam folder."(학생 본인 메일은
+  "Check your inbox and spam folder.")라고 알립니다. 서버는 접수(202)만 하므로 메일이 도착했다고 말하지
+  않습니다. 관리자 보호자 검토는 "Relationship check recorded."를, 승인·거절은 검토 창이 닫힌 뒤 Toast를
+  보여 줍니다. 실패하면 이유와 다시 시도할 방법을 유지합니다. 가입, 보호자 방문, 계정 활성화 지원은 이미
+  화면이 바뀌거나 결과를 알려 주므로 더하지 않습니다.
+- U2 진행 표시와 중복 요청 방지: 누른 버튼에 진행 문구("Saving…", "Requesting email…", "Submitting
+  securely…", "Switching…", "Approving…", "Rejecting…")를 보여 주고, 버튼이나 Enter를 아무리 빨리 눌러도
+  요청은 한 번만 보냅니다. 같은 동작과 충돌하는 동작만 잠급니다. 대기 화면의 보호자 메일과 수동 전환은 서로
+  잠그지 않습니다. 실패하거나 시간이 초과되면 다시 시도할 수 있습니다. 서버 검사는 그대로입니다.
+- U3 수동 전환 확인: 대기 화면에서 "Use manual attendance"(또는 카메라의 링크)를 누르면 기존 PUT 전에
+  "Switch to manual attendance?" 확인창을 띄웁니다. 가입 얼굴 동의가 끝난다고 알리고, 기다리는 사진이 있을
+  때만 ClassLens 대기 사진을 지운다고 말하며("Remove photos and switch"), 그때 CARES 연구실 서비스가 보관한
+  사본은 여기서 지우지 못한다는 점을 덧붙입니다. Cancel, Esc, 닫기 버튼은 요청을 보내지 않고 확인은 한 번만
+  보냅니다. 실패하면 확인창에 이유를 남기고 완료로 표시하지 않습니다. 첫 가입의 수동 선택과 다른 철회
+  경로에는 확인창을 넣지 않습니다.
 
 ## 약관과 고지문
 
@@ -207,17 +260,27 @@ legacy-webcam overlay에서는 같은 마이그레이션이 V16입니다.
 ## 알려진 한계
 
 - M2: 이메일 확인만으로 미성년자 얼굴 사진을 쓸 수 있습니다. 출시 전에 다시 확인합니다.
-- `MINOR_FACE_ENABLED`는 법률 검토 전까지 `application.yml`에서 `true`, `application-production.yml`에서
-  `false`입니다.
+- `MINOR_FACE_ENABLED`는 미성년자 얼굴 법률 검토 전까지 `application.yml`과 `application-production.yml`
+  모두 `false`입니다(S2). 로컬이나 테스트 스택에서만 켭니다.
 - 약관과 고지문은 초안입니다.
 - CARES의 경우 연구실 서버에 저장된 사진은 철회해도 지워지지 않습니다.
 - 예전 얼굴 등록 API는 이 규칙 밖에 있습니다(Phase 4C 알려진 한계).
-- CARES에서는 가이드가 꺼져 있습니다(E4).
+- CARES에는 자동 촬영이 없습니다(S3).
 - 촬영 횟수 제한은 서버 인스턴스별입니다.
 - `VisionServiceTest.historyIsBoundedAndInvalidChangesDoNotLeaveEvents`는 두 기록의 시각이 같으면 실패할 수
   있습니다. 수정(`62db647`)은 이 브랜치에 없습니다.
 
 ## 검증
+
+v2 프론트엔드, `claude-feat/signup-consent-v2`의 `6b92758`(이 가이드 전 마지막 코드 커밋):
+
+| 검사 | 결과 |
+| --- | --- |
+| `cd frontend && npm test` | 통과: 632건, 실패 0, 모듈 경계 검사 포함 |
+| `cd frontend && npm run build`, `npx tsc --noEmit` | 통과 |
+| 백엔드, AI 서비스, 스크립트 테스트 | Codex의 v2 인계와 v2 통합 확인에 기록 |
+
+v1, PR #41 이전:
 
 | 검사 | 결과 |
 | --- | --- |
@@ -230,6 +293,8 @@ legacy-webcam overlay에서는 같은 마이그레이션이 V16입니다.
 | PostgreSQL 스키마 검사(`SignupConsentPostgresTest` 포함) | 여기서는 실행 안 함: Docker 필요(Ubuntu CI) |
 
 ## 통합 확인
+
+아래는 v1 기록입니다. v2 확인은 교차 리뷰 뒤 `dojun-feat/signup-consent-v2`에서 하고 그때 여기에 기록합니다.
 
 2026-12-14에 main checkout의 `dojun-feat/signup-consent`에서 확인했습니다. 스택은 `7d0fe47`의 코드(Codex
 `6ea422e` + Claude `0620a75`)로 돌았고, `cddb6fe`는 테스트 수정 `82fddf8`만 더합니다. 데이터베이스는

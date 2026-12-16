@@ -181,8 +181,10 @@ as low attendance. Regression coverage: `attendanceRateConsistency.test.cjs`, `a
   commits, on a background executor. `RegistrationFaceService` owns `FACE_LATER`, pending capture and the
   reviewed photo revision; `StudentService.approveStudent` sets Level, classes, guardian check and photo
   decision in one transaction. Frontend `features/student-signup/` owns the pending page and the approval
-  models, `features/legal-notices/` the policy texts, and `components/auth/RegistrationCamera.tsx` is the
-  one enrollment camera.
+  models, `features/legal-notices/` the policy texts, and `components/auth/RegistrationCamera.tsx` (from PR
+  #41) is the signup and pending-capture camera. Teacher-supervised enrollment keeps PR #41's
+  `features/photo-attendance/EnrollmentCapture.tsx` and opens it only after `enrollmentReadiness`
+  (`consentModel.ts`) confirms a fresh enabled profile with active consent.
 - Historical (before Phase 4D; the current signup is in [phase4d-signup-consent.md](phase4d-signup-consent.md)):
   new-student registration opens the original account/classes form directly and does not require
   email delivery or an email proof. Face verification, consent and PENDING administrator approval
