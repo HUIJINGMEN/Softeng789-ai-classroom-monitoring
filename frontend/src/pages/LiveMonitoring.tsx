@@ -1,5 +1,6 @@
 import { TeacherLiveVideo } from '../features/live-video';
 import { TeacherObservationsPanel } from '../features/webcam-events';
+import LessonClipAnalysis from '../features/clip-analysis/LessonClipAnalysis';
 import { useMemo, useState } from 'react';
 import BackButton from '../components/BackButton';
 import SearchField from '../components/SearchField';
@@ -39,6 +40,7 @@ export default function LiveMonitoring({ console: c }: { readonly console: Conso
       </header>
       {c.activeSession.recordId
         ? <>
+          <LessonClipAnalysis key={`clip-${c.activeSession.recordId}`} sessionId={c.activeSession.recordId} />
           <div className="live-monitoring-modes" role="group" aria-label="Monitoring view">
             <button type="button" className="live-monitoring-modes__option" aria-pressed={!videoOnly} onClick={() => setVideoOnly(false)}>Student list</button>
             <button type="button" className="live-monitoring-modes__option" aria-pressed={videoOnly} onClick={() => setVideoOnly(true)}>Shared videos only</button>

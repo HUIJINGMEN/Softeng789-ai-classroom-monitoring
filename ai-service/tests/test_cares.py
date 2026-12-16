@@ -9,7 +9,8 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from app.vision_ai.settings import CaresSettings, selected_provider
+from app.vision_ai.cares.settings import CaresSettings
+from app.vision_ai.settings import selected_provider
 from app.vision_ai.cares.tcp_transport import CaresTransport, CaresUnavailable, CaresProtocolError, CaresRejected
 from app.vision_ai.cares.face_provider import CaresFaceProvider, VERSION, POSES, reference
 from app.vision_ai.cares.pose_provider import CaresPoseProvider

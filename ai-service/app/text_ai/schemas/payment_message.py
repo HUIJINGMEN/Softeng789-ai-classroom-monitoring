@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from enum import Enum
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -41,6 +41,12 @@ class PaymentMessageContent(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     message: str = Field(min_length=1, max_length=650)
+
+
+class PaymentMessageStyle(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    closing: Literal["REVIEW_RECORD", "OFFER_HELP"]
 
 
 class PaymentMessageResponse(PaymentMessageContent):

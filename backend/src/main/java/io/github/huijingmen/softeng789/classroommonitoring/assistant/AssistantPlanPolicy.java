@@ -1,5 +1,7 @@
 package io.github.huijingmen.softeng789.classroommonitoring.assistant;
 
+import java.time.LocalDate;
+import java.util.Optional;
 import java.util.regex.Pattern;
 import static io.github.huijingmen.softeng789.classroommonitoring.assistant.AssistantModels.*;
 
@@ -12,23 +14,29 @@ final class AssistantPlanPolicy {
     private static final Pattern CURRENT_PAYMENTS = Pattern.compile(
             "(?:(?:check|chack|show|view)\\s+(?:the\\s+)?)?(?:payments?\\s+(?:status|stats|statistics)|billing\\s+overview)[?.!]*",
             Pattern.CASE_INSENSITIVE);
-
     private AssistantPlanPolicy() { }
 
-    static Plan apply(Question question, Plan plan) {
-        String language = question.message().codePoints().anyMatch(value -> Character.UnicodeScript.of(value) == Character.UnicodeScript.HAN)
+    static Plan apply(Question question, Plan plan, LocalDate today) {
+        String message = question.message().strip();
+        String language = message.codePoints().anyMatch(value -> Character.UnicodeScript.of(value) == Character.UnicodeScript.HAN)
                 ? "zh" : "en";
         // These exact, date-free read phrases mean current balances, not an old student's historical scope.
         // The closed grammar deliberately excludes names, dates, compound requests and write verbs.
-        if (CURRENT_PAYMENTS.matcher(question.message().strip()).matches()) {
-            var today = java.time.LocalDate.now(AssistantText.ZONE);
+        if (CURRENT_PAYMENTS.matcher(message).matches()) {
             return new Plan(Intent.PAYMENTS, "", "", today, today, false, language, plan.provider());
         }
         var from = plan.dateFrom();
         var to = plan.dateTo();
         var intent = plan.intent();
         var context = question.context();
-        if (context != null && NEXT_DAY.matcher(question.message().strip()).matches()) {
+        var lastWeek = switch (intent) {
+            case ABSENCES, ATTENDANCE, SCHEDULE -> AssistantWeekScope.lastWeek(message, today);
+            default -> Optional.<AssistantWeekScope.Range>empty();
+        };
+        if (lastWeek.isPresent()) {
+            from = lastWeek.get().from();
+            to = lastWeek.get().to();
+        } else if (context != null && NEXT_DAY.matcher(message).matches()) {
             if (context.dateFrom().equals(context.dateTo())) {
                 from = context.dateFrom().plusDays(1);
                 to = from;

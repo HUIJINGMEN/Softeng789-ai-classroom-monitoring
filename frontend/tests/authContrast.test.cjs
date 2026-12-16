@@ -21,7 +21,6 @@ for (const selector of [
   '.course-selector__add:disabled',
   '.auth-course-modal .modal__close:hover',
   '.auth-card--face-step .face-step__back:hover:not(:disabled)',
-  '.face-registration__submit-row .auth-form__submit:disabled',
   '.auth-card .form-error',
   '.auth-form__submit:not(.uui-button):hover:not(:disabled)',
   '.auth-form__submit:not(.uui-button):disabled',

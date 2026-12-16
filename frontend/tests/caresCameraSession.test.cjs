@@ -102,6 +102,12 @@ test('explicit laboratory selection never becomes local when disabled or unreach
   assert.equal(select({ provider: 'cares', enabled: true, noticeVersion: 'adult-pilot-cares-v1' }), 'cares');
   assert.throws(() => select({ provider: 'cares', enabled: false, noticeVersion: 'adult-pilot-cares-v1' }));
 });
+test('OpenVINO attendance uses browser-local observations, even when attendance capture is disabled', () => {
+  const select = providerSelector();
+  for (const enabled of [true, false]) {
+    assert.equal(select({ provider: 'openvino', enabled, noticeVersion: 'registration-adult-pilot-visual-api-v1' }), 'local');
+  }
+});
 test('missing or unknown provider metadata in a new backend fails closed', () => {
   const select = providerSelector();
   assert.throws(() => select({ enabled: true, noticeVersion: 'adult-pilot-cares-v1' }));

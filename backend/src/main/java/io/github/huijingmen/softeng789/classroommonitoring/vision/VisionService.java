@@ -8,10 +8,12 @@ import tools.jackson.databind.node.ObjectNode;
 import io.github.huijingmen.softeng789.classroommonitoring.entity.*;
 import io.github.huijingmen.softeng789.classroommonitoring.repository.*;
 import io.github.huijingmen.softeng789.classroommonitoring.service.StaffAccessService;
+import io.github.huijingmen.softeng789.classroommonitoring.service.SessionClock;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import java.security.MessageDigest;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.function.Supplier;
@@ -79,20 +81,25 @@ public class VisionService {
 
     /** Read-only facade for kiosk eligibility and revision checks; no biometric material is returned. */
     public boolean kioskProfileMatches(UUID studentId, String revision) {
-        return tx.execute(s -> em.createQuery("select p.revision, p.modelVersion, p.noticeVersion, st.dateOfBirth from FaceProfile p, Student st where st.id=p.studentId and p.studentId = :id and "
-                + FaceProfile.READY_PREDICATE, Object[].class).setParameter("id", studentId).setParameter("now", Instant.now())
+        return tx.execute(s -> em.createQuery(
+                "select p.revision, p.modelVersion, p.noticeVersion, st.dateOfBirth "
+                        + "from FaceProfile p, Student st where st.id = p.studentId and p.studentId = :id and "
+                        + FaceProfile.READY_PREDICATE, Object[].class)
+                .setParameter("id", studentId).setParameter("now", Instant.now())
                 .getResultList().stream().anyMatch(row -> row[0].toString().equals(revision)
-                        && facePolicy.eligible(studentId,(java.time.LocalDate)row[3],(String) row[2], (String) row[1])));
+                        && eligibleFaceMetadata(studentId, (LocalDate) row[3], (String) row[2], (String) row[1])));
     }
     /** The shared face-ready query returns identifiers only, never template material. */
     public Set<UUID> faceReadyStudentIds(Collection<UUID> studentIds) {
         if (studentIds.isEmpty()) return Set.of();
         return tx.execute(s -> {
             Set<UUID> result = new HashSet<>();
-            em.createQuery("select p.studentId, p.modelVersion, p.noticeVersion, st.dateOfBirth from FaceProfile p, Student st where st.id=p.studentId and p.studentId in :ids and "
-                    + FaceProfile.READY_PREDICATE, Object[].class)
+            em.createQuery("select p.studentId, p.modelVersion, p.noticeVersion, st.dateOfBirth "
+                            + "from FaceProfile p, Student st where st.id = p.studentId and p.studentId in :ids and "
+                            + FaceProfile.READY_PREDICATE, Object[].class)
                     .setParameter("ids", studentIds).setParameter("now", Instant.now()).getResultList()
-                    .stream().filter(row -> facePolicy.eligible((UUID)row[0],(java.time.LocalDate)row[3],(String)row[2],(String)row[1]))
+                    .stream().filter(row -> eligibleFaceMetadata((UUID) row[0], (LocalDate) row[3],
+                            (String) row[2], (String) row[1]))
                     .forEach(row -> result.add((UUID) row[0]));
             return result;
         });
@@ -100,19 +107,22 @@ public class VisionService {
     public Profile profile(UUID studentId) {
         return tx.execute(s -> {
             // Read metadata only: displaying permission never loads encrypted biometric material.
-            var rows=em.createQuery("select case when "+FaceProfile.ACTIVE_PREDICATE+" then true else false end, "
-                    +"case when p.encryptedTemplates is not null then true else false end, p.expiresAt, p.modelVersion, p.noticeVersion "
-                    +"from FaceProfile p where p.studentId=:id",Object[].class)
-                    .setParameter("id",studentId).setParameter("now",Instant.now()).getResultList();
-            var row=rows.isEmpty()?null:rows.getFirst();
-            String model=row==null?null:(String)row[3], notice=row==null?null:(String)row[4];
-            boolean minor=facePolicy.minor(studentId);
-            boolean own=row!=null && (Boolean)row[0] && facePolicy.ownCovers(studentId,notice,model);
-            boolean guardian=minor && facePolicy.guardianActive(studentId,model);
-            boolean active=own && (!minor || facePolicy.minorsEnabled() && guardian);
-            return new Profile(gateway.enabled() && (!minor || facePolicy.minorsEnabled()),active,
-                    active && (Boolean)row[1],row==null?null:(Instant)row[2],facePolicy.ownNotice(studentId),
-                    provider.provider(),provider.hasLocalBackup(),minor,own,guardian,facePolicy.linkReady(studentId));
+            var rows = em.createQuery("select case when " + FaceProfile.ACTIVE_PREDICATE
+                            + " then true else false end, case when p.encryptedTemplates is not null "
+                            + "then true else false end, p.expiresAt, p.modelVersion, p.noticeVersion "
+                            + "from FaceProfile p where p.studentId = :id", Object[].class)
+                    .setParameter("id", studentId).setParameter("now", Instant.now()).getResultList();
+            var row = rows.isEmpty() ? null : rows.getFirst();
+            String model = row == null ? null : (String) row[3];
+            String recordedNotice = row == null ? null : (String) row[4];
+            boolean minor = facePolicy.minor(studentId);
+            boolean pilotAllows = !adultOnlyPilot() || eligibleAdult(em.find(Student.class, studentId));
+            boolean own = row != null && (Boolean) row[0] && facePolicy.ownCovers(studentId, recordedNotice, model);
+            boolean guardian = minor && facePolicy.guardianActive(studentId, model);
+            boolean active = pilotAllows && own && (!minor || facePolicy.minorsEnabled() && guardian);
+            return new Profile(gateway.enabled() && pilotAllows && (!minor || facePolicy.minorsEnabled()), active,
+                    active && (Boolean) row[1], row == null ? null : (Instant) row[2], facePolicy.ownNotice(studentId),
+                    provider.provider(), provider.hasLocalBackup(), minor, own, guardian, facePolicy.linkReady(studentId));
         });
     }
     private Profile profileView(FaceProfile p) { return profile(p.studentId); }
@@ -184,7 +194,8 @@ public class VisionService {
             Set<UUID> active = new HashSet<>();
             if (!ids.isEmpty()) em.createQuery("select p.studentId, p.noticeVersion, p.modelVersion, st.dateOfBirth from FaceProfile p, Student st where st.id=p.studentId and p.studentId in :ids and "
                     + FaceProfile.ACTIVE_PREDICATE, Object[].class).setParameter("ids", ids).setParameter("now", now)
-                    .getResultList().stream().filter(row -> facePolicy.eligible((UUID)row[0],(java.time.LocalDate)row[3],(String)row[1],(String)row[2]))
+                    .getResultList().stream().filter(row -> eligibleFaceMetadata((UUID) row[0], (LocalDate) row[3],
+                            (String) row[1], (String) row[2]))
                     .forEach(row -> active.add((UUID) row[0]));
             Set<UUID> ready = faceReadyStudentIds(ids);
             return roster.stream().map(st -> Map.<String, Object>of(
@@ -291,7 +302,7 @@ public class VisionService {
                 .getResultList().forEach(p -> readyProfiles.put(p.studentId, p));
         for (Student student : students) {
             FaceProfile p = readyProfiles.get(student.getId());
-            if (!isUsableProfile(p)) continue;
+            if ((adultOnlyPilot() && !eligibleAdult(student)) || !isUsableProfile(p)) continue;
             subjects.addObject().put("studentId", student.getId().toString()).put("modelVersion", p.modelVersion)
                     .set("templates", decode(crypto.decrypt("template:" + student.getId(), p.encryptedTemplates)));
             roster.addObject().put("studentId", student.getId().toString()).put("name", student.getFullName())
@@ -335,6 +346,25 @@ public class VisionService {
     }
     private void requireEligible(Student s) {
         if (!"ACTIVE".equals(s.getStatus()) || !"APPROVED".equals(s.getApprovalStatus())) throw new ResponseStatusException(CONFLICT, "Only approved, active students can enroll.");
+        if (adultOnlyPilot() && !eligibleAdult(s)) throw new ResponseStatusException(FORBIDDEN,
+                "This face pilot is for adults only. Verify the date of birth before enrolling, or use manual attendance.");
+    }
+    private boolean adultOnlyPilot() { return VisionProviderPolicy.OPENVINO.equals(provider.provider()); }
+    private static LocalDate adultCutoff() {
+        LocalDate today = LocalDate.now(SessionClock.AUCKLAND);
+        LocalDate cutoff = today.minusYears(18);
+        // Match signup's birth.plusYears(18) convention for leap-day birthdays.
+        return today.getMonthValue() == 2 && today.getDayOfMonth() == 28 && !today.isLeapYear() && cutoff.isLeapYear()
+                ? cutoff.plusDays(1) : cutoff;
+    }
+    private static boolean eligibleAdult(Student student) {
+        return student != null && eligibleAdultBirth(student.getDateOfBirth());
+    }
+    private static boolean eligibleAdultBirth(LocalDate birth) {
+        return birth != null && !birth.isAfter(adultCutoff());
+    }
+    private boolean eligibleFaceMetadata(UUID id, LocalDate birth, String notice, String model) {
+        return (!adultOnlyPilot() || eligibleAdultBirth(birth)) && facePolicy.eligible(id, birth, notice, model);
     }
     private FaceProfile activeProfile(UUID id) {
         FaceProfile p = profiles.findById(id).orElseThrow(this::stale);

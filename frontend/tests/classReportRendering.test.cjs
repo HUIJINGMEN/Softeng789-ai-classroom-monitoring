@@ -53,6 +53,13 @@ test('class report names each student once and shows lesson gaps without private
   for (const text of ['PRIVATE STUDENT', 'PRIVATE-ID', 'Student attendance register', 'Student attendance follow-up',
     'Recorded achievement details', 'Teacher source:', 'PRIVATE SOURCE RECORD']) assert(!html.includes(text), text);
 });
+test('class document renders the new suggested next steps label as a heading', () => {
+  const report = exampleClassReport();
+  report.document.sections[3].text = '2 class teacher feedback notes were recorded.\n\nSuggested next steps\nConsider a short reminder.';
+  const html = render(report);
+  assert(html.includes('<h3>Suggested next steps</h3>'));
+  assert(html.includes('<p>Consider a short reminder.</p>'));
+});
 test('class roster distinguishes unavailable historical snapshots from an empty scope', () => {
   const report = exampleClassReport(); delete report.document.snapshot.students;
   assert(render(report).includes('no stored student roster'));

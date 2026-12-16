@@ -11,8 +11,10 @@ from starlette.concurrency import run_in_threadpool
 
 from app.vision_ai.frame_analysis import analyze_camera_frame
 from app.vision_ai import provider_selection
+from app.vision_ai.private_api.registration_pose import RegistrationGuideUnavailable, registration_guide, validate_registration_poses
+from app.vision_ai.settings import selected_provider
 from app.vision_ai.contracts import (
-    CaptureCheckResult, EnrollmentResult, FrameResult, PoseResult, RecognitionResult, validate_result,
+    CaptureCheckResult, ClassroomPoseResult, EnrollmentResult, FrameResult, RecognitionResult, validate_result,
 )
 
 router = APIRouter(prefix='/v2/face')
@@ -54,7 +56,8 @@ async def bounded_image(image):
 
 
 @router.post('/enroll', dependencies=[Depends(authorize)], responses=VISION_ERROR_RESPONSES, response_model=EnrollmentResult)
-async def enroll(poses: Annotated[str, Form()], images: Annotated[list[UploadFile], File()]):
+async def enroll(poses: Annotated[str, Form()], images: Annotated[list[UploadFile], File()],
+                 registration: Annotated[bool, Form()] = False):
     if len(images) != 7:
         raise HTTPException(422, 'Seven captures required.')
     try:
@@ -63,15 +66,40 @@ async def enroll(poses: Annotated[str, Form()], images: Annotated[list[UploadFil
         if sum(map(len, contents)) > 7 * 1024 * 1024:
             raise HTTPException(413, 'Captures must total at most 7 MB.')
         # Both TCP requests and local inference run outside the ASGI event loop.
+        if registration:
+            require_registration_guide_provider()
+            await run_in_threadpool(validate_registration_poses, contents, labels)
         return validate_result(EnrollmentResult, await run_in_threadpool(available_face_provider().enroll, contents, labels))
+    except RegistrationGuideUnavailable as exc:
+        raise HTTPException(503, 'Registration head-direction check is unavailable.') from exc
     except ValueError as exc:
         raise HTTPException(422, getattr(exc, 'detail', str(exc))) from exc
 
 
+def require_registration_guide_provider():
+    if selected_provider() != 'openvino':
+        raise HTTPException(503, 'Registration face provider configuration does not match.')
+
+
+def registration_capture_result(content, pose):
+    reasons = registration_guide().reasons(content, pose)
+    if reasons:
+        return {'accepted': False, 'reasons': reasons}
+    return available_face_provider().check_capture(content)
+
+
 @router.post('/check-capture', dependencies=[Depends(authorize)], responses=VISION_ERROR_RESPONSES, response_model=CaptureCheckResult)
-async def check_capture(image: Annotated[UploadFile, File()]):
+async def check_capture(image: Annotated[UploadFile, File()], expectedPose: Annotated[str | None, Form()] = None):
     content = await bounded_image(image)
-    return validate_result(CaptureCheckResult, await run_in_threadpool(available_face_provider().check_capture, content))
+    if expectedPose is None:
+        return validate_result(CaptureCheckResult, await run_in_threadpool(available_face_provider().check_capture, content))
+    require_registration_guide_provider()
+    try:
+        return validate_result(CaptureCheckResult, await run_in_threadpool(registration_capture_result, content, expectedPose))
+    except RegistrationGuideUnavailable as exc:
+        raise HTTPException(503, 'Registration head-direction check is unavailable.') from exc
+    except ValueError as exc:
+        raise HTTPException(422, 'Invalid registration pose or image.') from exc
 
 
 @router.post('/recognize', dependencies=[Depends(authorize)], responses=VISION_ERROR_RESPONSES, response_model=RecognitionResult)
@@ -96,13 +124,19 @@ async def recognize(subjects: Annotated[str, Form()], image: Annotated[UploadFil
         raise HTTPException(422, 'Invalid roster, enrollment reference or image. Check the provider and re-enroll if it changed.') from exc
 
 
-@router.post('/pose', dependencies=[Depends(authorize)], responses=VISION_ERROR_RESPONSES, response_model=PoseResult)
+def infer_classroom_pose(content):
+    return provider_selection.create_pose_provider().estimate(content)
+
+
+@router.post('/pose', dependencies=[Depends(authorize)], responses=VISION_ERROR_RESPONSES, response_model=ClassroomPoseResult)
 async def estimate_pose(image: Annotated[UploadFile, File()]):
     try:
-        provider = provider_selection.create_pose_provider()
-        return validate_result(PoseResult, await run_in_threadpool(provider.estimate, await bounded_image(image)))
+        result = await run_in_threadpool(infer_classroom_pose, await bounded_image(image))
+        return validate_result(ClassroomPoseResult, result)
+    except provider_selection.PoseUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
     except ValueError as exc:
-        raise HTTPException(422, 'Invalid image or laboratory configuration.') from exc
+        raise HTTPException(422, 'Invalid pose image or configuration.') from exc
 
 
 @router.post('/frame', dependencies=[Depends(authorize)], responses=VISION_ERROR_RESPONSES, response_model=FrameResult)
@@ -110,5 +144,7 @@ async def observe_frame(image: Annotated[UploadFile, File()]):
     content = await bounded_image(image)
     try:
         return validate_result(FrameResult, await run_in_threadpool(analyze_camera_frame, content))
+    except provider_selection.PoseUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(422, 'Invalid camera image or laboratory configuration.') from exc
