@@ -821,14 +821,16 @@ test('admin queue counts ready rows from the server summary and shows "Issued on
   assert.equal(nodes(searched).filter(node => node.type === 'tr' && node.props.className).length, 1);
 });
 
-function pendingCapture(minor, responses) {
-  const state = []; let cursor = 0; const effects = new Map(); const sent = [];
+function pendingCapture(minor, responses, { submit, statuses } = {}) {
+  const state = []; let cursor = 0; const effects = new Map(); const sent = []; let statusReads = 0;
   const react = { ...require('react'),
     useState(initial) { const index = cursor++; if (!(index in state)) state[index] = initial;
       return [state[index], next => { state[index] = typeof next === 'function' ? next(state[index]) : next; }]; },
+    useRef(initial) { return state[cursor++] ??= { current: initial }; },
     useEffect(callback, deps) { const index = cursor++; const key = JSON.stringify(deps);
       if (effects.get(index) !== key) { effects.set(index, key); callback(); } },
   };
+  const statusQueue = statuses ?? [{ captureAllowed: true, faceSetup: 'READY_TO_CAPTURE' }];
   const options = { faceEnabled: true, noticeVersion: 'adult-v1', minorFaceEnabled: true, minorNoticeVersion: 'minor-v1', provider: 'local' };
   // Each options request takes the next queued answer (a value or a promise); the last one repeats.
   const queue = responses ?? [options];
@@ -837,18 +839,30 @@ function pendingCapture(minor, responses) {
   const Capture = load('PendingFaceCapture.tsx', {
     react, 'react/jsx-runtime': jsx, '../../components/auth/RegistrationCamera': 'Camera',
     '../../lib/faceEnrollment': { hasRequiredEnrollmentCaptures: captures => captures.length === 7 },
-    '../../lib/apiClient': { apiMessage: String, request: async () => nextOptions() },
-    '../../lib/studentApi': { getRegistrationAttendance: async () => ({ captureAllowed: true, faceSetup: 'READY_TO_CAPTURE' }),
-      registrationCaptureCheckPath: id => '/check/' + id, submitRegistrationCaptures: async (...args) => { sent.push(args); } },
+    // Like the real apiMessage: the server's message, without an "Error:" prefix.
+    '../../lib/apiClient': { apiMessage: failure => failure?.message ?? String(failure), request: async () => nextOptions() },
+    '../../lib/studentApi': { getRegistrationAttendance: async () => statusQueue[Math.min(statusReads++, statusQueue.length - 1)],
+      registrationCaptureCheckPath: id => '/check/' + id,
+      submitRegistrationCaptures: async (...args) => { sent.push(args); if (submit) await submit(sent.length); } },
     '../legal-notices': { PolicyDialog: 'PolicyDialog', faceProvider: () => 'local' },
   }).default;
   const render = () => { cursor = 0; return Capture({ studentId: 'student-1', minor, onSubmitted() {}, onCancel() {} }); };
-  return { render, sent };
+  return { render, sent, statusReads: () => statusReads };
+}
+// The submit action sits in the camera's completion card, as it does at signup.
+const submitPhotos = view => nodes(view).find(node => node.type === 'button' && node.props.className?.includes('uui-button--primary'));
+async function consentedCapture(h) {
+  h.render(); await settle();
+  nodes(h.render()).find(node => node.type === 'input').props.onChange({ target: { checked: true } });
+  h.render(); await settle();
+  const camera = nodes(h.render()).find(node => node.type === 'Camera');
+  camera.props.onChange(Array.from({ length: 7 }, (_, i) => ({ photo: 'synthetic-' + i })));
+  return h.render();
 }
 const settle = async () => { for (let i = 0; i < 4; i++) await new Promise(resolve => setImmediate(resolve)); };
 
-test('pending recapture asks an adult to confirm being 18 or older and sends adultConfirmed only from that tick', async () => {
-  for (const [minor, label, notice] of [[false, 'I am 18 or older and agree to the face recognition policy.', 'adult-v1'],
+test('pending recapture uses the signup consent wording and sends adultConfirmed only from an adult tick', async () => {
+  for (const [minor, label, notice] of [[false, 'I agree to the face recognition policy.', 'adult-v1'],
     [true, 'I have read the notice and agree to use face attendance.', 'minor-v1']]) {
     const h = pendingCapture(minor);
     h.render(); await settle();
@@ -861,7 +875,8 @@ test('pending recapture asks an adult to confirm being 18 or older and sends adu
     assert.equal(camera.props.validationPath, '/check/student-1');
     camera.props.onChange(Array.from({ length: 7 }, (_, i) => ({ photo: 'synthetic-' + i })));
     view = h.render();
-    await nodes(view).find(node => node.type === 'button' && node.props.className === 'btn btn--primary').props.onClick();
+    assert.equal(nodes(view).filter(node => node.type === 'button' && /Submit/.test(text(node))).length, 1, 'one submit action');
+    await submitPhotos(view).props.onClick();
     assert.equal(h.sent.length, 1);
     assert.deepEqual([h.sent[0][0], h.sent[0][2], h.sent[0][3]], ['student-1', notice, !minor]);
   }
@@ -884,6 +899,60 @@ test('pending capture keeps the notice and consent closed until the notice, prov
   await settle(); view = h.render();
   assert.equal(box().props.disabled, false);
   assert.equal(link().props.disabled, false);
+});
+
+test('under OpenVINO the pending camera captures automatically and checks each pose on the pending path', async () => {
+  const h = pendingCapture(false, [{ faceEnabled: true, noticeVersion: 'adult-v1', provider: 'openvino' }]);
+  h.render(); await settle();
+  nodes(h.render()).find(node => node.type === 'input').props.onChange({ target: { checked: true } });
+  h.render(); await settle();
+  const view = h.render();
+  const camera = nodes(view).find(node => node.type === 'Camera');
+  assert.deepEqual([camera.props.visionProvider, camera.props.validationPath, camera.props.noticeVersion],
+    ['openvino', '/check/student-1', undefined], 'the pending check never carries the public signup consent fields');
+  assert.ok(text(view).includes('Photos are taken automatically.'));
+});
+
+test('a double click sends the photos once, and a failed send can be retried', async () => {
+  const h = pendingCapture(false, undefined, { submit: count => { if (count === 1) throw Object.assign(new Error('Service unavailable.'), { status: 503 }); } });
+  const view = await consentedCapture(h);
+  const first = submitPhotos(view).props.onClick(); const second = submitPhotos(view).props.onClick();
+  await Promise.all([first, second]); await settle();
+  assert.equal(h.sent.length, 1, 'the second click arrived before the busy state rendered');
+  const failed = h.render();
+  assert.ok(text(failed).includes('Service unavailable.'));
+  assert.equal(submitPhotos(failed).props.disabled, false, 'a failure is not shown as done, and the send can be retried');
+  submitPhotos(failed).props.onClick(); await settle();
+  assert.equal(h.sent.length, 2);
+});
+
+test('a per-photo rejection keeps its "Capture N of 7" detail and reopens only that photo', async () => {
+  const detail = 'Capture 3 of 7: Face not centred. Retake this photo.';
+  const h = pendingCapture(false, undefined, { submit: () => { throw Object.assign(new Error(detail), { status: 422 }); } });
+  submitPhotos(await consentedCapture(h)).props.onClick(); await settle();
+  let camera = nodes(h.render()).find(node => node.type === 'Camera');
+  assert.deepEqual(plain(camera.props.rejection), { index: 2, message: detail });
+  assert.equal(nodes(h.render()).some(node => node.props?.role === 'alert'), false, 'the camera card shows the reason once');
+  camera.props.onChange(Array.from({ length: 7 }, (_, i) => ({ photo: 'retaken-' + i })));
+  camera = nodes(h.render()).find(node => node.type === 'Camera');
+  assert.equal(camera.props.rejection, null, 'the retaken photo clears the rejection');
+});
+
+test('a conflict on submission reads the latest permission and closes the camera when capture is no longer allowed', async () => {
+  const conflict = Object.assign(new Error('Your registration changed. Refresh and try again.'), { status: 409 });
+  for (const [after, open] of [[{ captureAllowed: false, faceSetup: 'NONE' }, false],
+    [{ captureAllowed: true, faceSetup: 'READY_TO_CAPTURE' }, true]]) {
+    const h = pendingCapture(true, undefined, { submit: () => { throw conflict; },
+      statuses: [{ captureAllowed: true, faceSetup: 'READY_TO_CAPTURE' }, { captureAllowed: true, faceSetup: 'READY_TO_CAPTURE' }, after] });
+    submitPhotos(await consentedCapture(h)).props.onClick(); await settle();
+    const reads = h.statusReads();
+    h.render(); await settle(); h.render(); await settle();
+    const view = h.render();
+    assert.equal(h.statusReads(), reads + 1, 'the latest status is read again');
+    assert.equal(nodes(view).some(node => node.type === 'Camera'), open, JSON.stringify(after));
+    assert.ok(text(view).includes('Your registration changed'));
+    if (open) assert.ok(submitPhotos(view), 'a still-allowed capture keeps the seven photos for another try');
+  }
 });
 
 test('a provider or backup change on the recheck drops the consent and stops the camera', async () => {

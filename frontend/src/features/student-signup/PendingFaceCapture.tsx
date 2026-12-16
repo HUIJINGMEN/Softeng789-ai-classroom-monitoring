@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import './pending-registration.css';
 import RegistrationCamera from '../../components/auth/RegistrationCamera';
+import '../../components/auth/authControls.css';
+import { rejectedRegistrationPhoto } from '../../components/auth/registrationPhotoRetry';
 import { hasRequiredEnrollmentCaptures } from '../../lib/faceEnrollment';
 import { apiMessage, request } from '../../lib/apiClient';
 import { getRegistrationAttendance, registrationCaptureCheckPath, submitRegistrationCaptures } from '../../lib/studentApi';
@@ -14,14 +16,19 @@ interface Props {
   readonly minor: boolean;
   readonly onSubmitted: () => void;
   readonly onCancel: () => void;
+  /** The way on for someone whose camera or photos will not work. */
+  readonly onUseManualAttendance?: () => void;
 }
 
+/** A conflict means the consent or the registration changed while the photos were being taken. */
+const isConflict = (failure: unknown) => (failure as { status?: unknown } | null)?.status === 409;
+
 /**
- * A pending student's own seven photos: a minor after the guardian's consent, or an adult whose photos expired or who
- * replaces them. The notice and the consent box wait for the server's notice, provider and backup setting. Accepting
- * rechecks the server first, and consent given under one notice never carries over to another.
+ * A pending student's own seven photos on the signup camera: a minor after the guardian's consent, or an adult whose
+ * photos expired or who replaces them. The notice and the consent box wait for the server's notice, provider and
+ * backup setting. Accepting rechecks the server first, and consent given under one notice never carries over to another.
  */
-export default function PendingFaceCapture({ studentId, minor, onSubmitted, onCancel }: Props) {
+export default function PendingFaceCapture({ studentId, minor, onSubmitted, onCancel, onUseManualAttendance }: Props) {
   const [options, setOptions] = useState<RegistrationOptions | null>(null);
   // null while checking; '' when capture is not allowed now.
   const [notice, setNotice] = useState<string | null>(null);
@@ -33,6 +40,8 @@ export default function PendingFaceCapture({ studentId, minor, onSubmitted, onCa
   const [showNotice, setShowNotice] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  // A second click or Enter before the busy state renders must not send the photos twice.
+  const submitting = useRef(false);
   useEffect(() => {
     let active = true;
     const closeCamera = () => { setConsentedUnder(null); setCaptures([]); setRetakeIndex(null); };
@@ -67,32 +76,42 @@ export default function PendingFaceCapture({ studentId, minor, onSubmitted, onCa
     else { setCaptures([]); setRetakeIndex(null); }
   }
   async function submit() {
-    if (!ready || !notice) return;
+    if (!ready || !notice || submitting.current) return;
+    submitting.current = true;
     setBusy(true); setError('');
     try { await submitRegistrationCaptures(studentId, captures, notice, !minor && consent); setCaptures([]); onSubmitted(); }
-    catch (failure) { setError(apiMessage(failure)); }
-    finally { setBusy(false); }
+    catch (failure) {
+      setError(apiMessage(failure));
+      // Read the latest permission again: the camera closes if capture is no longer allowed, and stays with the photos if it is.
+      if (isConflict(failure)) { setNotice(null); setCheck(count => count + 1); }
+    }
+    finally { submitting.current = false; setBusy(false); }
   }
+  // The final check names the one photo it sent back ("Capture N of 7 …"), and only that photo is taken again.
+  const rejection = rejectedRegistrationPhoto(error);
   return <section className="pending-face-capture" aria-label="Face photos">
     <h3>Take your face photos</h3>
     <p>Read the notice again before you start. Capture only yourself in good light. The school checks the photos before
-      face attendance starts. Sending new photos replaces any you sent before.</p>
+      face attendance starts. Sending new photos replaces any you sent before.
+      {provider === 'openvino' && ' Photos are taken automatically.'}</p>
     <button type="button" className="policy-link" disabled={!noticeKey} onClick={() => setShowNotice(true)}>Read the face-data notice</button>
     <label className="self-profile-check"><input type="checkbox" checked={consentedUnder !== null} disabled={busy || !noticeKey}
       onChange={event => changeConsent(event.target.checked)} />
-      {minor ? 'I have read the notice and agree to use face attendance.'
-        : 'I am 18 or older and agree to the face recognition policy.'}</label>
+      {minor ? 'I have read the notice and agree to use face attendance.' : 'I agree to the face recognition policy.'}</label>
     {notice === '' && <p role="alert">Face photos are not available right now. Refresh this page, or use manual attendance.</p>}
     {consent
-      ? <RegistrationCamera captures={captures} onChange={setCaptures} busy={busy} retakeIndex={retakeIndex}
-          onRetakeChange={setRetakeIndex} visionProvider={provider} validationPath={registrationCaptureCheckPath(studentId)} />
+      // The signup camera is a dark component; this panel gives its buttons the same look inside the portal.
+      ? <div className="pending-face-capture__camera auth-controls"><RegistrationCamera captures={captures} onChange={next => { setCaptures(next); setError(''); }} busy={busy}
+          retakeIndex={retakeIndex} onRetakeChange={setRetakeIndex} visionProvider={provider}
+          validationPath={registrationCaptureCheckPath(studentId)} rejection={rejection} onUseManualAttendance={onUseManualAttendance}>
+          <button type="button" className="uui-button uui-button--primary auth-form__submit" disabled={!ready}
+            onClick={() => void submit()}>{busy ? 'Submitting securely…' : 'Submit photos for review'}</button>
+        </RegistrationCamera></div>
       : <p>{consentedUnder !== null && notice === null ? 'Checking that you can take photos…'
         : notice === null ? 'Loading the face-data notice…' : 'Your camera stays off until you agree above.'}</p>}
-    {error && <p role="alert">{error}</p>}
+    {error && !rejection && <p role="alert">{error}</p>}
     <div className="pending-face-capture__actions">
       <button type="button" className="btn" disabled={busy} onClick={onCancel}>Cancel</button>
-      <button type="button" className="btn btn--primary" disabled={!ready} onClick={() => void submit()}>
-        {busy ? 'Submitting securely…' : 'Submit photos for review'}</button>
     </div>
     {showNotice && noticeKey && <PolicyDialog kind={minor ? 'face-minor' : 'face-adult'} provider={faceProvider(provider, options?.localBackup)}
       version={notice || undefined} onClose={() => setShowNotice(false)} />}
