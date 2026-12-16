@@ -285,11 +285,11 @@ legacy-webcam overlay에서는 같은 마이그레이션이 V16입니다.
 
 ## 검증
 
-v2 프론트엔드, `claude-feat/signup-consent-v2`의 `c52c167`(이 기록 전 마지막 코드 커밋):
+v2 프론트엔드, `claude-feat/signup-consent-v2`의 `396ca98`(이 기록 전 마지막 코드 커밋):
 
 | 검사 | 결과 |
 | --- | --- |
-| `cd frontend && npm test` | 통과: 635건, 실패 0, 모듈 경계 검사 포함 |
+| `cd frontend && npm test` | 통과: 643건, 실패 0, 모듈 경계 검사 포함 |
 | `cd frontend && npm run build`, `npx tsc --noEmit` | 통과 |
 | 백엔드, AI 서비스, 스크립트 테스트 | Codex의 v2 인계와 v2 통합 확인에 기록 |
 

@@ -308,11 +308,11 @@ legacy-webcam overlay the same migration is V16.
 
 ## Validation
 
-v2 frontend, `claude-feat/signup-consent-v2` at `c52c167` (the last code commit before this record):
+v2 frontend, `claude-feat/signup-consent-v2` at `396ca98` (the last code commit before this record):
 
 | Check | Result |
 | --- | --- |
-| `cd frontend && npm test` | Passed: 635 run, 0 failed, including the module boundary check |
+| `cd frontend && npm test` | Passed: 643 run, 0 failed, including the module boundary check |
 | `cd frontend && npm run build`, `npx tsc --noEmit` | Passed |
 | Backend, AI service and script tests | Recorded by Codex's v2 handoff and by the v2 integration check |
 
