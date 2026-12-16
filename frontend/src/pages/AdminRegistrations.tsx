@@ -11,12 +11,14 @@ import PersonAvatar from '../components/PersonAvatar';
 import SearchField from '../components/SearchField';
 import SelectMenu from '../components/SelectMenu';
 import SortableHeader from '../components/SortableHeader';
+import Toast from '../components/Toast';
 import { apiMessage } from '../lib/apiClient';
 import { avatarTone, formatDateTime } from '../lib/format';
 import {
   approveStudent, listPendingStudents, rejectStudent, type PendingStudentApiResponse, type StudentApprovalRequest,
 } from '../lib/studentApi';
 import { sortRows, usePagination, useSort } from '../lib/table';
+import { useToast } from '../hooks/useToast';
 
 const PAGE_SIZE = 8;
 const ALL_STATES = 'All states';
@@ -71,6 +73,9 @@ export default function AdminRegistrations() {
 
   // A second click or Enter before the busy state renders must not send a second decision.
   const deciding = useRef(false);
+  // The review closes and the row leaves the queue, so the decision is confirmed in the page's toast.
+  const { toast, showToast } = useToast();
+  const nameOf = (id: string) => pending.find((student) => student.id === id)?.fullName ?? 'the student';
   const approve = async (id: string, approval: StudentApprovalRequest) => {
     if (deciding.current) return;
     deciding.current = true;
@@ -80,6 +85,7 @@ export default function AdminRegistrations() {
       await approveStudent(id, approval);
       setReviewing(null);
       removeDecided(id);
+      showToast(`Approved ${nameOf(id)}'s registration.`);
     } catch (error) {
       setActionError(apiMessage(error));
     } finally {
@@ -97,6 +103,7 @@ export default function AdminRegistrations() {
       await rejectStudent(id);
       removeDecided(id);
       setConfirmingId(null);
+      showToast(`Rejected ${nameOf(id)}'s registration.`);
     } catch (error) {
       setActionError(apiMessage(error));
     } finally {
@@ -396,6 +403,7 @@ export default function AdminRegistrations() {
           }
         />
       )}
+      <Toast message={toast} />
     </div>
   );
 }

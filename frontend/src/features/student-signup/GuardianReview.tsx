@@ -29,10 +29,12 @@ export default function GuardianReview({ studentId, onClose }: { readonly studen
   const [method, setMethod] = useState<GuardianCheckMethod>('ENROLMENT_RECORD');
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
+  // The confirm controls disappear once the check is recorded, so the result is announced here.
+  const [notice, setNotice] = useState('');
   const submitting = useRef(false);
   useEffect(() => {
     let cancelled = false;
-    setProfile(null); setError(''); setConfirmed(false);
+    setProfile(null); setError(''); setConfirmed(false); setNotice('');
     getSignupReview(studentId).then(value => { if (!cancelled) setProfile(value); })
       .catch(failure => { if (!cancelled) setError(apiMessage(failure)); });
     return () => { cancelled = true; };
@@ -42,8 +44,11 @@ export default function GuardianReview({ studentId, onClose }: { readonly studen
   const canConfirm = !!main?.revision && !!main.emailVerifiedAt && !!main.signupConsentedAt;
   const save = async () => {
     if (!main?.revision || !confirmed || submitting.current) return;
-    submitting.current = true; setBusy(true); setError('');
-    try { setProfile(await confirmGuardianRelationship(studentId, main.revision, method)); setConfirmed(false); }
+    submitting.current = true; setBusy(true); setError(''); setNotice('');
+    try {
+      setProfile(await confirmGuardianRelationship(studentId, main.revision, method)); setConfirmed(false);
+      setNotice('Relationship check recorded.');
+    }
     catch (failure) { setError(apiMessage(failure)); }
     finally { submitting.current = false; setBusy(false); }
   };
@@ -83,6 +88,7 @@ export default function GuardianReview({ studentId, onClose }: { readonly studen
           <button type="button" className="btn btn--primary" disabled={busy || !confirmed || !canConfirm}
             onClick={() => void save()}>{busy ? 'Saving…' : 'Confirm guardian relationship'}</button>
         </>}
+        {notice && <p role="status">{notice}</p>}
         <p>This does not approve the student account or give permission for biometric processing or camera sharing.</p>
       </section>}
     </div>}

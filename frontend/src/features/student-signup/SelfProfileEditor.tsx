@@ -83,6 +83,11 @@ export interface ProfileSaveChange {
   readonly mainGuardianChanged: boolean;
 }
 
+const EMAIL_REQUESTED: Record<VerificationPurpose, string> = {
+  STUDENT_EMAIL: 'Verification email requested. Check your inbox and spam folder.',
+  GUARDIAN_VERIFICATION: 'Verification email requested. Ask your guardian to check their inbox and spam folder.',
+};
+
 export default function SelfProfileEditor({ pending = false, statusKey = 0, onSaved }: Props) {
   const [saved, setSaved] = useState<SelfProfile | null>(null);
   const [draft, setDraft] = useState<ProfileDraft | null>(null);
@@ -96,6 +101,8 @@ export default function SelfProfileEditor({ pending = false, statusKey = 0, onSa
   const [faceLossAckFor, setFaceLossAckFor] = useState<string | null>(null);
   // The action in flight, so only the button that was pressed says what is happening.
   const [action, setAction] = useState<'save' | VerificationPurpose | null>(null);
+  // The control the last result belongs to, so the result is shown beside it; load errors stay at the top.
+  const [outcomeFor, setOutcomeFor] = useState<'save' | 'email' | null>(null);
   const active = useRef(true);
   const submitting = useRef(false);
   const availability = useWorkflowCapabilities();
@@ -130,18 +137,20 @@ export default function SelfProfileEditor({ pending = false, statusKey = 0, onSa
   const faceLossAcknowledged = faceLossAckFor === faceLossKey;
   const run = async (kind: 'save' | VerificationPurpose, work: () => Promise<void>) => {
     if (submitting.current) return;
-    submitting.current = true; setBusy(true); setAction(kind); setError(''); setMessage('');
+    submitting.current = true; setBusy(true); setAction(kind); setOutcomeFor(kind === 'save' ? 'save' : 'email');
+    setError(''); setMessage('');
     try { await work(); } catch (failure) { if (active.current) setError(apiMessage(failure)); }
     finally { submitting.current = false; if (active.current) { setBusy(false); setAction(null); } }
   };
   const save = (event: FormEvent) => {
     event.preventDefault();
     if (!saved || !draft) return;
+    const blocked = (reason: string) => { setOutcomeFor('save'); setMessage(''); setError(reason); };
     const issue = profileIssue(draft, { requireBirth: pending, loginEmail: saved.loginEmail });
-    if (issue) { setError(issue); return; }
-    if (policyNeeded && !policyAccepted) { setError('Accept the contact information policy to save new guardian details.'); return; }
+    if (issue) { blocked(issue); return; }
+    if (policyNeeded && !policyAccepted) { blocked('Accept the contact information policy to save new guardian details.'); return; }
     if (faceLossNeedsAck && !faceLossAcknowledged) {
-      setError('Confirm that you understand this change ends face attendance for this signup.'); return;
+      blocked('Confirm that you understand this change ends face attendance for this signup.'); return;
     }
     void run('save', async () => {
       const value = await saveSelfProfile(saved.version, draft, policyNeeded);
@@ -154,8 +163,11 @@ export default function SelfProfileEditor({ pending = false, statusKey = 0, onSa
   };
   const send = (purpose: VerificationPurpose) => void run(purpose, async () => {
     await requestContactVerification(purpose);
-    if (active.current) setMessage('Verification requested. Check the recipient’s inbox and spam folder.');
+    // The server only accepts the request (202), so the notice never says the email was delivered.
+    if (active.current) setMessage(EMAIL_REQUESTED[purpose]);
   });
+  const outcome = (group: 'save' | 'email') => outcomeFor === group
+    && (error ? <p role="alert">{error}</p> : message ? <p role="status">{message}</p> : null);
   const savedById = saved ? savedGuardianById(saved) : new Map<string, GuardianView>();
   const needsCompletion = (guardian: GuardianDraft) =>
     !!savedById.get(guardian.id)?.needsCompletion && (!guardian.name.trim() || !guardian.relationship.trim());
@@ -164,8 +176,7 @@ export default function SelfProfileEditor({ pending = false, statusKey = 0, onSa
   const emailAvailable = !!availability.capabilities?.accountEmail;
   return <section className="self-profile-editor">
     <h2>{pending ? 'Complete your signup checks' : 'My profile'}</h2>
-    {error && <p role="alert">{error}</p>}
-    {message && <p role="status">{message}</p>}
+    {error && outcomeFor === null && <p role="alert">{error}</p>}
     {!saved && !error && <p role="status">Loading your profile…</p>}
     {saved && draft && <>
       <p><strong>{saved.name}</strong> · Student ID {studentIdLabel(saved.studentNumber)}</p>
@@ -199,6 +210,7 @@ export default function SelfProfileEditor({ pending = false, statusKey = 0, onSa
         </fieldset>
         <button className="btn btn--primary" type="submit" disabled={busy || !dirty}>
           {action === 'save' ? 'Saving…' : 'Save profile'}</button>
+        {outcome('save')}
       </form>
       <section className="self-profile-status" aria-label="Verification status">
         <p>Login email: {saved.emailVerifiedAt ? 'Verified' : 'Not verified'}</p>
@@ -216,10 +228,12 @@ export default function SelfProfileEditor({ pending = false, statusKey = 0, onSa
             onClick={() => send('GUARDIAN_VERIFICATION')}>
             {action === 'GUARDIAN_VERIFICATION' ? 'Requesting email…' : 'Send main guardian verification'}</button>}
         </div>
+        {outcome('email')}
         {dirty && <p>Save your changes before requesting verification.</p>}
       </section>
     </>}
-    <button type="button" className="btn" disabled={busy} onClick={() => { setMessage(''); setReload(value => value + 1); }}>
+    <button type="button" className="btn" disabled={busy}
+      onClick={() => { setMessage(''); setOutcomeFor(null); setReload(value => value + 1); }}>
       {dirty ? 'Discard edits and reload saved profile' : 'Refresh saved profile and status'}
     </button>
   </section>;

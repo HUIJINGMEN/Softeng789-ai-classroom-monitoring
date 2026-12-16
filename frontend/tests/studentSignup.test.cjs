@@ -296,10 +296,11 @@ function editorHarness({ request } = {}) {
     '../../lib/workflowCapabilities': { useWorkflowCapabilities: () => ({ capabilities: { accountEmail: true } }) },
     '../../lib/studentApi': { getRegistrationAttendance() { throw Error('Unexpected API call'); } },
   });
-  // State order: saved, draft, error, message, busy, reload, policyAccepted, faceSetup, faceLossAckFor, action.
+  // State order: saved, draft, error, message, busy, reload, policyAccepted, faceSetup, faceLossAckFor, action, outcomeFor.
   const render = (saved, pending, draftValue = api.profileDraft(saved), policyAccepted = false, extra = {}) => {
-    values.splice(0, values.length, saved, draftValue, '', '', !!extra.action, 0, policyAccepted,
-      'faceSetup' in extra ? extra.faceSetup : (pending ? 'UNKNOWN' : null), extra.faceLossAckFor ?? null, extra.action ?? null);
+    values.splice(0, values.length, saved, draftValue, extra.error ?? '', extra.message ?? '', !!extra.action, 0, policyAccepted,
+      'faceSetup' in extra ? extra.faceSetup : (pending ? 'UNKNOWN' : null), extra.faceLossAckFor ?? null, extra.action ?? null,
+      extra.outcomeFor ?? null);
     cursor = 0; sets.length = 0;
     return editor.default({ pending, onSaved: extra.onSaved });
   };
@@ -561,16 +562,17 @@ test('removing guardian 2 of 3 saves without the contact policy, and guardian 3 
   assert.equal('contactPolicyAccepted' in calls[0], false);
 });
 
-function guardianReviewHarness(profile, confirmed) {
-  const calls = [];
-  const values = [profile, '', confirmed, 'ENROLMENT_RECORD', false, 0]; let cursor = 0;
-  const react = { ...require('react'), useState: initial => [cursor < values.length ? values[cursor++] : initial, () => {}],
+function guardianReviewHarness(profile, confirmed, notice = '') {
+  const calls = []; const sets = [];
+  const values = [profile, '', confirmed, 'ENROLMENT_RECORD', false, 0, notice]; let cursor = 0;
+  const react = { ...require('react'), useState: initial => { const index = cursor++;
+    return [index < values.length ? values[index] : initial, next => sets.push([index, next])]; },
     useRef: initial => ({ current: initial }), useEffect() {} };
   const profileApi = { ...api, confirmGuardianRelationship: async (...args) => { calls.push(args); return profile; },
     getSignupReview() { throw Error('Unexpected load'); } };
   const Review = load('GuardianReview.tsx', { react, 'react/jsx-runtime': jsx, './profileApi': profileApi,
     '../../components/Modal': 'Modal', '../../lib/apiClient': { apiMessage: String } }).default;
-  return { view: Review({ studentId: 'student-1', onClose() {} }), calls };
+  return { view: Review({ studentId: 'student-1', onClose() {} }), calls, sets };
 }
 
 test('the admin confirms a minor’s main guardian only after the guardian verified and gave permission', async () => {
@@ -587,6 +589,10 @@ test('the admin confirms a minor’s main guardian only after the guardian verif
   button.props.onClick();
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(ready.calls, [['student-1', 'rev-1', 'ENROLMENT_RECORD']]);
+  assert.deepEqual(ready.sets.filter(([index]) => index === 6).map(([, value]) => value), ['', 'Relationship check recorded.'],
+    'the result is announced only after the request ends');
+  const recorded = guardianReviewHarness(selfProfile({ guardians: [verifiedMain] }), false, 'Relationship check recorded.');
+  assert.ok(nodes(recorded.view).some(node => node.props?.role === 'status' && node.props.children === 'Relationship check recorded.'));
   const adult = guardianReviewHarness(selfProfile({ dateOfBirth: '2000-01-01', studentNumber: '261208001' }), false);
   assert.ok(text(adult.view).includes('Adult: guardian checks are not required for approval.'));
 });
@@ -714,7 +720,7 @@ test('changing level, classes, guardian check or photo decision after confirming
 });
 
 function queueHarness(responses, actions = {}) {
-  const state = [], effects = new Map(); let cursor = 0, tree; const list = [];
+  const state = [], effects = new Map(); let cursor = 0, tree; const list = []; const toasts = [];
   const react = { ...require('react'),
     useState(initial) { const index = cursor++; if (!(index in state)) state[index] = typeof initial === 'function' ? initial() : initial;
       return [state[index], next => { state[index] = typeof next === 'function' ? next(state[index]) : next; }]; },
@@ -732,14 +738,15 @@ function queueHarness(responses, actions = {}) {
     '../lib/table': { sortRows: rows => rows, useSort: () => ({ sort: {}, toggle() {} }),
       usePagination: rows => ({ rows, pageCount: 1 }) },
     '../components/icons': { IconUserPlus: 'Icon' },
+    '../hooks/useToast': { useToast: () => ({ toast: toasts.at(-1) ?? '', showToast: message => toasts.push(message) }) },
   };
-  for (const name of ['Modal', 'Pager', 'PersonAvatar', 'SearchField', 'SelectMenu', 'SortableHeader', 'auth/RegistrationReview'])
+  for (const name of ['Modal', 'Pager', 'PersonAvatar', 'SearchField', 'SelectMenu', 'SortableHeader', 'Toast', 'auth/RegistrationReview'])
     mocks['../components/' + name] = name;
   const Page = load('../../pages/AdminRegistrations.tsx', mocks).default;
   const render = () => { cursor = 0; tree = Page(); return tree; };
   const rows = () => nodes(tree).filter(node => node.type === 'tr' && node.props.className).map(node => node.key);
   const button = label => nodes(tree).find(node => node.type === 'button' && [node.props.children].flat().join('') === label);
-  return { render, rows, button, requests: () => list.length };
+  return { render, rows, button, requests: () => list.length, toasts };
 }
 function deferred() { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; }
 const queueRow = id => ({ id, fullName: id, studentNumber: null, universityEmail: id + '@example.test', attendanceMode: 'MANUAL',
@@ -793,8 +800,9 @@ function renderQueue(pending, query = '') {
     '../lib/table': { sortRows: rows => rows, useSort: () => ({ sort: {}, toggle() {} }),
       usePagination: rows => ({ rows, pageCount: 1 }) },
     '../components/icons': { IconUserPlus: 'Icon' },
+    '../hooks/useToast': { useToast: () => ({ toast: '', showToast() {} }) },
   };
-  for (const name of ['Modal', 'Pager', 'PersonAvatar', 'SearchField', 'SelectMenu', 'SortableHeader', 'auth/RegistrationReview'])
+  for (const name of ['Modal', 'Pager', 'PersonAvatar', 'SearchField', 'SelectMenu', 'SortableHeader', 'Toast', 'auth/RegistrationReview'])
     mocks['../components/' + name] = name;
   return load('../../pages/AdminRegistrations.tsx', mocks).default();
 }
@@ -1116,6 +1124,53 @@ test('the guardian email button shows progress and sends one request however fas
   assert.equal(h.requests.length, 2, 'a failed request can be tried again');
 });
 
+test('profile results appear beside the control that produced them, after the request ends (U1)', async () => {
+  const minorProfile = selfProfile({ guardians: [{ ...verifiedMain, emailVerifiedAt: null }] });
+  const draft = api.profileDraft(minorProfile);
+  const form = view => nodes(view).find(node => node.type === 'form');
+  const status = view => nodes(view).find(node => node.props?.['aria-label'] === 'Verification status');
+  const has = (view, role, words) => nodes(view).some(node => node.props?.role === role && node.props.children === words);
+  let render = editorHarness();
+  const saved = render(minorProfile, true, draft, false, { outcomeFor: 'save', message: 'Profile saved.' });
+  assert.ok(has(form(saved), 'status', 'Profile saved.'));
+  assert.ok(!has(status(saved), 'status', 'Profile saved.'));
+  const failed = render(minorProfile, true, draft, false, { outcomeFor: 'email', error: 'Too many requests.' });
+  assert.ok(has(status(failed), 'alert', 'Too many requests.'), 'a failed email shows its reason beside the email buttons');
+  assert.ok(!has(form(failed), 'alert', 'Too many requests.'));
+  const loadError = render(minorProfile, true, draft, false, { error: 'Profile could not be read.' });
+  assert.ok(has(loadError, 'alert', 'Profile could not be read.'));
+  assert.ok(!has(form(loadError), 'alert', 'Profile could not be read.') && !has(status(loadError), 'alert', 'Profile could not be read.'));
+  // The guardian email notice says the request was accepted, never that it was delivered.
+  render = editorHarness({ request: async () => undefined });
+  const view = render(minorProfile, true, draft);
+  nodes(view).find(node => node.type === 'button' && text(node.props.children) === '"Send main guardian verification"').props.onClick();
+  await settle();
+  assert.deepEqual(render.sets.filter(([index]) => index === 3).map(([, value]) => value),
+    ['', 'Verification email requested. Ask your guardian to check their inbox and spam folder.']);
+  assert.deepEqual(render.sets.filter(([index]) => index === 10).map(([, value]) => value), ['email']);
+});
+
+test('admin decisions are confirmed in the page toast only after they succeed (U1)', async () => {
+  let fail = true;
+  const h = queueHarness([Promise.resolve([queueRow('a'), queueRow('b')])], {
+    reject: async () => { if (fail) throw new Error('Registration changed.'); } });
+  h.render(); await settleOnce(); h.render();
+  nodes(h.render()).find(node => node.props?.['aria-label'] === "Approve a's registration").props.onClick();
+  nodes(h.render()).find(node => node.type === 'auth/RegistrationReview').props.onApprove({ identityConfirmed: true });
+  assert.deepEqual(h.toasts, [], 'nothing is announced while the request runs');
+  await settleOnce(); h.render();
+  assert.deepEqual(h.toasts, ["Approved a's registration."]);
+  assert.ok(nodes(h.render()).some(node => node.type === 'Toast' && node.props.message === "Approved a's registration."));
+  nodes(h.render()).find(node => node.props?.['aria-label'] === "Reject b's registration").props.onClick();
+  const confirmReject = () => nodes(nodes(h.render()).find(node => node.type === 'Modal').props.footer)
+    .find(node => node.type === 'button' && text(node.props.children).includes('Reject registration')).props.onClick();
+  confirmReject(); await settleOnce(); h.render();
+  assert.deepEqual(h.toasts, ["Approved a's registration."], 'a failed rejection is not announced as done');
+  fail = false;
+  confirmReject(); await settleOnce(); h.render();
+  assert.deepEqual(h.toasts.at(-1), "Rejected b's registration.");
+});
+
 test('approve and reject send one decision however fast they are pressed (U2)', async () => {
   const calls = []; let release;
   const h = queueHarness([Promise.resolve([queueRow('a')])], { approve: async id => { calls.push(id); await new Promise(resolve => { release = resolve; }); } });
@@ -1328,7 +1383,8 @@ test('a minor waiting for a verified guardian can ask for the face consent email
   await settle();
   assert.deepEqual(h.requests, ['GUARDIAN_VERIFICATION']);
   // The API only accepts the request (202), so the page does not claim the email was delivered.
-  assert.ok(text(h.render()).includes('Email requested for your main guardian'));
+  assert.ok(text(h.render()).includes('Verification email requested. Ask your guardian to check their inbox and spam folder.'
+    + ' After they agree, refresh this page to take your photos.'));
   assert.doesNotMatch(text(h.render()), /Email sent/);
   // An unverified guardian is emailed from the profile editor, so the page points there instead of a second button.
   const unverified = pendingRegistration(waiting, false);

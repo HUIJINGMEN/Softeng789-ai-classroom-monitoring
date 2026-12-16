@@ -109,8 +109,9 @@ export default function PendingRegistration({ studentId, statusKey = 0, onChange
     setEmailing(true); setError(''); setMessage('');
     try {
       await requestContactVerification('GUARDIAN_VERIFICATION');
-      setMessage(closed ? 'Email requested for your main guardian. In it they give permission for this signup.'
-        : 'Email requested for your main guardian. After they agree, refresh this page to take your photos.');
+      // The server only accepts the request (202), so the notice never says the email was delivered.
+      setMessage('Verification email requested. Ask your guardian to check their inbox and spam folder.'
+        + (closed ? '' : ' After they agree, refresh this page to take your photos.'));
     } catch (failure) { setError(apiMessage(failure)); }
     finally { emailRequest.current = false; setEmailing(false); }
   }
