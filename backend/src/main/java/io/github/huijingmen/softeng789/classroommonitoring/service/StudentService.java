@@ -429,12 +429,19 @@ public class StudentService {
     }
 
     private PendingStudentResponse toPendingResponse(Student student) {
+        // Legacy requests are course codes, independent of the final offering IDs chosen at approval.
+        List<String> requestedClasses = courseEnrollmentRepository
+                .findByStudent_IdAndStatus(student.getId(), CourseEnrollment.EnrollmentStatus.PENDING)
+                .stream()
+                .map(enrollment -> enrollment.getCourseOffering().getCourse().getCode())
+                .toList();
         var faceReview = registrationFaces.summary(student.getId());
         return new PendingStudentResponse(
                 student.getId(),
                 student.getStudentNumber(),
                 student.getUniversityEmail(),
                 student.getFullName(),
+                requestedClasses,
                 student.getFaceEnrollmentStatus(),
                 student.isConsentGiven(),
                 student.getCreatedAt(), faceReview.attendanceMode(), faceReview.faceReviewState(),

@@ -166,7 +166,21 @@ class SignupConsentFlowTest {
         var queued=studentsService.listPendingStudents().stream().filter(p -> p.id().equals(s.id())).findFirst().orElseThrow();
         assertThat(queued.faceSetup()).isEqualTo("AWAITING_GUARDIAN");
         assertThat(queued.guardianCheck().currentStep()).isEqualTo("EMAIL_PENDING");
-        assertThat(json.writeValueAsString(queued)).doesNotContain("requestedClasses","level");
+        assertThat(queued.requestedClasses()).isEmpty();
+        assertThat(json.writeValueAsString(queued)).contains("\"requestedClasses\":[]").doesNotContain("\"level\"");
+    }
+
+    @Test void pendingQueuePreservesExistingCourseRequestsAsCourseCodes() {
+        var id = registration.registerStudent(request(false, false), null, List.of()).id();
+        var enrollment = new CourseEnrollment();
+        enrollment.setStudent(students.findById(id).orElseThrow());
+        enrollment.setCourseOffering(offering);
+        enrollment.setStatus(CourseEnrollment.EnrollmentStatus.PENDING);
+        enrollments.saveAndFlush(enrollment);
+
+        var queued = studentsService.listPendingStudents().stream()
+                .filter(student -> id.equals(student.id())).findFirst().orElseThrow();
+        assertThat(queued.requestedClasses()).containsExactly(offering.getCourse().getCode());
     }
 
     @Test void multipartSignupAcceptsOmittedFieldsAndMinorImagesAreNeverAnalyzed() throws Exception {
@@ -227,10 +241,31 @@ class SignupConsentFlowTest {
         verify(gateway,never()).enroll(anyList());
     }
 
-    @Test void newAccountsRequireAnExplicitAgeAppropriateMode() {
-        fails(400,() -> registration.registerStudent(request(true,false),null,List.of()));
-        assertThatThrownBy(() -> registration.registerStudent(request(false,false),null,List.of()))
-                .hasMessageContaining("ask the school");
+    @Test void bothAgesMayChooseManualWithoutFaceConsentOrImages() {
+        for (boolean minor : List.of(true, false)) {
+            var manual = request(minor, false);
+            var id = registration.registerStudent(manual, null, List.of()).id();
+            assertThat(faces.summary(id).attendanceMode()).isEqualTo("MANUAL");
+            assertThat(signupConsents.findById(id).orElseThrow().ownFaceActive()).isFalse();
+            fails(400, () -> registration.registerStudent(request(minor, false), metadata(), captures()));
+            var body = (tools.jackson.databind.node.ObjectNode)json.valueToTree(request(minor, false));
+            body.put("consentGiven", true);
+            var invalid = json.convertValue(body, RegisterStudentRequest.class);
+            fails(400, () -> registration.registerStudent(invalid, null, List.of()));
+        }
+        verify(gateway,never()).enrollRegistration(anyList());
+        verify(gateway,never()).enroll(anyList());
+    }
+
+    @Test void disabledGatewayBlocksDeferredSignupAndCaptureWithoutWithdrawingPermission() {
+        var s = signup();
+        guardian(s.id());
+        when(gateway.enabled()).thenReturn(false);
+        fails(400, this::signup);
+        assertThat(faces.summary(s.id()).captureAllowed()).isFalse();
+        fails(409, () -> capture(s.id()));
+        when(gateway.enabled()).thenReturn(true);
+        assertThat(faces.summary(s.id()).captureAllowed()).isTrue();
         verify(gateway,never()).enroll(anyList());
     }
 
@@ -239,8 +274,8 @@ class SignupConsentFlowTest {
         guardian(s.id());
         assertThat(faces.summary(s.id()).captureAllowed()).isTrue();
         for (var provider : List.of(new VisionProviderPolicy("cares","none"),new VisionProviderPolicy("cares","local"),
-                new VisionProviderPolicy("local"))) {
-            boolean enabled=provider.isCares();
+                new VisionProviderPolicy("local"), new VisionProviderPolicy("openvino"))) {
+            boolean enabled=!"local".equals(provider.provider());
             var policy=new GuardianFacePolicy(em,provider,enabled);
             var signupPolicy=new SignupConsentPolicy(signupConsents,policy,em);
             assertThat(signupPolicy.offered(s.id())).isFalse();
@@ -382,9 +417,12 @@ class SignupConsentFlowTest {
         guardian(s.id());
         // A quality check never saves images or activates a profile.
         var answer=json.createObjectNode().put("accepted",true);answer.putArray("reasons");when(gateway.checkCapture(any())).thenReturn(answer);
-        mvc.perform(multipart(path(s.id(),"registration-capture-check")).file(imagePart).with(browserSession(bearer(s))))
+        mvc.perform(multipart(path(s.id(),"registration-capture-check")).file(imagePart)
+            .param("expectedPose", "front").with(browserSession(bearer(s))))
             .andExpect(status().isOk()).andExpect(jsonPath("$.accepted").value(true)).andExpect(header().string("Cache-Control","no-store"));
         assertThat(profiles.findById(s.id())).isEmpty();
+        verify(gateway).checkCapture(any());
+        verify(gateway, never()).checkRegistrationCapture(any(), any());
         for(int i=0;i<60;i++) limiter.acquire("192.0.2.123");
         mvc.perform(multipart(path(s.id(),"registration-capture-check")).file(imagePart)
             .with(r -> {r.setRemoteAddr("192.0.2.123");return r;}).with(browserSession(bearer(s))))
