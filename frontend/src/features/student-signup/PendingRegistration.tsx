@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
 import './pending-registration.css';
-import { apiMessage } from '../../lib/apiClient';
+import { apiMessage, request } from '../../lib/apiClient';
 import { useWorkflowCapabilities } from '../../lib/workflowCapabilities';
 import { chooseManualAttendance, getRegistrationAttendance, type RegistrationAttendanceSummary } from '../../lib/studentApi';
 import PendingFaceCapture from './PendingFaceCapture';
 import { getSelfProfile, mainGuardian, requestContactVerification } from './profileApi';
 import { isMinor } from './profileFormModel';
-import { pendingFaceSetup, type FaceSetup } from './signupConsentModel';
+import { minorFaceAvailable, pendingFaceSetup, type FaceSetup, type RegistrationOptions } from './signupConsentModel';
 
 const STATUS: Record<FaceSetup | 'UNKNOWN', string> = {
   NONE: 'Your registration uses manual attendance and does not need face photos.',
@@ -18,6 +18,15 @@ const STATUS: Record<FaceSetup | 'UNKNOWN', string> = {
   PHOTOS_PENDING: 'Your face photos are waiting for the school to check them. They are not used for attendance yet.',
   PHOTOS_EXPIRED: 'Your face photos expired before the school checked them. Take them again, or use manual attendance.',
   UNKNOWN: 'Your face attendance status could not be read. Refresh this page to try again.',
+};
+
+/** A face path that cannot complete now never asks the student to wait for a face consent or photos. */
+const CLOSED = {
+  minor: 'Face attendance is not available for students under 18 right now, so no face photos can be taken for this '
+    + 'signup. Your main guardian still needs to give permission for the signup itself. Use manual attendance below to '
+    + 'continue.',
+  adult: 'AI face registration is currently unavailable, so no face photos can be taken now. Use manual attendance below '
+    + 'to continue, or check again later.',
 };
 
 const CAPTURE_LABEL: Partial<Record<FaceSetup, string>> = {
@@ -73,17 +82,29 @@ export default function PendingRegistration({ studentId, statusKey = 0, onChange
   // once and discards its photos, before the status read above answers. An adult's capture does not depend on it; an
   // unread age closes it too.
   useEffect(() => { if (guardianChangeKey > 0 && minor !== false) setCapturing(false); }, [guardianChangeKey]);
+  // The face flag, provider and service decide whether a face path can still complete. Until they load, or if they
+  // cannot be read, the server's own captureAllowed still guards the camera, which reads them again before it opens.
+  const [options, setOptions] = useState<RegistrationOptions | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    request<RegistrationOptions>('/api/auth/registration-options')
+      .then(value => { if (!cancelled) setOptions(value); }, () => { if (!cancelled) setOptions(null); });
+    return () => { cancelled = true; };
+  }, [load, statusKey]);
   const current = readFor === readKey;
   const refresh = () => { if (onChanged) onChanged(); else setLoad(count => count + 1); };
   const setup = current && summary ? pendingFaceSetup(summary) : null;
-  const captureLabel = setup && setup !== 'UNKNOWN' && summary?.captureAllowed ? CAPTURE_LABEL[setup] : undefined;
   const faceSelected = setup !== null && setup !== 'NONE' && setup !== 'UNKNOWN';
+  const closed = faceSelected && options !== null && minor !== null
+    && (minor ? !minorFaceAvailable(options) : !options.faceEnabled);
+  const captureLabel = !closed && setup && setup !== 'UNKNOWN' && summary?.captureAllowed ? CAPTURE_LABEL[setup] : undefined;
 
   async function emailGuardian() {
     setBusy(true); setError(''); setMessage('');
     try {
       await requestContactVerification('GUARDIAN_VERIFICATION');
-      setMessage('Email requested for your main guardian. After they agree, refresh this page to take your photos.');
+      setMessage(closed ? 'Email requested for your main guardian. In it they give permission for this signup.'
+        : 'Email requested for your main guardian. After they agree, refresh this page to take your photos.');
     } catch (failure) { setError(apiMessage(failure)); }
     finally { setBusy(false); }
   }
@@ -105,10 +126,10 @@ export default function PendingRegistration({ studentId, statusKey = 0, onChange
       <p role="alert">Your registration status could not be read, so face photos stay off until it loads. {readError}</p>
       <button type="button" className="btn" onClick={() => setLoad(count => count + 1)}>Try again</button>
     </>}
-    {setup && <p>{STATUS[setup]}</p>}
+    {setup && <p>{closed ? CLOSED[minor ? 'minor' : 'adult'] : STATUS[setup]}</p>}
     {setup === 'AWAITING_GUARDIAN' && (guardianVerified
       ? <button type="button" className="btn btn--primary" disabled={busy || !availability.capabilities?.accountEmail}
-          onClick={() => void emailGuardian()}>Email my main guardian about face attendance</button>
+          onClick={() => void emailGuardian()}>{closed ? 'Email my main guardian' : 'Email my main guardian about face attendance'}</button>
       : <p>Use "Send main guardian verification" in your profile above.</p>)}
     {setup === 'AWAITING_GUARDIAN' && guardianVerified && availability.capabilities?.accountEmail === false
       && <p>Guardian email is unavailable in this environment. Contact the school. No email has been sent.</p>}

@@ -1026,7 +1026,9 @@ test('a save that keeps the main guardian revision, such as a phone number or a 
   assert.deepEqual(saves, [{ mainGuardianChanged: false }]);
 });
 
-function pendingRegistration(summary, guardianVerified, accountEmail = true, manualCalls = [], profileOverrides = {}) {
+const MINOR_FACE_ON = { faceEnabled: true, noticeVersion: 'adult-v1', minorFaceEnabled: true, minorNoticeVersion: 'minor-v1', provider: 'local' };
+function pendingRegistration(summary, guardianVerified, accountEmail = true, manualCalls = [], profileOverrides = {},
+  options = MINOR_FACE_ON) {
   const state = []; let cursor = 0; const effects = new Map(); const requests = [];
   const react = { ...require('react'),
     useState(initial) { const index = cursor++; if (!(index in state)) state[index] = initial;
@@ -1040,7 +1042,7 @@ function pendingRegistration(summary, guardianVerified, accountEmail = true, man
     ...(await read(profileOverrides)) });
   const Pending = load('PendingRegistration.tsx', {
     react, 'react/jsx-runtime': jsx, './PendingFaceCapture': 'PendingFaceCapture',
-    '../../lib/apiClient': { apiMessage: error => error.message },
+    '../../lib/apiClient': { apiMessage: error => error.message, request: async () => read(options) },
     '../../lib/workflowCapabilities': { useWorkflowCapabilities: () => ({ capabilities: { accountEmail }, error: '' }) },
     '../../lib/studentApi': { getRegistrationAttendance: async () => read(summary),
       chooseManualAttendance: async id => { manualCalls.push(id); } },
@@ -1050,6 +1052,34 @@ function pendingRegistration(summary, guardianVerified, accountEmail = true, man
   const render = (props = {}) => { cursor = 0; return Pending({ studentId: 'student-1', ...props }); };
   return { render, requests };
 }
+
+test('a face path that cannot complete never asks the student to wait for a face consent or photos', async () => {
+  const waiting = { attendanceMode: 'FACE_LATER', faceReviewState: 'PENDING', captureAllowed: false, faceSetup: 'AWAITING_GUARDIAN' };
+  const ready = { ...waiting, captureAllowed: true, faceSetup: 'READY_TO_CAPTURE' };
+  for (const [summary, options] of [[waiting, { ...MINOR_FACE_ON, provider: 'openvino' }], [waiting, { ...MINOR_FACE_ON, minorFaceEnabled: false }],
+    [ready, { ...MINOR_FACE_ON, faceEnabled: false }]]) {
+    const h = pendingRegistration(summary, true, true, [], {}, options);
+    h.render(); await settle();
+    const view = h.render();
+    const label = JSON.stringify(options);
+    assert.ok(!text(view).includes('decide on face attendance'), label);
+    assert.ok(!text(view).includes('Your guardian agreed to face attendance'), label);
+    assert.ok(text(view).includes('Face attendance is not available for students under 18 right now'), label);
+    assert.ok(text(view).includes('still needs to give permission for the signup itself'), label);
+    assert.equal(nodes(view).some(node => node.type === 'button' && /face photos/.test(text(node))), false, label);
+    assert.ok(nodes(view).some(node => node.type === 'button' && node.props.children === 'Use manual attendance'), label);
+    if (summary === waiting) assert.ok(nodes(view).some(node => node.type === 'button' && node.props.children === 'Email my main guardian'));
+  }
+  // An adult's face path closes only when face registration itself is off; OpenVINO serves adults.
+  const adult = { dateOfBirth: '2000-01-01' };
+  const expired = { attendanceMode: 'FACE', faceReviewState: 'EXPIRED', captureAllowed: true, faceSetup: 'PHOTOS_EXPIRED' };
+  const off = pendingRegistration(expired, true, true, [], adult, { ...MINOR_FACE_ON, faceEnabled: false });
+  off.render(); await settle();
+  assert.ok(text(off.render()).includes('AI face registration is currently unavailable'));
+  const openvino = pendingRegistration(expired, true, true, [], adult, { ...MINOR_FACE_ON, provider: 'openvino', minorFaceEnabled: false });
+  openvino.render(); await settle();
+  assert.ok(nodes(openvino.render()).some(node => node.type === 'button' && node.props.children === 'Take face photos again'));
+});
 
 test('a saved main guardian change makes the pending panel read the registration again and close an open camera', async () => {
   let current = { attendanceMode: 'FACE_LATER', faceReviewState: 'PENDING', captureAllowed: true, faceSetup: 'READY_TO_CAPTURE' };
