@@ -139,7 +139,8 @@ export default function PendingRegistration({ studentId, statusKey = 0, onChange
     const camera = <PendingFaceCapture studentId={studentId} minor={minor} onUseManualAttendance={askToSwitch}
       onCancel={() => setCapturing(false)}
       onSubmitted={() => { setCapturing(false); setMessage('Photos sent. The school checks them with your registration.'); refresh(); }} />;
-    return dialog ? <>{camera}{dialog}</> : camera;
+    // One shape whether or not the dialog is open, so opening or cancelling it never remounts the camera.
+    return <>{camera}{dialog}</>;
   }
 
   return <div className="pending-registration">

@@ -962,6 +962,19 @@ test('a per-photo rejection keeps its "Capture N of 7" detail and reopens only t
   assert.equal(camera.props.rejection, null, 'the retaken photo clears the rejection');
 });
 
+test('a "Capture N of 7" reason stays visible when the camera is not showing its result card', async () => {
+  const detail = 'Capture 3 of 7: Face not centred. Retake this photo.';
+  const alertText = view => nodes(view).filter(node => node.props?.role === 'alert').map(node => text(node));
+  let h = pendingCapture(false, undefined, { submit: () => { throw Object.assign(new Error(detail), { status: 422 }); } });
+  submitPhotos(await consentedCapture(h)).props.onClick(); await settle();
+  nodes(h.render()).find(node => node.type === 'Camera').props.onRetakeChange(2);
+  assert.ok(alertText(h.render()).some(value => value.includes(detail)), 'while photo 3 is retaken the reason stays on the page');
+  h = pendingCapture(false, undefined, { submit: () => { throw Object.assign(new Error(detail), { status: 422 }); } });
+  submitPhotos(await consentedCapture(h)).props.onClick(); await settle();
+  nodes(h.render()).find(node => node.type === 'input').props.onChange({ target: { checked: false } });
+  assert.ok(alertText(h.render()).some(value => value.includes(detail)), 'withdrawing the tick hides the camera, not the reason');
+});
+
 test('a conflict on submission reads the latest permission and closes the camera when capture is no longer allowed', async () => {
   const conflict = Object.assign(new Error('Your registration changed. Refresh and try again.'), { status: 409 });
   for (const [after, open] of [[{ captureAllowed: false, faceSetup: 'NONE' }, false],
@@ -1196,6 +1209,41 @@ test('approve and reject send one decision however fast they are pressed (U2)', 
   review.props.onApprove({ identityConfirmed: true }); review.props.onApprove({ identityConfirmed: true });
   assert.deepEqual(calls, ['a']);
   release(); await settleOnce();
+  // The guard is per student: a decision on someone else is never dropped silently.
+  const rejected = []; let releaseA;
+  const two = queueHarness([Promise.resolve([queueRow('a'), queueRow('b')])], {
+    approve: () => new Promise(resolve => { releaseA = resolve; }), reject: async id => { rejected.push(id); } });
+  two.render(); await settleOnce(); two.render();
+  nodes(two.render()).find(node => node.props?.['aria-label'] === "Approve a's registration").props.onClick();
+  nodes(two.render()).find(node => node.type === 'auth/RegistrationReview').props.onApprove({ identityConfirmed: true });
+  nodes(two.render()).find(node => node.props?.['aria-label'] === "Reject b's registration").props.onClick();
+  const confirmReject = nodes(nodes(two.render()).find(node => node.type === 'Modal').props.footer)
+    .find(node => node.type === 'button' && text(node.props.children).includes('Reject registration')).props.onClick;
+  confirmReject(); confirmReject();
+  assert.deepEqual(rejected, ['b']);
+  releaseA(); await settleOnce();
+});
+
+// The pending panel renders the camera inside a fragment so that the switch dialog can sit beside it.
+function cameraOf(view) { return nodes(view).find(node => node.type === 'PendingFaceCapture'); }
+
+test('opening and cancelling the switch dialog from the camera keeps the camera where it is (U3)', async () => {
+  const ready = { attendanceMode: 'FACE', faceReviewState: 'PENDING', captureAllowed: true, faceSetup: 'READY_TO_CAPTURE' };
+  const manualCalls = [];
+  const h = pendingRegistration(ready, true, true, manualCalls, { dateOfBirth: '2000-01-01' });
+  h.render(); await settle();
+  nodes(h.render()).find(node => node.type === 'button' && node.props.children === 'Take face photos').props.onClick();
+  // React keeps a component's state only while its element type stays at the same place in the tree.
+  const shape = view => [String(view.type), [view.props.children].flat().map(child => child ? child.type : null)];
+  const closed = shape(h.render());
+  cameraOf(h.render()).props.onUseManualAttendance();
+  const open = shape(h.render());
+  nodes(h.render()).find(node => node.type === 'ManualSwitchDialog').props.onCancel();
+  const cancelled = shape(h.render());
+  assert.deepEqual(closed, [open[0], ['PendingFaceCapture', null]]);
+  assert.deepEqual(open[1], ['PendingFaceCapture', 'ManualSwitchDialog']);
+  assert.deepEqual(cancelled, closed);
+  assert.equal(manualCalls.length, 0);
 });
 
 test('the pending switch to manual attendance asks first: cancel sends nothing, confirm sends one request (U3)', async () => {
@@ -1237,7 +1285,7 @@ test('a failed switch keeps the dialog open with the reason and never reports it
   // The camera's own "Use manual attendance" link opens the same dialog.
   manualCalls.fail = false; dialog.props.onCancel();
   nodes(h.render()).find(node => node.type === 'button' && node.props.children === 'Take face photos').props.onClick();
-  h.render().props.onUseManualAttendance();
+  cameraOf(h.render()).props.onUseManualAttendance();
   assert.ok(nodes(h.render()).some(node => node.type === 'ManualSwitchDialog'));
   assert.equal(manualCalls.length, 1);
 });
@@ -1272,13 +1320,13 @@ test('a saved main guardian change makes the pending panel read the registration
   const h = pendingRegistration(() => current, () => verified, true, manualCalls);
   h.render({ onChanged }); await settle();
   nodes(h.render({ onChanged })).find(node => node.type === 'button' && node.props.children === 'Take face photos').props.onClick();
-  assert.equal(h.render({ onChanged }).type, 'PendingFaceCapture');
+  assert.ok(cameraOf(h.render({ onChanged })));
   // The guardian had acted, so the server ended face consent when the profile was saved (contract 10).
   current = { attendanceMode: 'MANUAL', faceReviewState: 'NOT_REQUESTED', captureAllowed: false, faceSetup: 'NONE' };
   verified = false;
   h.render({ statusKey: 1, onChanged }); await settle();
   let view = h.render({ statusKey: 1, onChanged });
-  assert.notEqual(view.type, 'PendingFaceCapture', 'the camera closes once capture is no longer allowed');
+  assert.equal(cameraOf(view), undefined, 'the camera closes once capture is no longer allowed');
   assert.ok(text(view).includes('Your registration uses manual attendance and does not need face photos.'));
   // A correction before the guardian acted keeps the face path, waiting for the new guardian.
   current = { attendanceMode: 'FACE_LATER', faceReviewState: 'PENDING', captureAllowed: false, faceSetup: 'AWAITING_GUARDIAN' };
@@ -1303,17 +1351,17 @@ test('a new main guardian revision closes a minor\'s open camera at once, before
   const h = pendingRegistration(ready, true);
   h.render(); await settle();
   nodes(h.render()).find(node => node.type === 'button' && node.props.children === 'Take face photos').props.onClick();
-  assert.equal(h.render().type, 'PendingFaceCapture');
+  assert.ok(cameraOf(h.render()));
   // The status read has not answered yet, so the old summary still allows capture; the new revision alone closes it.
   h.render({ guardianChangeKey: 1 });
-  assert.notEqual(h.render({ guardianChangeKey: 1 }).type, 'PendingFaceCapture');
+  assert.equal(cameraOf(h.render({ guardianChangeKey: 1 })), undefined);
   // An adult's capture does not depend on the guardian, so the camera stays open.
   const expired = { attendanceMode: 'FACE', faceReviewState: 'EXPIRED', captureAllowed: true, faceSetup: 'PHOTOS_EXPIRED' };
   const adult = pendingRegistration(expired, true, true, [], { dateOfBirth: '1990-01-01' });
   adult.render(); await settle();
   nodes(adult.render()).find(node => node.type === 'button' && node.props.children === 'Take face photos again').props.onClick();
   adult.render({ guardianChangeKey: 1 });
-  assert.equal(adult.render({ guardianChangeKey: 1 }).type, 'PendingFaceCapture');
+  assert.ok(cameraOf(adult.render({ guardianChangeKey: 1 })));
 });
 
 test('after a new main guardian, capture stays off until a fresh read succeeds; a failed read shows the error and a retry', async () => {
@@ -1324,13 +1372,13 @@ test('after a new main guardian, capture stays off until a fresh read succeeds; 
   const props = { statusKey: 1, guardianChangeKey: 1 };
   h.render(); await settle();
   button(h.render(), 'Take face photos').props.onClick();
-  assert.equal(h.render().type, 'PendingFaceCapture');
+  assert.ok(cameraOf(h.render()));
   // A slow answer: the camera closes at once and the old permission cannot reopen it.
   let fail;
   status = () => new Promise((resolve, reject) => { fail = reject; });
   h.render(props);
   let view = h.render(props);
-  assert.notEqual(view.type, 'PendingFaceCapture');
+  assert.equal(cameraOf(view), undefined);
   assert.ok(text(view).includes('Checking your registration'));
   assert.equal(button(view, 'Take face photos'), undefined);
   // The status read fails: the error and a retry show, and capture stays off.
@@ -1365,7 +1413,7 @@ test('a status refusal closes the camera even when the profile read fails', asyn
   profileFails = true;
   h.render({ statusKey: 1 }); await settle();
   const view = h.render({ statusKey: 1 });
-  assert.notEqual(view.type, 'PendingFaceCapture');
+  assert.equal(cameraOf(view), undefined);
   assert.ok(text(view).includes('profile down'));
 });
 
@@ -1380,7 +1428,7 @@ test('a status refusal closes the camera before a slow profile read answers', as
   slowProfile = true;
   h.render({ statusKey: 1 }); await settle();
   let view = h.render({ statusKey: 1 });
-  assert.notEqual(view.type, 'PendingFaceCapture', 'closed while the profile read is still pending');
+  assert.equal(cameraOf(view), undefined, 'closed while the profile read is still pending');
   assert.ok(text(view).includes('Checking your registration'));
   finishProfile(); await settle();
   view = h.render({ statusKey: 1 });

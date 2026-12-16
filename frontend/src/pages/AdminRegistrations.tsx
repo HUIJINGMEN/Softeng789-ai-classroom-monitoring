@@ -71,14 +71,14 @@ export default function AdminRegistrations() {
     void refresh();
   }, [refresh]);
 
-  // A second click or Enter before the busy state renders must not send a second decision.
-  const deciding = useRef(false);
+  // A second click or Enter before the busy state renders must not send a second decision for the same student.
+  const deciding = useRef(new Set<string>());
   // The review closes and the row leaves the queue, so the decision is confirmed in the page's toast.
   const { toast, showToast } = useToast();
   const nameOf = (id: string) => pending.find((student) => student.id === id)?.fullName ?? 'the student';
   const approve = async (id: string, approval: StudentApprovalRequest) => {
-    if (deciding.current) return;
-    deciding.current = true;
+    if (deciding.current.has(id)) return;
+    deciding.current.add(id);
     setActionError('');
     setBusy({ id, action: 'approve' });
     try {
@@ -89,14 +89,14 @@ export default function AdminRegistrations() {
     } catch (error) {
       setActionError(apiMessage(error));
     } finally {
-      deciding.current = false;
+      deciding.current.delete(id);
       setBusy(null);
     }
   };
 
   const reject = async (id: string) => {
-    if (deciding.current) return;
-    deciding.current = true;
+    if (deciding.current.has(id)) return;
+    deciding.current.add(id);
     setActionError('');
     setBusy({ id, action: 'reject' });
     try {
@@ -107,7 +107,7 @@ export default function AdminRegistrations() {
     } catch (error) {
       setActionError(apiMessage(error));
     } finally {
-      deciding.current = false;
+      deciding.current.delete(id);
       setBusy(null);
     }
   };

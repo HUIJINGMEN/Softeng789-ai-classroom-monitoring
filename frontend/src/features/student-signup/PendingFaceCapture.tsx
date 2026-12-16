@@ -89,6 +89,8 @@ export default function PendingFaceCapture({ studentId, minor, onSubmitted, onCa
   }
   // The final check names the one photo it sent back ("Capture N of 7 …"), and only that photo is taken again.
   const rejection = rejectedRegistrationPhoto(error);
+  // The camera shows a rejected photo only on its completion card; otherwise the page keeps the reason visible.
+  const cameraShowsRejection = !!rejection && consent && complete && retakeIndex === null;
   return <section className="pending-face-capture" aria-label="Face photos">
     <h3>Take your face photos</h3>
     <p>Read the notice again before you start. Capture only yourself in good light. The school checks the photos before
@@ -109,7 +111,7 @@ export default function PendingFaceCapture({ studentId, minor, onSubmitted, onCa
         </RegistrationCamera></div>
       : <p>{consentedUnder !== null && notice === null ? 'Checking that you can take photos…'
         : notice === null ? 'Loading the face-data notice…' : 'Your camera stays off until you agree above.'}</p>}
-    {error && !rejection && <p role="alert">{error}</p>}
+    {error && !cameraShowsRejection && <p role="alert">{error}</p>}
     <div className="pending-face-capture__actions">
       <button type="button" className="btn" disabled={busy} onClick={onCancel}>Cancel</button>
     </div>
