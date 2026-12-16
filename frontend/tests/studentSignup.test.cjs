@@ -934,6 +934,22 @@ test('a double click sends the photos once, and a failed send can be retried', a
   assert.equal(h.sent.length, 2);
 });
 
+for (const [status, message] of [[413, 'The photos are too large. Retake them and try again.'],
+  [429, 'Too many photo requests. Wait and try again.']]) {
+  test(`a ${status} on the pending send keeps the photos and waits for the student to try again`, async () => {
+    const h = pendingCapture(false, undefined, { submit: count => {
+      if (count === 1) throw Object.assign(new Error(message), { status }); } });
+    submitPhotos(await consentedCapture(h)).props.onClick(); await settle();
+    const failed = h.render();
+    assert.ok(nodes(failed).some(node => node.props?.role === 'alert' && text(node).includes(message)));
+    assert.equal(nodes(failed).find(node => node.type === 'Camera').props.captures.length, 7, 'the photos stay for a retry');
+    await settle();
+    assert.equal(h.sent.length, 1, 'nothing is sent again on its own');
+    submitPhotos(h.render()).props.onClick(); await settle();
+    assert.equal(h.sent.length, 2);
+  });
+}
+
 test('a per-photo rejection keeps its "Capture N of 7" detail and reopens only that photo', async () => {
   const detail = 'Capture 3 of 7: Face not centred. Retake this photo.';
   const h = pendingCapture(false, undefined, { submit: () => { throw Object.assign(new Error(detail), { status: 422 }); } });
