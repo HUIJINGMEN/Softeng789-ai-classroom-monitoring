@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import './pending-registration.css';
 import { apiMessage, request } from '../../lib/apiClient';
 import { useWorkflowCapabilities } from '../../lib/workflowCapabilities';
 import { chooseManualAttendance, getRegistrationAttendance, type RegistrationAttendanceSummary } from '../../lib/studentApi';
+import ManualSwitchDialog from './ManualSwitchDialog';
 import PendingFaceCapture from './PendingFaceCapture';
 import { getSelfProfile, mainGuardian, requestContactVerification } from './profileApi';
 import { isMinor } from './profileFormModel';
@@ -109,16 +110,31 @@ export default function PendingRegistration({ studentId, statusKey = 0, onChange
     finally { setBusy(false); }
   }
 
+  // The switch is confirmed in a dialog first; only its confirm button sends the request, and only once at a time.
+  const [confirming, setConfirming] = useState(false);
+  const [switchError, setSwitchError] = useState('');
+  const switching = useRef(false);
+  const askToSwitch = () => { setSwitchError(''); setConfirming(true); };
   async function useManual() {
-    setBusy(true); setError(''); setMessage('');
-    try { await chooseManualAttendance(studentId); setCapturing(false); setMessage('Manual attendance selected.'); refresh(); }
-    catch (failure) { setError(apiMessage(failure)); }
-    finally { setBusy(false); }
+    if (switching.current) return;
+    switching.current = true;
+    setBusy(true); setSwitchError(''); setError(''); setMessage('');
+    try {
+      await chooseManualAttendance(studentId);
+      setConfirming(false); setCapturing(false); setMessage('Manual attendance selected.'); refresh();
+    } catch (failure) { setSwitchError(apiMessage(failure)); }
+    finally { switching.current = false; setBusy(false); }
   }
+  const dialog = confirming && <ManualSwitchDialog photosPending={setup === 'PHOTOS_PENDING'}
+    externalCopies={options?.provider !== 'local' && options?.provider !== 'openvino'} busy={busy} error={switchError}
+    onConfirm={() => void useManual()} onCancel={() => { if (!switching.current) setConfirming(false); }} />;
 
-  if (capturing && minor !== null) return <PendingFaceCapture studentId={studentId} minor={minor}
-    onCancel={() => setCapturing(false)}
-    onSubmitted={() => { setCapturing(false); setMessage('Photos sent. The school checks them with your registration.'); refresh(); }} />;
+  if (capturing && minor !== null) {
+    const camera = <PendingFaceCapture studentId={studentId} minor={minor} onUseManualAttendance={askToSwitch}
+      onCancel={() => setCapturing(false)}
+      onSubmitted={() => { setCapturing(false); setMessage('Photos sent. The school checks them with your registration.'); refresh(); }} />;
+    return dialog ? <>{camera}{dialog}</> : camera;
+  }
 
   return <div className="pending-registration">
     {!current && !readError && <p role="status">Checking your registration…</p>}
@@ -135,14 +151,13 @@ export default function PendingRegistration({ studentId, statusKey = 0, onChange
       && <p>Guardian email is unavailable in this environment. Contact the school. No email has been sent.</p>}
     {captureLabel && <button type="button" className="btn btn--primary" disabled={busy} onClick={() => { setMessage(''); setCapturing(true); }}>{captureLabel}</button>}
     {faceSelected && <>
-      <p>Using manual attendance removes your pending ClassLens photos and ends your face consent for this signup. If the
-        CARES laboratory service was used, its stored photos must be deleted by laboratory staff. You can ask about face
-        attendance after approval.</p>
-      <button type="button" className="btn" disabled={busy} onClick={() => void useManual()}>
-        {busy ? 'Updating…' : setup === 'PHOTOS_PENDING' ? 'Remove photos and use manual attendance' : 'Use manual attendance'}</button>
+      {!closed && <p>Prefer not to use face photos? You can switch to manual attendance before approval.</p>}
+      <button type="button" className="btn" disabled={busy} onClick={askToSwitch}>
+        {setup === 'PHOTOS_PENDING' ? 'Remove photos and use manual attendance' : 'Use manual attendance'}</button>
     </>}
     {message && <p role="status">{message}</p>}
     {error && <p role="alert">{error}</p>}
     <button type="button" className="btn" onClick={() => window.location.reload()}>Refresh approval status</button>
+    {dialog}
   </div>;
 }

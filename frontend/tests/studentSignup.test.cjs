@@ -1033,6 +1033,7 @@ function pendingRegistration(summary, guardianVerified, accountEmail = true, man
   const react = { ...require('react'),
     useState(initial) { const index = cursor++; if (!(index in state)) state[index] = initial;
       return [state[index], next => { state[index] = typeof next === 'function' ? next(state[index]) : next; }]; },
+    useRef(initial) { return state[cursor++] ??= { current: initial }; },
     useEffect(callback, deps) { const index = cursor++; const key = JSON.stringify(deps);
       if (effects.get(index) !== key) { effects.set(index, key); callback(); } },
   };
@@ -1041,11 +1042,11 @@ function pendingRegistration(summary, guardianVerified, accountEmail = true, man
   const profile = async () => selfProfile({ guardians: [{ ...verifiedMain, emailVerifiedAt: read(guardianVerified) ? 'now' : null }],
     ...(await read(profileOverrides)) });
   const Pending = load('PendingRegistration.tsx', {
-    react, 'react/jsx-runtime': jsx, './PendingFaceCapture': 'PendingFaceCapture',
+    react, 'react/jsx-runtime': jsx, './PendingFaceCapture': 'PendingFaceCapture', './ManualSwitchDialog': 'ManualSwitchDialog',
     '../../lib/apiClient': { apiMessage: error => error.message, request: async () => read(options) },
     '../../lib/workflowCapabilities': { useWorkflowCapabilities: () => ({ capabilities: { accountEmail }, error: '' }) },
     '../../lib/studentApi': { getRegistrationAttendance: async () => read(summary),
-      chooseManualAttendance: async id => { manualCalls.push(id); } },
+      chooseManualAttendance: async id => { manualCalls.push(id); if (manualCalls.fail) throw new Error('Could not switch.'); } },
     './profileApi': { getSelfProfile: async () => profile(), mainGuardian: api.mainGuardian,
       requestContactVerification: async purpose => { requests.push(purpose); } },
   }).default;
@@ -1081,6 +1082,72 @@ test('a face path that cannot complete never asks the student to wait for a face
   assert.ok(nodes(openvino.render()).some(node => node.type === 'button' && node.props.children === 'Take face photos again'));
 });
 
+test('the pending switch to manual attendance asks first: cancel sends nothing, confirm sends one request (U3)', async () => {
+  const pending = { attendanceMode: 'FACE', faceReviewState: 'PENDING', captureAllowed: true, faceSetup: 'PHOTOS_PENDING' };
+  const manualCalls = [];
+  const h = pendingRegistration(pending, true, true, manualCalls, { dateOfBirth: '2000-01-01' });
+  h.render(); await settle();
+  const dialog = () => nodes(h.render()).find(node => node.type === 'ManualSwitchDialog');
+  const open = () => nodes(h.render()).find(node => node.type === 'button'
+    && node.props.children === 'Remove photos and use manual attendance').props.onClick();
+  open();
+  assert.deepEqual(plain([dialog().props.photosPending, dialog().props.externalCopies]), [true, false]);
+  dialog().props.onCancel();
+  assert.equal(dialog(), undefined, 'Cancel, Esc and close all end in onCancel');
+  await settle();
+  assert.equal(manualCalls.length, 0);
+  open();
+  const confirm = dialog().props.onConfirm; confirm(); confirm();
+  await settle();
+  assert.equal(manualCalls.length, 1, 'a double click on confirm sends one request');
+  assert.equal(dialog(), undefined);
+  assert.ok(text(h.render()).includes('Manual attendance selected.'));
+});
+
+test('a failed switch keeps the dialog open with the reason and never reports it as done (U3)', async () => {
+  const ready = { attendanceMode: 'FACE_LATER', faceReviewState: 'PENDING', captureAllowed: true, faceSetup: 'READY_TO_CAPTURE' };
+  const manualCalls = []; manualCalls.fail = true;
+  const h = pendingRegistration(ready, true, true, manualCalls);
+  h.render(); await settle();
+  nodes(h.render()).find(node => node.type === 'button' && node.props.children === 'Use manual attendance').props.onClick();
+  let dialog = nodes(h.render()).find(node => node.type === 'ManualSwitchDialog');
+  assert.equal(dialog.props.photosPending, false, 'no photos are waiting, so none are said to be deleted');
+  dialog.props.onConfirm(); await settle();
+  const view = h.render();
+  dialog = nodes(view).find(node => node.type === 'ManualSwitchDialog');
+  assert.equal(dialog.props.error, 'Could not switch.');
+  assert.equal(dialog.props.busy, false, 'the switch can be tried again');
+  assert.ok(!text(view).includes('Manual attendance selected.'));
+  // The camera's own "Use manual attendance" link opens the same dialog.
+  manualCalls.fail = false; dialog.props.onCancel();
+  nodes(h.render()).find(node => node.type === 'button' && node.props.children === 'Take face photos').props.onClick();
+  h.render().props.onUseManualAttendance();
+  assert.ok(nodes(h.render()).some(node => node.type === 'ManualSwitchDialog'));
+  assert.equal(manualCalls.length, 1);
+});
+
+test('the switch dialog names only what really happens to the photos (U3)', () => {
+  const Dialog = load('ManualSwitchDialog.tsx', { '../../components/Modal': 'Modal', 'react/jsx-runtime': jsx }).default;
+  const cancel = () => {};
+  const render = props => Dialog({ busy: false, error: '', onConfirm() {}, onCancel: cancel, ...props });
+  const footer = view => nodes(view.props.footer).filter(node => node.type === 'button').map(node => text(node.props.children));
+  const withPhotos = render({ photosPending: true, externalCopies: false });
+  assert.equal(withPhotos.props.title, 'Switch to manual attendance?');
+  assert.equal(withPhotos.props.role, 'alertdialog');
+  assert.equal(withPhotos.props.onClose, cancel, 'Esc and the close button cancel');
+  assert.match(withPhotos.props.subtitle, /photos waiting in ClassLens are deleted/);
+  assert.doesNotMatch(withPhotos.props.subtitle, /CARES/);
+  assert.deepEqual(footer(withPhotos), ['"Cancel"', '"Remove photos and switch"']);
+  const cares = render({ photosPending: true, externalCopies: true });
+  assert.match(cares.props.subtitle, /CARES laboratory service may keep copies/);
+  const none = render({ photosPending: false, externalCopies: true });
+  assert.doesNotMatch(none.props.subtitle, /deleted|CARES/);
+  assert.deepEqual(footer(none), ['"Cancel"', '"Switch to manual attendance"']);
+  const busy = render({ photosPending: true, externalCopies: false, busy: true });
+  assert.equal(busy.props.closeDisabled, true);
+  assert.ok(text(render({ photosPending: false, externalCopies: false, error: 'Could not switch.' })).includes('Could not switch.'));
+});
+
 test('a saved main guardian change makes the pending panel read the registration again and close an open camera', async () => {
   let current = { attendanceMode: 'FACE_LATER', faceReviewState: 'PENDING', captureAllowed: true, faceSetup: 'READY_TO_CAPTURE' };
   let verified = true;
@@ -1105,6 +1172,7 @@ test('a saved main guardian change makes the pending panel read the registration
   assert.ok(text(view).includes('Send main guardian verification'), 'the new guardian is emailed from the profile');
   // A change made here asks the page to refresh every reader of the registration.
   nodes(view).find(node => node.type === 'button' && node.props.children === 'Use manual attendance').props.onClick();
+  nodes(h.render({ statusKey: 2, onChanged })).find(node => node.type === 'ManualSwitchDialog').props.onConfirm();
   await settle();
   assert.deepEqual(manualCalls, ['student-1']);
   assert.deepEqual(changes, ['changed']);
