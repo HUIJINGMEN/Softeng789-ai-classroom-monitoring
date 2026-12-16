@@ -26,7 +26,9 @@ public class GuardianFacePolicy {
             @Value("${app.vision.minor-face-enabled:false}") boolean minorsEnabled) {
         this.em=em; this.provider=provider; this.minorsEnabled=minorsEnabled;
     }
-    public boolean minorsEnabled() { return minorsEnabled; }
+    public boolean minorsEnabled() {
+        return minorsEnabled && !VisionProviderPolicy.OPENVINO.equals(provider.provider());
+    }
     public boolean minor(UUID id) {
         var student=em.find(Student.class,id);
         return student!=null && minor(student.getDateOfBirth(), LocalDate.now(SessionClock.AUCKLAND));
@@ -110,7 +112,7 @@ public class GuardianFacePolicy {
         return eligible(id,minor(birth,LocalDate.now(SessionClock.AUCKLAND)),notice,model);
     }
     private boolean eligible(UUID id,boolean minor,String notice,String model) {
-        return ownCovers(minor,notice,model) && (!minor || minorsEnabled && guardianActive(id,model));
+        return ownCovers(minor,notice,model) && (!minor || minorsEnabled() && guardianActive(id,model));
     }
     /** Called under the student lock, including a withdrawal before any consent/profile exists. */
     public void invalidateGrantLinks(UUID id) {

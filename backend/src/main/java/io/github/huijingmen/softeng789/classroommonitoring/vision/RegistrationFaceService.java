@@ -75,17 +75,16 @@ public class RegistrationFaceService {
     /** No account/class writes or DB transaction during image validation and inference. */
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public Prepared prepare(RegisterStudentRequest request, String captureMetadata, List<MultipartFile> captures,
-            boolean minor, boolean claim) {
+            boolean minor) {
         String mode = request.attendanceMode();
         if ("MANUAL".equals(mode)) {
-            if (!claim && !minor)
-                throw new ResponseStatusException(BAD_REQUEST,"If you do not want face recognition, ask the school. It creates your account with manual attendance.");
-            if ((!claim && facePolicy.minorsEnabled()) || request.consentGiven() || captures != null && !captures.isEmpty())
-                throw new ResponseStatusException(BAD_REQUEST,"Manual attendance is unavailable for this selection.");
+            if (request.consentGiven() || captures != null && !captures.isEmpty())
+                throw new ResponseStatusException(BAD_REQUEST, "Manual attendance does not accept face photos or biometric consent.");
             return new Prepared(mode,null,Instant.now());
         }
         if (minor) {
-            if (!"FACE_LATER".equals(mode) || !facePolicy.minorsEnabled() || !request.consentGiven()
+            if (!"FACE_LATER".equals(mode) || !facePolicy.minorsEnabled() || !gateway.enabled()
+                    || !request.consentGiven()
                     || !Boolean.FALSE.equals(request.adultConfirmed()) || !facePolicy.minorNotice().equals(request.noticeVersion())
                     || captures!=null && !captures.isEmpty())
                 throw new ResponseStatusException(BAD_REQUEST,"Check the current minor face notice and consent. Do not submit photos at signup.");
@@ -153,9 +152,10 @@ public class RegistrationFaceService {
     }
 
     private boolean captureAllowed(UUID id,RegistrationFace r) {
-        if (r==null) return false;
+        if (r==null || !gateway.enabled()) return false;
         var student=em.find(Student.class,id);
         if (student==null || !"ACTIVE".equals(student.getStatus()) || !"PENDING".equals(student.getApprovalStatus())) return false;
+        if (usesVisualApi() && student.getDateOfBirth()==null) return false;
         if (!facePolicy.minor(id))
             return "FACE".equals(r.attendanceMode) && "EXPIRED".equals(effectiveState(r));
         return ("FACE_LATER".equals(r.attendanceMode) || "FACE".equals(r.attendanceMode)
@@ -190,13 +190,8 @@ public class RegistrationFaceService {
                 || !(binding.minor()?facePolicy.minorNotice():notice()).equals(noticeVersion))
             throw new ResponseStatusException(BAD_REQUEST,"Confirm consent under the current face notice before submitting captures.");
         gateway.requireEnabled();
-        Prepared prepared;
-        try { prepared=preparePhotos(captureMetadata,captures); }
-        catch(ResponseStatusException error) {
-            if(error.getStatusCode().value()==413 || error.getStatusCode().value()==422)
-                throw new ResponseStatusException(BAD_REQUEST,"Use seven valid photos within the capture limits.");
-            throw error;
-        }
+        // Preserve the gateway's per-photo rejection so the student can retake just that pose.
+        Prepared prepared=preparePhotos(captureMetadata,captures);
         return tx.execute(s -> {
             if(!binding.equals(captureBinding(id))) throw new ResponseStatusException(CONFLICT,"Consent or registration changed during capture.");
             var r=rows.findById(id).orElseThrow();
@@ -247,6 +242,8 @@ public class RegistrationFaceService {
                 throw new ResponseStatusException(CONFLICT,"The face photos changed after they were loaded. Reload and review them again.");
             if (!"FACE".equals(row.attendanceMode) || !"PENDING".equals(effectiveState(row)) || row.encryptedPayload==null)
                 throw new ResponseStatusException(CONFLICT,"Seven current pending photos are required for face approval.");
+            if (usesVisualApi() && em.find(Student.class,id).getDateOfBirth()==null)
+                throw new ResponseStatusException(CONFLICT,"Verify the student's date of birth before face approval.");
             if (facePolicy.minor(id) && !signup.captureConsented(id))
                 throw new ResponseStatusException(CONFLICT,"Current student and guardian face consents are required.");
             gateway.requireEnabled();

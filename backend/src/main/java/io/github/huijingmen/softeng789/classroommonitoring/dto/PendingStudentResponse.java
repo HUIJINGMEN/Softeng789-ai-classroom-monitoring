@@ -2,6 +2,7 @@ package io.github.huijingmen.softeng789.classroommonitoring.dto;
 
 import io.github.huijingmen.softeng789.classroommonitoring.entity.FaceEnrollmentStatus;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 public record PendingStudentResponse(
@@ -9,6 +10,7 @@ public record PendingStudentResponse(
         String studentNumber,
         String universityEmail,
         String fullName,
+        List<String> requestedClasses,
         FaceEnrollmentStatus faceEnrollmentStatus,
         boolean consentGiven,
         Instant createdAt,

@@ -25,16 +25,20 @@ public class CaptureCheckLimiter {
     }
 
     synchronized void acquirePending(UUID student, String address) {
-        long now = clock.millis();
-        pendingStudents.acquire(student, now);
-        // The student budget is separate from the anonymous IP map.
-        checks.acquire(address, now);
+        acquireBoth(pendingStudents, student, checks, address);
     }
 
     synchronized void acquireSubmission(UUID student, String address) {
+        acquireBoth(submittingStudents, student, submittingClients, address);
+    }
+
+    // Both checks and charges run under the limiter lock. A 429 must not spend either allowance.
+    private void acquireBoth(Budget<UUID> students, UUID student, Budget<String> clients, String address) {
         long now = clock.millis();
-        submittingStudents.acquire(student, now);
-        submittingClients.acquire(address, now);
+        Window studentWindow = students.check(student, now);
+        Window clientWindow = clients.check(address, now);
+        students.charge(student, studentWindow);
+        clients.charge(address, clientWindow);
     }
 
     private static final class Budget<K> {
@@ -47,11 +51,17 @@ public class CaptureCheckLimiter {
             this.duration = duration; this.perClient = perClient; this.global = global;
         }
         void acquire(K key, long now) {
+            charge(key, check(key, now));
+        }
+        Window check(K key, long now) {
             clients.entrySet().removeIf(entry -> now - entry.getValue().started() >= duration);
             if (now - total.started() >= duration) total = new Window(now, 0);
             Window client = clients.getOrDefault(key, new Window(now, 0));
             if (total.count() >= global || client.count() >= perClient || (!clients.containsKey(key) && clients.size() >= 1024))
                 throw new ResponseStatusException(TOO_MANY_REQUESTS, "Too many photo requests. Wait and try again.");
+            return client;
+        }
+        void charge(K key, Window client) {
             clients.put(key, new Window(client.started(), client.count() + 1));
             total = new Window(total.started(), total.count() + 1);
         }

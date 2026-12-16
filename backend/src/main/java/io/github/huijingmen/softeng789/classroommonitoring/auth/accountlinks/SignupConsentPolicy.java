@@ -1,6 +1,7 @@
 package io.github.huijingmen.softeng789.classroommonitoring.auth.accountlinks;
 
 import io.github.huijingmen.softeng789.classroommonitoring.entity.StudentGuardian;
+import io.github.huijingmen.softeng789.classroommonitoring.vision.VisionGateway;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
@@ -13,11 +14,14 @@ public class SignupConsentPolicy {
     private final SignupConsentRepository rows;
     private final GuardianFacePolicy face;
     private final jakarta.persistence.EntityManager em;
-    public SignupConsentPolicy(SignupConsentRepository rows, GuardianFacePolicy face, jakarta.persistence.EntityManager em) {
-        this.rows=rows; this.face=face; this.em=em;
+    private final VisionGateway gateway;
+    public SignupConsentPolicy(SignupConsentRepository rows, GuardianFacePolicy face, jakarta.persistence.EntityManager em,
+            VisionGateway gateway) {
+        this.rows=rows; this.face=face; this.em=em; this.gateway=gateway;
     }
     public boolean offered(UUID id) {
-        return currentMinor(id) && !em.createQuery(
+        // A configuration change hides the choice without revoking any recorded consent.
+        return gateway.enabled() && currentMinor(id) && !em.createQuery(
                 "select r.studentId from RegistrationFace r where r.studentId=:id and r.attendanceMode='FACE_LATER' and r.state='PENDING'",UUID.class)
                 .setParameter("id",id).getResultList().isEmpty();
     }

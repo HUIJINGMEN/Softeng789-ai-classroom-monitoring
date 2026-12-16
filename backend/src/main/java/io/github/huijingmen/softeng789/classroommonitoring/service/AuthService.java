@@ -108,7 +108,7 @@ public class AuthService {
             accountLinks.checkRegistration(request.emailProof(), AccountLinkPurpose.STUDENT_REGISTRATION,
                     email, existing.getId(), SessionAuthService.ROLE_STUDENT);
             var prepared=registrationFaces.prepare(request,captureMetadata,captureImages,
-                    signupProfiles.minor(request.profile().dateOfBirth()),true);
+                    signupProfiles.minor(request.profile().dateOfBirth()));
             if (!"ACTIVE".equals(existing.getStatus())) throw new ResponseStatusException(CONFLICT, "Contact an administrator to reactivate this account.");
             existing.setApprovalStatus("PENDING");
             accountLinks.consumeRegistration(request.emailProof(), AccountLinkPurpose.STUDENT_REGISTRATION,
@@ -137,7 +137,7 @@ public class AuthService {
             accountLinks.consumeRegistration(request.emailProof(), AccountLinkPurpose.STUDENT_REGISTRATION,
                     email, null, SessionAuthService.ROLE_STUDENT);
         var prepared=registrationFaces.prepare(request,captureMetadata,captureImages,
-                signupProfiles.minor(request.profile().dateOfBirth()),false);
+                signupProfiles.minor(request.profile().dateOfBirth()));
         identities.requireNewIdentity(request.fullName(), request.profile());
         Student student = new Student();
         student.setUniversityEmail(email);

@@ -3,6 +3,7 @@ package io.github.huijingmen.softeng789.classroommonitoring.vision;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.server.ResponseStatusException;
@@ -22,6 +23,24 @@ class CaptureCheckTest {
         assertThatThrownBy(() -> limiter.acquire("c")).isInstanceOf(ResponseStatusException.class);
         now.addAndGet(60_000); limiter.acquire("a"); limiter.acquire("c");
     }
+    @Test void rejectedChecksDoNotSpendTheStudentsRemainingChecks() {
+        var limiter = new CaptureCheckLimiter(Clock.fixed(Instant.EPOCH, ZoneOffset.UTC));
+        var student = UUID.randomUUID();
+        for (int i = 0; i < 60; i++) limiter.acquire("full");
+        assertThatThrownBy(() -> limiter.acquirePending(student, "full"))
+                .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode().value()).isEqualTo(429));
+        for (int i = 0; i < 60; i++) limiter.acquirePending(student, "available");
+    }
+
+    @Test void rejectedSubmissionsDoNotSpendTheStudentsRemainingSubmissions() {
+        var limiter = new CaptureCheckLimiter(Clock.fixed(Instant.EPOCH, ZoneOffset.UTC));
+        var student = UUID.randomUUID();
+        for (int i = 0; i < 30; i++) limiter.acquireSubmission(UUID.randomUUID(), "full");
+        assertThatThrownBy(() -> limiter.acquireSubmission(student, "full"))
+                .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode().value()).isEqualTo(429));
+        for (int i = 0; i < 10; i++) limiter.acquireSubmission(student, "available");
+    }
+
     @Test void gatewayRejectsMalformedOrContradictoryPrecheckResponses() {
         var json = JsonMapper.builder().build();
         for (String body : java.util.List.of("{}", "{\"accepted\":true,\"reasons\":[\"BLUR\"]}",
