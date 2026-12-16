@@ -46,7 +46,8 @@ with the submit action replaces the camera after the seventh photo. If the final
 only that photo needs retaking. Photos are kept in the page while the student returns to an earlier step, and
 discarded when face consent is unticked, manual attendance is chosen or the page is left. With the other providers, choose **Start auto capture** and hold each aligned
 pose for one second; manual capture and per-photo retakes remain available. Pending capture uses the same
-camera. Local pose guidance reuses the same-origin MediaPipe
+camera. Teacher-supervised enrollment keeps its own camera and opens it only after a fresh check that face
+attendance is on and the student's consent is active. Local pose guidance reuses the same-origin MediaPipe
 assets prepared by `npm --prefix frontend run setup:webcam`; unavailable assets fall back to manual
 capture. Guidance is approximate and does not establish liveness or replace server quality/identity checks.
 
