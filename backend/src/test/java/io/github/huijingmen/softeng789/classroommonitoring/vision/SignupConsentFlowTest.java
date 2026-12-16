@@ -277,7 +277,7 @@ class SignupConsentFlowTest {
                 new VisionProviderPolicy("local"), new VisionProviderPolicy("openvino"))) {
             boolean enabled=!"local".equals(provider.provider());
             var policy=new GuardianFacePolicy(em,provider,enabled);
-            var signupPolicy=new SignupConsentPolicy(signupConsents,policy,em);
+            var signupPolicy=new SignupConsentPolicy(signupConsents,policy,em,gateway);
             assertThat(signupPolicy.offered(s.id())).isFalse();
             assertThat(signupPolicy.captureConsented(s.id())).isFalse();
         }
@@ -378,6 +378,33 @@ class SignupConsentFlowTest {
         studentsService.approveStudent(other.id(),admin.getId(),decision(other.id(),false));
         assertThat(vision.profile(other.id()).enrolled()).isFalse();
         assertThat(grants.findByStudentIdAndWithdrawnAtIsNull(other.id())).isEmpty();
+    }
+
+    @Test void disabledGatewayClosesGuardianFaceOfferButStillAllowsSignupPermission() throws Exception {
+        var student = signup();
+        String link = token(student.id());
+        assertThat(proofs.inspect(link).faceConsentOffered()).isTrue();
+        when(gateway.enabled()).thenReturn(false);
+        mvc.perform(post("/api/auth/account-links/inspect").with(csrf()).contentType("application/json")
+                .content(json.writeValueAsBytes(java.util.Map.of("token", link))))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.faceConsentOffered").value(false));
+
+        // An old page must not grant or decline face consent after configuration changes.
+        for (boolean choice : List.of(true, false)) {
+            mvc.perform(post("/api/auth/account-links/confirm-contact").with(csrf()).contentType("application/json")
+                    .content(json.writeValueAsBytes(confirmation(link, choice))))
+                .andExpect(status().isBadRequest());
+        }
+        var permission = (tools.jackson.databind.node.ObjectNode) json.valueToTree(confirmation(link, false));
+        permission.remove("faceConsent");
+        mvc.perform(post("/api/auth/account-links/confirm-contact").with(csrf()).contentType("application/json")
+                .content(json.writeValueAsBytes(permission))).andExpect(status().isNoContent());
+        assertThat(guardians.findByStudentIdAndPosition(student.id(), (short) 1).orElseThrow().getSignupConsentedAt()).isNotNull();
+        assertThat(signupConsents.findById(student.id()).orElseThrow().ownFaceActive()).isTrue();
+        assertThat(grants.findByStudentIdAndWithdrawnAtIsNull(student.id())).isEmpty();
+        assertThat(faces.summary(student.id()).captureAllowed()).isFalse();
+        when(gateway.enabled()).thenReturn(true);
+        assertThat(proofs.inspect(token(student.id())).faceConsentOffered()).isTrue();
     }
 
     @Test void manualSignupCannotBeGrantedFaceConsentThroughVerification() {
