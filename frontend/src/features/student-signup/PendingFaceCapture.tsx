@@ -87,6 +87,10 @@ export default function PendingFaceCapture({ studentId, minor, onSubmitted, onCa
     }
     finally { submitting.current = false; setBusy(false); }
   }
+  // A one-photo check that lost its permission closes the camera at once (an empty notice unmounts it, and its check
+  // aborts). The latest permission then decides: still allowed reopens it with the photos, a refusal or a failed read
+  // clears the consent and the photos.
+  function accessLost(message: string) { setError(message); setNotice(null); setCheck(count => count + 1); }
   // The final check names the one photo it sent back ("Capture N of 7 …"), and only that photo is taken again.
   const rejection = rejectedRegistrationPhoto(error);
   // The camera shows a rejected photo only on its completion card; otherwise the page keeps the reason visible.
@@ -105,7 +109,8 @@ export default function PendingFaceCapture({ studentId, minor, onSubmitted, onCa
       // The signup camera is a dark component; this panel gives its buttons the same look inside the portal.
       ? <div className="pending-face-capture__camera auth-controls"><RegistrationCamera captures={captures} onChange={next => { setCaptures(next); setError(''); }} busy={busy}
           retakeIndex={retakeIndex} onRetakeChange={setRetakeIndex} visionProvider={provider}
-          validationPath={registrationCaptureCheckPath(studentId)} rejection={rejection} onUseManualAttendance={onUseManualAttendance}>
+          validationPath={registrationCaptureCheckPath(studentId)} rejection={rejection} onUseManualAttendance={onUseManualAttendance}
+          onAccessLost={accessLost}>
           <button type="button" className="uui-button uui-button--primary auth-form__submit" disabled={!ready}
             onClick={() => void submit()}>{busy ? 'Submitting securely…' : 'Submit photos for review'}</button>
         </RegistrationCamera></div>

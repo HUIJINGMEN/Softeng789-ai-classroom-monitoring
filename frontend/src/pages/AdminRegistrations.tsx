@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { IconUserPlus } from '../components/icons';
 import Modal from '../components/Modal';
 import {
-  AdminGuardianWithdrawal, GuardianReview, approvalReadiness, faceSetupLabel, faceSetupRank, guardianCheckStatus,
-  pendingFaceSetup, studentIdLabel,
+  AdminGuardianWithdrawal, GuardianReview, approvalReadiness, faceSetupClosed, faceSetupLabel, faceSetupRank, guardianCheckStatus,
+  pendingFaceSetup, requestedClassesText, studentIdLabel, type RegistrationOptions,
 } from '../features/student-signup';
 import RegistrationReview from '../components/auth/RegistrationReview';
 import Pager from '../components/Pager';
@@ -12,7 +12,7 @@ import SearchField from '../components/SearchField';
 import SelectMenu from '../components/SelectMenu';
 import SortableHeader from '../components/SortableHeader';
 import Toast from '../components/Toast';
-import { apiMessage } from '../lib/apiClient';
+import { apiMessage, request } from '../lib/apiClient';
 import { avatarTone, formatDateTime } from '../lib/format';
 import {
   approveStudent, listPendingStudents, rejectStudent, type PendingStudentApiResponse, type StudentApprovalRequest,
@@ -42,6 +42,12 @@ export default function AdminRegistrations() {
   const [query, setQuery] = useState('');
   const [reviewState, setReviewState] = useState(ALL_STATES);
   const [page, setPage] = useState(0);
+  // The face settings decide whether a waiting face step can still finish; until they load the wording stays neutral.
+  const [faceOptions, setFaceOptions] = useState<RegistrationOptions | null>(null);
+  // A failed rejection belongs to the open dialog of that student, so it is shown there and cleared when it closes.
+  const [rejectError, setRejectError] = useState<{ id: string; message: string } | null>(null);
+  const openReject = (id: string) => { setRejectError(null); setConfirmingId(id); };
+  const closeReject = () => { setRejectError(null); setConfirmingId(null); };
   const { sort, toggle } = useSort<RegistrationSortKey>('submitted', -1);
 
   // Each queue load gets a number; only the latest may write, so an older response cannot bring back a decided row.
@@ -70,6 +76,12 @@ export default function AdminRegistrations() {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+  useEffect(() => {
+    let cancelled = false;
+    request<RegistrationOptions>('/api/auth/registration-options')
+      .then(value => { if (!cancelled) setFaceOptions(value); }, () => undefined);
+    return () => { cancelled = true; };
+  }, []);
 
   // A second click or Enter before the busy state renders must not send a second decision for the same student.
   const deciding = useRef(new Set<string>());
@@ -98,6 +110,7 @@ export default function AdminRegistrations() {
     if (deciding.current.has(id)) return;
     deciding.current.add(id);
     setActionError('');
+    setRejectError(null);
     setBusy({ id, action: 'reject' });
     try {
       await rejectStudent(id);
@@ -105,7 +118,7 @@ export default function AdminRegistrations() {
       setConfirmingId(null);
       showToast(`Rejected ${nameOf(id)}'s registration.`);
     } catch (error) {
-      setActionError(apiMessage(error));
+      setRejectError({ id, message: apiMessage(error) });
     } finally {
       deciding.current.delete(id);
       setBusy(null);
@@ -126,7 +139,7 @@ export default function AdminRegistrations() {
         student.fullName,
         student.studentNumber ?? '',
         student.universityEmail,
-        ...(student.requestedClasses ?? [])
+        requestedClassesText(student.requestedClasses)
       ].some((value) => value.toLowerCase().includes(normalized));
     });
   }, [pending, query, reviewState, isReadyToApprove]);
@@ -252,9 +265,10 @@ export default function AdminRegistrations() {
               <tbody>
                 {paged.rows.map((student, index) => {
                   const guardian = guardianCheckStatus(student.guardianCheck);
-                  const readiness = approvalReadiness(student);
+                  const readiness = approvalReadiness(student, faceOptions);
                   const ready = readiness.ready;
                   const faceSetup = pendingFaceSetup(student);
+                  const requested = requestedClassesText(student.requestedClasses);
                   return (
                     <tr
                       key={student.id}
@@ -271,6 +285,7 @@ export default function AdminRegistrations() {
                           <div className="registration-student">
                             <div className="cell-strong">{student.fullName}</div>
                             <div className="cell-sub">Student ID: {studentIdLabel(student.studentNumber)} · {student.universityEmail}</div>
+                            {requested && <div className="cell-sub">{`Requested classes: ${requested}`}</div>}
                             <span className={ready ? 'registration-readiness registration-readiness--ready' : 'registration-readiness registration-readiness--attention'}>
                               <i aria-hidden="true" />
                               <span className="registration-readiness__text">{readiness.label}</span>
@@ -283,7 +298,7 @@ export default function AdminRegistrations() {
                       </td>
                       <td data-label="Face attendance">
                         <span className={faceSetup === 'PHOTOS_PENDING' ? 'badge badge--pending-review' : 'badge badge--neutral'}>
-                          {faceSetupLabel(faceSetup)}
+                          {faceSetupLabel(faceSetup, faceSetupClosed(faceSetup, faceOptions))}
                         </span>
                       </td>
                       <td data-label="Submitted">
@@ -298,7 +313,7 @@ export default function AdminRegistrations() {
                             className="btn btn--quiet btn--sm"
                             aria-label={`Reject ${student.fullName}'s registration`}
                             disabled={busy?.id === student.id}
-                            onClick={() => setConfirmingId(student.id)}
+                            onClick={() => openReject(student.id)}
                           >
                             Reject
                           </button>
@@ -369,13 +384,13 @@ export default function AdminRegistrations() {
       <AdminGuardianWithdrawal onRecorded={() => void refresh()} />
 
       {guardianStudentId && <GuardianReview key={guardianStudentId} studentId={guardianStudentId} onClose={() => { setGuardianStudentId(null); void refresh(); }} />}
-      {reviewing && <RegistrationReview key={reviewing.id} student={reviewing} busy={busy !== null} error={actionError}
+      {reviewing && <RegistrationReview key={reviewing.id} student={reviewing} faceOptions={faceOptions} busy={busy !== null} error={actionError}
         onClose={() => { setReviewing(null); setActionError(''); }} onClearError={() => setActionError('')}
         onApprove={approval => void approve(reviewing.id, approval)} />}
       {confirmingStudent && (
         <Modal
           onClose={() => {
-            if (busy?.id !== confirmingStudent.id) setConfirmingId(null);
+            if (busy?.id !== confirmingStudent.id) closeReject();
           }}
           size="confirm"
           role="alertdialog"
@@ -388,7 +403,7 @@ export default function AdminRegistrations() {
                 type="button"
                 className="btn"
                 disabled={busy?.id === confirmingStudent.id}
-                onClick={() => setConfirmingId(null)}
+                onClick={closeReject}
               >
                 Cancel
               </button>
@@ -402,7 +417,9 @@ export default function AdminRegistrations() {
               </button>
             </>
           }
-        />
+        >
+          {rejectError?.id === confirmingStudent.id && <p className="form-error" role="alert">{rejectError.message}</p>}
+        </Modal>
       )}
       <Toast message={toast} />
     </div>

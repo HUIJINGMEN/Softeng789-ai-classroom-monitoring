@@ -461,6 +461,32 @@ test('a service error stops automatic capture until the user resumes it', async 
   h.autoCapture(); assert.deepEqual(h.requests, ['front', 'front', 'front']);
 });
 
+test('a pending check that lost its permission closes the camera and hands over; busy services only stop auto', async () => {
+  const flush = async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); };
+  for (const httpStatus of [401, 403, 409]) {
+    const h = cameraHarness(); const lost = []; let stopped = 0;
+    h.camera.stopCamera = () => { stopped++; };
+    h.props.validationPath = '/check/student'; h.props.onAccessLost = message => lost.push(message);
+    h.render(); h.button('Capture photo').props.onClick();
+    h.resolve({ status: 'error', httpStatus, message: 'Consent changed.' }); await flush(); h.render();
+    assert.deepEqual(lost, ['Consent changed.'], String(httpStatus));
+    assert.equal(stopped, 1, 'the camera stops at once');
+    assert.equal(h.props.captures.length, 0);
+  }
+  for (const httpStatus of [429, 503]) {
+    const h = cameraHarness(); const lost = [];
+    h.props.validationPath = '/check/student'; h.props.onAccessLost = message => lost.push(message);
+    h.props.visionProvider = 'openvino';
+    h.render(); h.autoCapture(); h.resolve({ status: 'error', httpStatus, message: 'Busy.' }); await flush();
+    assert.match(h.render(), /Resume auto capture/, String(httpStatus));
+    assert.deepEqual(lost, [], 'a busy service is not a lost permission');
+  }
+  // The public signup check has no handover, so a conflict there only stops capture as before.
+  const signup = cameraHarness(); signup.props.visionProvider = 'openvino';
+  signup.render(); signup.autoCapture(); signup.resolve({ status: 'error', httpStatus: 409, message: 'Conflict.' }); await flush();
+  assert.match(signup.render(), /Resume auto capture/);
+});
+
 test('OpenVINO camera and guide failures offer retries without exposing a manual shutter', () => {
   const h = cameraHarness(); h.props.visionProvider = 'openvino';
   h.camera.stream = null;

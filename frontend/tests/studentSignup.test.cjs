@@ -597,7 +597,7 @@ test('the admin confirms a minor’s main guardian only after the guardian verif
   assert.ok(text(adult.view).includes('Adult: guardian checks are not required for approval.'));
 });
 
-function reviewHarness(student, faceReview, studentLookup = async () => ({ level: 'UNSET', courseOfferingIds: [] })) {
+function reviewHarness(student, faceReview, studentLookup = async () => ({ level: 'UNSET', courseOfferingIds: [] }), extra = {}) {
   const state = []; let cursor = 0; const effects = new Map(); const approvals = [];
   const react = { ...require('react'),
     useState(initial) { const index = cursor++; if (!(index in state)) state[index] = typeof initial === 'function' ? initial() : initial;
@@ -612,7 +612,7 @@ function reviewHarness(student, faceReview, studentLookup = async () => ({ level
     '../../lib/classAdminApi': { listActiveClasses: async () => [{ id: 'c1', courseCode: 'ENG101', offeringCode: 'A', academicTerm: '2027 T1' }] },
     '../../lib/studentApi': { getRegistrationFaceReview: async () => faceReview, getStudent: (...args) => studentLookup(...args) },
   }).default;
-  const render = () => { cursor = 0; return Review({ student, busy: false, error: '', onClose() {}, onApprove: value => approvals.push(value) }); };
+  const render = () => { cursor = 0; return Review({ student, busy: false, error: '', onClose() {}, onApprove: value => approvals.push(value), ...extra }); };
   return { render, approvals };
 }
 const footerIssue = view => nodes(view.props.footer).find(node => node.props?.className === 'registration-approval__issue');
@@ -668,6 +668,41 @@ test('a guardian step still pending keeps the dialog closed to approval whatever
 const settleOnce = () => new Promise(resolve => setImmediate(resolve));
 const confirmBox = view => nodes(nodes(view).find(node => node.props?.className === 'registration-approval__confirm'))
   .find(node => node.type === 'input');
+
+test('changing an approval choice clears the confirmation, even when it is changed back', async () => {
+  const student = { id: 'student', fullName: 'Adult', studentNumber: null, universityEmail: 'adult@example.test',
+    attendanceMode: 'MANUAL', faceSetup: 'NONE', guardianCheck: { required: false, currentStep: 'READY' } };
+  const h = reviewHarness(student, { attendanceMode: 'MANUAL', state: 'NONE', expiresAt: null, photos: [] });
+  h.render(); await settleOnce(); h.render();
+  const level = value => nodes(h.render()).find(node => node.type === 'select').props.onChange({ target: { value } });
+  const toggle = (id, on) => nodes(h.render()).find(node => node.props?.onToggle).props.onToggle(id, on);
+  const tick = () => confirmBox(h.render()).props.onChange({ target: { checked: true } });
+  level('LEVEL_2'); toggle('c1', true); tick();
+  assert.equal(approveButton(h.render()).props.disabled, false);
+  level('LEVEL_3'); level('LEVEL_2');
+  assert.equal(confirmBox(h.render()).props.checked, false, 'a level changed back needs a new tick');
+  assert.equal(approveButton(h.render()).props.disabled, true);
+  tick(); toggle('c1', false); toggle('c1', true);
+  assert.equal(confirmBox(h.render()).props.checked, false, 'a class removed and added again needs a new tick');
+});
+
+test('the approval dialog says a closed face path is approved with manual attendance', async () => {
+  const student = { id: 'student', fullName: 'Minor', studentNumber: null, universityEmail: 'minor@example.test',
+    attendanceMode: 'FACE_LATER', faceSetup: 'AWAITING_GUARDIAN', guardianCheck: { required: true, currentStep: 'READY' } };
+  const review = { attendanceMode: 'FACE_LATER', state: 'PENDING', expiresAt: null, photos: [] };
+  const closed = reviewHarness(student, review, undefined, { faceOptions: { ...QUEUE_OPTIONS, minorFaceEnabled: false } });
+  // The photo section is a child component; render it from the props the dialog gives it.
+  const photoSection = tree => { const node = nodes(tree).find(item => item.props?.onDecision); return text(node.type(node.props)); };
+  closed.render(); await settleOnce();
+  let view = closed.render();
+  assert.ok(text(view).includes('Face attendance unavailable'));
+  assert.ok(photoSection(view).includes('no photos can be taken for this registration now'));
+  assert.ok(!photoSection(view).includes('or wait for the student'));
+  const unknown = reviewHarness(student, review);
+  unknown.render(); await settleOnce();
+  view = unknown.render();
+  assert.ok(photoSection(view).includes('or wait for the student'), 'unknown settings keep the ordinary wording');
+});
 
 test('a failed student lookup blocks approval until a reload succeeds, instead of approving with no classes', async () => {
   const student = { id: 'student', fullName: 'Claimed', studentNumber: '261208001', universityEmail: 'claimed@example.test',
@@ -731,6 +766,7 @@ test('changing level, classes, guardian check or photo decision after confirming
   }
 });
 
+const QUEUE_OPTIONS = { faceEnabled: true, noticeVersion: 'adult-v1', minorFaceEnabled: true, minorNoticeVersion: 'minor-v1', provider: 'local' };
 function queueHarness(responses, actions = {}) {
   const state = [], effects = new Map(); let cursor = 0, tree; const list = []; const toasts = [];
   const react = { ...require('react'),
@@ -743,7 +779,7 @@ function queueHarness(responses, actions = {}) {
   const mocks = { react, 'react/jsx-runtime': jsx,
     '../features/student-signup': { GuardianReview: 'GuardianReview', AdminGuardianWithdrawal: 'AdminGuardianWithdrawal',
       studentIdLabel: model.studentIdLabel, ...consent },
-    '../lib/apiClient': { apiMessage: String },
+    '../lib/apiClient': { apiMessage: String, request: async () => actions.options ?? QUEUE_OPTIONS },
     '../lib/format': { avatarTone: () => '', formatDateTime: () => '' },
     '../lib/studentApi': { listPendingStudents: () => { const next = responses[list.length]; list.push(next); return next; },
       approveStudent: actions.approve ?? (async () => {}), rejectStudent: actions.reject ?? (async () => {}) },
@@ -794,6 +830,38 @@ test('a queue load that started before a rejection cannot bring the rejected stu
   assert.deepEqual(h.rows(), ['b']);
 });
 
+test('a failed rejection shows its reason inside the dialog, and closing it or choosing another student clears it', async () => {
+  const h = queueHarness([Promise.resolve([queueRow('a'), queueRow('b')])], { reject: async () => { throw new Error('Rejection failed.'); } });
+  h.render(); await settleOnce(); h.render();
+  const open = id => nodes(h.render()).find(node => node.props?.['aria-label'] === `Reject ${id}'s registration`).props.onClick();
+  const modal = () => nodes(h.render()).find(node => node.type === 'Modal');
+  const alerts = () => nodes(modal()).filter(node => node.props?.role === 'alert').map(node => text(node));
+  const reject = async () => { nodes(modal().props.footer).find(node => node.props.className === 'btn btn--danger').props.onClick(); await settleOnce(); };
+  open('a'); await reject();
+  assert.ok(alerts().some(value => value.includes('Rejection failed.')), 'the reason is in the open dialog');
+  assert.equal(nodes(h.render()).some(node => node.props?.className === 'notice notice--warn'), false, 'not only behind it');
+  assert.deepEqual(h.toasts, [], 'no success toast');
+  nodes(modal().props.footer).find(node => node.type === 'button' && node.props.children === 'Cancel').props.onClick();
+  open('a'); assert.deepEqual(alerts(), [], 'Cancel clears it');
+  await reject(); modal().props.onClose();
+  open('b'); assert.deepEqual(alerts(), [], 'another student starts clean');
+});
+
+test('the queue reads the face settings once and shows a closed face path as manual approval', async () => {
+  const minor = { ...queueRow('minor'), attendanceMode: 'FACE_LATER', faceSetup: 'AWAITING_GUARDIAN',
+    guardianCheck: { required: true, currentStep: 'READY' } };
+  const h = queueHarness([Promise.resolve([minor])], { options: { ...QUEUE_OPTIONS, minorFaceEnabled: false } });
+  h.render(); await settleOnce();
+  const view = h.render();
+  const row = nodes(view).find(node => node.type === 'tr' && node.props.className);
+  assert.ok(text(row).includes('Face attendance unavailable'));
+  assert.ok(text(row).includes('approve with manual attendance'));
+  assert.ok(!text(row).includes('or wait'));
+  nodes(view).find(node => node.props?.['aria-label'] === "Approve minor's registration").props.onClick();
+  const review = nodes(h.render()).find(node => node.type === 'auth/RegistrationReview');
+  assert.equal(review.props.faceOptions.minorFaceEnabled, false, 'the dialog gets the same settings');
+});
+
 function renderQueue(pending, query = '') {
   let stateIndex = 0;
   const react = { ...require('react'), useState(initial) {
@@ -835,10 +903,14 @@ test('admin queue counts ready rows from the server summary and shows "Issued on
   assert.ok(text(rows[0]).includes('Issued on approval'));
   assert.equal(rows[1].props.className, 'registration-row registration-row--ready');
   assert.ok(text(rows[1]).includes('7 photos to review'));
-  // Requested course codes help the search but stay out of the full table; the approval dialog shows them.
+  // A row lists the course codes the student requested, and says nothing when there are none or the field is missing.
   assert.equal(text(view).includes('Requested classes'), false);
-  const byCourse = renderQueue([{ ...pending[0], requestedClasses: ['ENG101'] }, { ...pending[1], requestedClasses: [] }], 'eng101');
-  assert.deepEqual(nodes(byCourse).filter(node => node.type === 'tr' && node.props.className).map(row => text(row).includes('Minor')), [true]);
+  const byCourse = renderQueue([{ ...pending[0], requestedClasses: ['LEGACY999', 'ENG101'] }, { ...pending[1], requestedClasses: [] }], 'eng101');
+  const courseRows = nodes(byCourse).filter(node => node.type === 'tr' && node.props.className);
+  assert.equal(courseRows.length, 1, 'the search matches a requested code');
+  assert.ok(text(courseRows[0]).includes('Requested classes: LEGACY999, ENG101'));
+  const empty = nodes(renderQueue([{ ...pending[1], requestedClasses: [] }])).filter(node => node.type === 'tr' && node.props.className);
+  assert.equal(text(empty[0]).includes('Requested classes'), false);
   // Searching must not fail on a null Student ID.
   const searched = renderQueue(pending, 'adult@');
   assert.equal(nodes(searched).filter(node => node.type === 'tr' && node.props.className).length, 1);
@@ -864,7 +936,11 @@ function pendingCapture(minor, responses, { submit, statuses } = {}) {
     '../../lib/faceEnrollment': { hasRequiredEnrollmentCaptures: captures => captures.length === 7 },
     // Like the real apiMessage: the server's message, without an "Error:" prefix.
     '../../lib/apiClient': { apiMessage: failure => failure?.message ?? String(failure), request: async () => nextOptions() },
-    '../../lib/studentApi': { getRegistrationAttendance: async () => statusQueue[Math.min(statusReads++, statusQueue.length - 1)],
+    '../../lib/studentApi': { getRegistrationAttendance: async () => {
+        const value = statusQueue[Math.min(statusReads++, statusQueue.length - 1)];
+        if (value instanceof Error) throw value;
+        return value;
+      },
       registrationCaptureCheckPath: id => '/check/' + id,
       submitRegistrationCaptures: async (...args) => { sent.push(args); if (submit) await submit(sent.length); } },
     '../legal-notices': { PolicyDialog: 'PolicyDialog', faceProvider: () => 'local' },
@@ -1007,6 +1083,32 @@ test('a conflict on submission reads the latest permission and closes the camera
   }
 });
 
+test('a one-photo check that lost its permission closes the camera at once and reads the permission again', async () => {
+  const allowed = { captureAllowed: true, faceSetup: 'READY_TO_CAPTURE' };
+  for (const [after, open] of [[{ captureAllowed: false, faceSetup: 'NONE' }, false], [allowed, true],
+    [new Error('Status unavailable.'), false]]) {
+    const label = after instanceof Error ? 'read failure' : JSON.stringify(after);
+    const h = pendingCapture(true, undefined, { statuses: [allowed, allowed, after] });
+    h.render(); await settle();
+    nodes(h.render()).find(node => node.type === 'input').props.onChange({ target: { checked: true } });
+    h.render(); await settle();
+    nodes(h.render()).find(node => node.type === 'Camera').props.onChange([{ photo: 'kept-0' }]);
+    const reads = h.statusReads();
+    nodes(h.render()).find(node => node.type === 'Camera').props.onAccessLost('Consent changed.');
+    assert.equal(nodes(h.render()).some(node => node.type === 'Camera'), false, 'the camera closes before the answer: ' + label);
+    h.render(); await settle(); h.render(); await settle();
+    const view = h.render();
+    assert.equal(h.statusReads(), reads + 1, label);
+    const camera = nodes(view).find(node => node.type === 'Camera');
+    assert.equal(!!camera, open, label);
+    if (open) assert.equal(camera.props.captures.length, 1, 'a still-allowed capture keeps its photo');
+    else {
+      assert.equal(nodes(view).find(node => node.type === 'input').props.checked, false, 'a refusal clears the consent: ' + label);
+      assert.ok(nodes(view).some(node => node.props?.role === 'alert'), label);
+    }
+  }
+});
+
 test('a provider or backup change on the recheck drops the consent and stops the camera', async () => {
   const local = { faceEnabled: true, noticeVersion: 'adult-v1', minorFaceEnabled: true, minorNoticeVersion: 'minor-v1', provider: 'local', localBackup: false };
   for (const changed of [{ ...local, provider: 'cares' }, { ...local, localBackup: true }, { ...local, minorNoticeVersion: 'minor-v2' }]) {
@@ -1120,11 +1222,21 @@ test('a face path that cannot complete never asks the student to wait for a face
     assert.ok(!text(view).includes('decide on face attendance'), label);
     assert.ok(!text(view).includes('Your guardian agreed to face attendance'), label);
     assert.ok(text(view).includes('Face attendance is not available for students under 18 right now'), label);
-    assert.ok(text(view).includes('still needs to give permission for the signup itself'), label);
+    // This guardian verified the email and gave signup permission, so nothing is left to ask them by email.
+    assert.ok(text(view).includes('has already given permission for the signup'), label);
+    assert.ok(!text(view).includes('still needs to give permission'), label);
     assert.equal(nodes(view).some(node => node.type === 'button' && /face photos/.test(text(node))), false, label);
     assert.ok(nodes(view).some(node => node.type === 'button' && node.props.children === 'Use manual attendance'), label);
-    if (summary === waiting) assert.ok(nodes(view).some(node => node.type === 'button' && node.props.children === 'Email my main guardian'));
+    assert.equal(nodes(view).some(node => node.type === 'button' && /Email my main guardian/.test(text(node))), false,
+      'the server refuses a new email to a verified guardian on a closed face path');
   }
+  // A guardian who has not verified yet still gives signup permission through the verification email.
+  const unverified = pendingRegistration(waiting, false, true, [],
+    { guardians: [{ ...verifiedMain, emailVerifiedAt: null, signupConsentedAt: null }] }, { ...MINOR_FACE_ON, minorFaceEnabled: false });
+  unverified.render(); await settle();
+  const pendingView = unverified.render();
+  assert.ok(text(pendingView).includes('still needs to give permission for the signup itself'));
+  assert.ok(text(pendingView).includes('Send main guardian verification'));
   // An adult's face path closes only when face registration itself is off; OpenVINO serves adults.
   const adult = { dateOfBirth: '2000-01-01' };
   const expired = { attendanceMode: 'FACE', faceReviewState: 'EXPIRED', captureAllowed: true, faceSetup: 'PHOTOS_EXPIRED' };
@@ -1303,6 +1415,31 @@ test('a failed switch keeps the dialog open with the reason and never reports it
   cameraOf(h.render()).props.onUseManualAttendance();
   assert.ok(nodes(h.render()).some(node => node.type === 'ManualSwitchDialog'));
   assert.equal(manualCalls.length, 1);
+});
+
+test('an email answer that arrives after the switch or a guardian change never replaces what is shown now', async () => {
+  const waiting = { attendanceMode: 'FACE_LATER', faceReviewState: 'PENDING', captureAllowed: false, faceSetup: 'AWAITING_GUARDIAN' };
+  const emailButton = view => nodes(view).find(node => node.type === 'button' && /Email my main guardian/.test(text(node)));
+  for (const fail of [false, true]) {
+    const h = pendingRegistration(waiting, true, true, []);
+    h.render(); await settle();
+    const gate = deferred(); h.requests.wait = gate.promise; h.requests.fail = fail;
+    emailButton(h.render()).props.onClick();
+    nodes(h.render()).find(node => node.type === 'button' && node.props.children === 'Use manual attendance').props.onClick();
+    nodes(h.render()).find(node => node.type === 'ManualSwitchDialog').props.onConfirm(); await settle();
+    assert.ok(text(h.render()).includes('Manual attendance selected.'));
+    gate.resolve(); await settle();
+    const view = text(h.render());
+    assert.ok(view.includes('Manual attendance selected.'), 'fail=' + fail);
+    assert.ok(!view.includes('take your photos') && !view.includes('Email unavailable.'), 'fail=' + fail);
+  }
+  const changed = pendingRegistration(waiting, true, true, []);
+  changed.render(); await settle();
+  const gate = deferred(); changed.requests.wait = gate.promise;
+  emailButton(changed.render()).props.onClick();
+  changed.render({ guardianChangeKey: 1 });
+  gate.resolve(); await settle();
+  assert.ok(!text(changed.render({ guardianChangeKey: 1 })).includes('Verification email requested'), 'a new main guardian makes the answer stale');
 });
 
 test('the switch dialog names only what really happens to the photos (U3)', () => {

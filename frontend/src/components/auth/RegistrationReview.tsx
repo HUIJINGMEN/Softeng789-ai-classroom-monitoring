@@ -3,8 +3,9 @@ import './registrationApproval.css';
 import { useEffect, useState } from 'react';
 import Modal from '../Modal';
 import {
-  GUARDIAN_CONFIRMATION_OPTIONS, approvalIssue, approvalReadiness, approvalRequest, faceSetupLabel, guardianCheckStatus,
-  pendingFaceSetup, photosReviewable, reviewedFaceSetup, studentIdLabel, type ApprovalDraft, type GuardianConfirmation,
+  GUARDIAN_CONFIRMATION_OPTIONS, approvalIssue, approvalReadiness, approvalRequest, faceSetupClosed, faceSetupLabel,
+  guardianCheckStatus, pendingFaceSetup, photosReviewable, requestedClassesText, reviewedFaceSetup, studentIdLabel,
+  type ApprovalDraft, type GuardianConfirmation, type RegistrationOptions,
 } from '../../features/student-signup';
 import { apiMessage } from '../../lib/apiClient';
 import { listActiveClasses, type ClassSummaryApiResponse } from '../../lib/classAdminApi';
@@ -22,6 +23,8 @@ interface Props {
   readonly onApprove: (approval: StudentApprovalRequest) => void;
   /** Clears an approval error, for example a 409 after the student sent new photos, once the admin reloads. */
   readonly onClearError?: () => void;
+  /** The queue's face settings: a face step they cannot finish is approved with manual attendance. Null while unknown. */
+  readonly faceOptions?: RegistrationOptions | null;
 }
 
 /** Latest photos for this registration; reloading drops the decision that belonged to the previous set. */
@@ -67,7 +70,7 @@ function useApprovalChoices(studentId: string) {
 }
 
 /** One-step approval (contract 8): Level, classes, the guardian check and the face-photo decision go together. */
-export default function RegistrationReview({ student, busy, error, onClose, onApprove, onClearError }: Props) {
+export default function RegistrationReview({ student, busy, error, onClose, onApprove, onClearError, faceOptions = null }: Props) {
   const photos = useFaceReview(student.id);
   const choices = useApprovalChoices(student.id);
   const { classes, classesError, prefill, prefillError } = choices;
@@ -84,7 +87,8 @@ export default function RegistrationReview({ student, busy, error, onClose, onAp
   const chosenClasses = (classIds ?? prefill?.classIds ?? []).filter(id => activeIds.has(id));
   // The queue row may predate photos sent since; the review loaded here is the latest state.
   const faceSetup = reviewedFaceSetup(pendingFaceSetup(student), photos.review);
-  const readiness = approvalReadiness(student);
+  const readiness = approvalReadiness(student, faceOptions);
+  const faceClosed = faceSetupClosed(faceSetup, faceOptions);
   const guardianRequired = student.guardianCheck?.required === true;
   const photoRevision = photos.review?.photoRevision ?? null;
   const currentKey = JSON.stringify([chosenLevel, [...chosenClasses].sort(), guardianRequired ? guardianConfirmation : null,
@@ -106,8 +110,12 @@ export default function RegistrationReview({ student, busy, error, onClose, onAp
     : classesError ? 'Could not load the classes. Reload them before approving.'
     : !classes || !prefill ? 'Loading classes…'
     : approvalIssue(draft);
-  const toggleClass = (id: string, on: boolean) => setClassIds(on
-    ? [...chosenClasses.filter(value => value !== id), id] : chosenClasses.filter(value => value !== id));
+  // Every change to a choice needs a new tick, even one back to the values that were ticked.
+  const changed = () => setConfirmedFor(null);
+  const toggleClass = (id: string, on: boolean) => {
+    changed();
+    setClassIds(on ? [...chosenClasses.filter(value => value !== id), id] : chosenClasses.filter(value => value !== id));
+  };
   // A decision belongs to one photo set, and the confirmation covers that decision, so a reload clears both.
   const reloadPhotos = () => { onClearError?.(); setPhotoDecision(null); setConfirmedFor(null); photos.reload(); };
 
@@ -122,11 +130,11 @@ export default function RegistrationReview({ student, busy, error, onClose, onAp
     <div className="registration-review-body">
       <p>Student ID: {studentIdLabel(student.studentNumber)} · {student.universityEmail}</p>
       <p role="status">{guardianCheckStatus(student.guardianCheck).label}</p>
-      <p>Face attendance: {faceSetupLabel(faceSetup)}</p>
-      <p>{`Requested classes: ${student.requestedClasses?.length ? student.requestedClasses.join(', ') : 'none'}`}</p>
+      <p>Face attendance: {faceSetupLabel(faceSetup, faceClosed)}</p>
+      <p>{`Requested classes: ${requestedClassesText(student.requestedClasses) || 'none'}`}</p>
 
       <label className="field">Level
-        <select value={chosenLevel} disabled={busy || !prefill} onChange={event => setLevel(event.target.value)}>
+        <select value={chosenLevel} disabled={busy || !prefill} onChange={event => { changed(); setLevel(event.target.value); }}>
           {STUDENT_LEVEL_OPTIONS.map(option => <option key={option.value} value={option.value}
             disabled={option.value === 'UNSET'}>{option.value === 'UNSET' ? 'Choose a level' : option.label}</option>)}
         </select>
@@ -139,14 +147,14 @@ export default function RegistrationReview({ student, busy, error, onClose, onAp
 
       {guardianRequired && <label className="field">Guardian check
         <select value={guardianConfirmation} disabled={busy}
-          onChange={event => setGuardianConfirmation(event.target.value as GuardianConfirmation)}>
+          onChange={event => { changed(); setGuardianConfirmation(event.target.value as GuardianConfirmation); }}>
           {GUARDIAN_CONFIRMATION_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
         </select>
         <small>Call the guardian if anything looks unusual, for example a guardian email that looks like the student’s own.</small>
       </label>}
 
-      <FacePhotos review={photos.review} loading={photos.loading} faceSetup={faceSetup} reviewable={reviewable}
-        decision={photoDecision} onDecision={setPhotoDecision} busy={busy} />
+      <FacePhotos review={photos.review} loading={photos.loading} faceSetup={faceSetup} reviewable={reviewable} closed={faceClosed}
+        decision={photoDecision} onDecision={value => { changed(); setPhotoDecision(value); }} busy={busy} />
       {!photos.loading && (faceSetup === 'PHOTOS_PENDING' || faceSetup === 'UNKNOWN' || !!photos.error) && <p className="registration-approval__reload">
         <button type="button" className="btn btn--sm" disabled={busy} onClick={reloadPhotos}>Reload photos</button></p>}
 
@@ -173,9 +181,9 @@ function ClassChoices({ classes, error, chosen, busy, onToggle }: {
   </fieldset>;
 }
 
-function FacePhotos({ review, loading, faceSetup, reviewable, decision, onDecision, busy }: {
+function FacePhotos({ review, loading, faceSetup, reviewable, closed, decision, onDecision, busy }: {
   readonly review: RegistrationFaceReview | null; readonly loading: boolean; readonly faceSetup: string;
-  readonly reviewable: boolean; readonly decision: 'APPROVE' | 'MANUAL' | null;
+  readonly reviewable: boolean; readonly closed: boolean; readonly decision: 'APPROVE' | 'MANUAL' | null;
   readonly onDecision: (value: 'APPROVE' | 'MANUAL') => void; readonly busy: boolean;
 }) {
   if (loading) return <p role="status">Loading the face photos…</p>;
@@ -183,6 +191,8 @@ function FacePhotos({ review, loading, faceSetup, reviewable, decision, onDecisi
   if (faceSetup === 'UNKNOWN') return <p role="alert">The face photos could not be checked: the set is incomplete or its
     state is unknown. Reload the photos before approving.</p>;
   if (!reviewable) {
+    if (closed) return <p>Face attendance is not available with the current settings, so no photos can be taken for
+      this registration now. Approving uses manual attendance; the student can ask about face attendance later.</p>;
     if (faceSetup === 'PHOTOS_PENDING' || faceSetup === 'PHOTOS_EXPIRED') return <p role="alert">The face photos are no
       longer available. Approving uses manual attendance; the student can choose face attendance later.</p>;
     if (faceSetup === 'AWAITING_GUARDIAN' || faceSetup === 'READY_TO_CAPTURE') return <p>No face photos yet. Approving

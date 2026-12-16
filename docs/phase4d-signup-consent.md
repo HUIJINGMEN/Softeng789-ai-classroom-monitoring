@@ -104,8 +104,9 @@ again after they expire. An adult may capture again only after the photos expire
 
 When the face path can no longer finish (a minor while minor face is not available, or an adult while
 face registration is off), the pending page says so, hides the capture button and points to manual
-attendance. It never asks the student to wait for it. A minor still needs the main guardian's signup
-permission ("Email my main guardian").
+attendance. It never asks the student to wait for it. For a minor it says whether the main guardian's signup
+permission is still needed: a guardian who has not verified yet gives it through "Send main guardian verification",
+and a verified guardian is not offered another email, which the server refuses on a closed path.
 
 The student captures on the pending page with the signup camera:
 
@@ -127,9 +128,13 @@ On the pending page:
 - 413 or 429 on the submission: the seven photos stay, the server's message is shown and nothing is
   sent again on its own.
 - 422 naming a photo (`Capture N of 7 …`): only that photo is reopened, with the server's detail.
-- 409: the registration changed. The page reads the status again and closes the camera when capture is
-  no longer allowed.
-- A failed per-photo check, including 429 and 503, stops automatic capture until the student resumes it.
+- 409 on the submission: the registration changed. The page reads the status again and closes the camera
+  when capture is no longer allowed.
+- 401, 403 or 409 on a per-photo check: the permission may be gone, so the camera closes at once and the page
+  reads the status again. Still allowed reopens it with the photos already taken; a refusal or a failed read
+  clears the consent tick and the photos, and a late check answer is ignored.
+- Any other failed per-photo check, including 429 and 503, stops automatic capture until the student
+  resumes it.
 
 "Use manual attendance" (`PUT .../registration-attendance/manual`) ends the signup-time consent and
 deletes the waiting photos. In v2 a confirmation comes first (U3).
@@ -174,8 +179,9 @@ back.
 The admin queue (`GET /api/admin/students/pending`) adds `faceSetup` and `guardianCheck {required,
 currentStep: DETAILS_REQUIRED | EMAIL_PENDING | SIGNUP_PERMISSION_PENDING | READY}` and keeps
 upstream's `requestedClasses`: the course codes of the student's pending class requests, empty when there are none.
-The approval dialog shows them as "Requested classes" (and the queue search matches them), but the administrator
-still picks the actual classes, sent as `classOfferingIds`. `GET /api/admin/students/{id}/registration-face` adds `photoRevision`.
+Each queue row shows them as "Requested classes" (nothing when there are none), the approval dialog shows them
+(or "none"), and the queue search matches them, but the administrator still picks the actual classes, sent as
+`classOfferingIds`; they are never filled in from the request. `GET /api/admin/students/{id}/registration-face` adds `photoRevision`.
 
 `POST /api/admin/students/{id}/approve`:
 
@@ -198,11 +204,18 @@ still picks the actual classes, sent as `classOfferingIds`. `GET /api/admin/stud
 The approval form loads the student's current Level and classes (a claim keeps the school's) and blocks
 approval until they and the open classes have loaded. The admin's confirmation tick is tied to the
 chosen Level, classes, guardian method, photo decision and photo revision; changing any of them clears
-it. The queue ignores a refresh that started before an approval or rejection. A pending photo set
+it, even a change back to the ticked values. The queue ignores a refresh that started before an approval or rejection. A pending photo set
 without all seven photos, or a face row state the form does not know, reads as "Face setup needs
 checking": approval stays blocked and "Reload photos" is offered, so photos nobody checked are never
 deleted by a manual approval. A fast double click or Enter sends one approval or rejection, and a toast
-confirms the decision after the review closes (U1, U2).
+confirms the decision after the review closes (U1, U2). A failed rejection shows its reason inside the
+reject dialog; closing it or opening another student's clears it.
+
+The queue also reads `registration-options` once. A minor's face step that waits for consent or photos while
+students under 18 cannot use face attendance, or expired photos while face registration is off, reads as "Face
+attendance unavailable", and the dialog says approval uses manual attendance. Photos already sent can still be
+decided. Until the options load, the queue keeps the ordinary wording, which no longer says "waiting" ("No guardian
+face consent yet").
 
 ## Approval notice
 

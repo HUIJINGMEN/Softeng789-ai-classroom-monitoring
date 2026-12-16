@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { apiMessage, request } from '../lib/apiClient';
 
 interface CaptureCheck { accepted: boolean; reasons: string[]; message: string }
-type CaptureOutcome = { status: 'accepted' | 'cancelled' | 'error' }
+/** An error keeps the HTTP status when there was one, so a caller can tell a lost permission from a busy service. */
+type CaptureOutcome = { status: 'accepted' | 'cancelled' }
+  | { status: 'error'; message: string; httpStatus?: number }
   | { status: 'rejected'; reasons: string[]; message: string };
 
 /** A late response must never restore a photo after consent withdrawal, cancellation or navigation. */
@@ -44,16 +46,19 @@ export function useCaptureValidation(path: string, noticeVersion?: string) {
     } catch (error) {
       if (active.current !== controller) return { status: 'cancelled' };
       if (controller.signal.aborted) return timeout();
-      setError(apiMessage(error));
-      return { status: 'error' };
+      const message = apiMessage(error);
+      setError(message);
+      const httpStatus = (error as { status?: unknown } | null)?.status;
+      return typeof httpStatus === 'number' ? { status: 'error', message, httpStatus } : { status: 'error', message };
     } finally {
       window.clearTimeout(timer);
       if (active.current === controller) { active.current = null; setChecking(false); }
     }
   }
   function timeout(): CaptureOutcome {
-    setError(noticeVersion === undefined ? 'Photo check timed out. Capture again, or choose manual attendance.' : 'Photo check timed out. Try the capture again.');
-    return { status: 'error' };
+    const message = noticeVersion === undefined ? 'Photo check timed out. Capture again, or choose manual attendance.' : 'Photo check timed out. Try the capture again.';
+    setError(message);
+    return { status: 'error', message };
   }
   async function check(photo: string, expectedPose?: string) {
     return (await checkResult(photo, expectedPose)).status === 'accepted';

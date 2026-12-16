@@ -5,8 +5,8 @@ export { default as PendingRegistration } from './PendingRegistration';
 export { default as SelfProfileEditor, type ProfileSaveChange } from './SelfProfileEditor';
 export {
   GUARDIAN_CONFIRMATION_OPTIONS, NO_REGISTRATION_OPTIONS, approvalIssue, approvalReadiness, approvalRequest,
-  faceSetupLabel, faceSetupRank, guardianCheckStatus, minorFaceAvailable, pendingCaptureNotice, pendingFaceSetup, photosReviewable,
-  policyVersions, reviewedFaceSetup, signupAttendance, signupAttendanceModes, signupFaceFields, signupFaceIssue,
+  faceSetupClosed, faceSetupLabel, faceSetupRank, guardianCheckStatus, minorFaceAvailable, pendingCaptureNotice, pendingFaceSetup, photosReviewable,
+  policyVersions, requestedClassesText, reviewedFaceSetup, signupAttendance, signupAttendanceModes, signupFaceFields, signupFaceIssue,
   signupNotice,
   type ApprovalDraft, type FaceSetup, type GuardianCheck, type GuardianConfirmation, type RegistrationAttendance,
   type RegistrationOptions, type SignupAttendance,

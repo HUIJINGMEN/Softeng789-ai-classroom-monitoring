@@ -14,12 +14,14 @@ import { poseRetryGuide, type PoseRetryGuide } from '../../lib/registrationCaptu
 import type { Pose } from '../../features/webcam-events';
 
 type PhotoRetry = { count: number; message: string; waiting: boolean; correction?: PoseRetryGuide };
+/** Statuses that mean the pending check may no longer run, unlike a busy service (429, 503) or a photo to correct. */
+const ACCESS_LOST: readonly number[] = [401, 403, 409];
 
 /**
  * Guidance is provider-specific; every capture still needs server acceptance. Shared by signup and a pending student's
  * own capture (Phase 4D); teacher-supervised enrollment keeps its own camera.
  */
-export default function RegistrationCamera({ captures, onChange, busy, retakeIndex, onRetakeChange, noticeVersion, validationPath, visionProvider, rejection, onUseManualAttendance, children }: Readonly<{
+export default function RegistrationCamera({ captures, onChange, busy, retakeIndex, onRetakeChange, noticeVersion, validationPath, visionProvider, rejection, onUseManualAttendance, onAccessLost, children }: Readonly<{
   captures: FaceEnrollmentCapture[]; onChange: (captures: FaceEnrollmentCapture[]) => void; busy: boolean;
   retakeIndex: number | null; onRetakeChange: (index: number | null) => void;
   /** The notice the public signup check is sent under; a pending student's check sends only the image (and pose). */
@@ -31,6 +33,11 @@ export default function RegistrationCamera({ captures, onChange, busy, retakeInd
   rejection?: { index: number; message: string } | null;
   /** The way on for someone whose camera or photos will not work. */
   onUseManualAttendance?: () => void;
+  /**
+   * The pending check lost its permission (401, 403 or 409): the camera stops and the parent reads the permission again
+   * before any more photos. Without it, as at signup, such an error only stops capture.
+   */
+  onAccessLost?: (message: string) => void;
   /** The submit action, shown with the completed result. */
   children?: ReactNode;
 }>) {
@@ -87,6 +94,9 @@ export default function RegistrationCamera({ captures, onChange, busy, retakeInd
       return;
     }
     setRetry(null);
+    if (outcome.status === 'error' && onAccessLost && outcome.httpStatus !== undefined && ACCESS_LOST.includes(outcome.httpStatus)) {
+      setAutomatic(false); camera.stopCamera(); onAccessLost(outcome.message); return;
+    }
     if (outcome.status !== 'accepted') { setAutomatic(false); return; }
     acceptFrontBaseline?.();
     const next = [...captures];

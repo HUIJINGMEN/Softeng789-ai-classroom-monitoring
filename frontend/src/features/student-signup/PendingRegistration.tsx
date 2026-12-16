@@ -21,11 +21,16 @@ const STATUS: Record<FaceSetup | 'UNKNOWN', string> = {
   UNKNOWN: 'Your face attendance status could not be read. Refresh this page to try again.',
 };
 
-/** A face path that cannot complete now never asks the student to wait for a face consent or photos. */
+/**
+ * A face path that cannot complete never asks the student to wait for a face consent or photos. For a minor it says
+ * whether the main guardian's signup permission is still needed, which the guardian's own record answers.
+ */
 const CLOSED = {
-  minor: 'Face attendance is not available for students under 18 right now, so no face photos can be taken for this '
-    + 'signup. Your main guardian still needs to give permission for the signup itself. Use manual attendance below to '
-    + 'continue.',
+  minor: (permitted: boolean) => 'Face attendance is not available for students under 18 right now, so no face photos '
+    + 'can be taken for this signup. '
+    + (permitted ? 'Your main guardian has already given permission for the signup.'
+      : 'Your main guardian still needs to give permission for the signup itself.')
+    + ' Use manual attendance below to continue.',
   adult: 'AI face registration is currently unavailable, so no face photos can be taken now. Use manual attendance below '
     + 'to continue, or check again later.',
 };
@@ -50,6 +55,7 @@ export default function PendingRegistration({ studentId, statusKey = 0, onChange
   const [minor, setMinor] = useState<boolean | null>(null);
   // A claimed account can keep a verified main guardian who still has to agree to face attendance for this signup.
   const [guardianVerified, setGuardianVerified] = useState(false);
+  const [guardianPermitted, setGuardianPermitted] = useState(false);
   const availability = useWorkflowCapabilities();
   const [load, setLoad] = useState(0);
   const [capturing, setCapturing] = useState(false);
@@ -75,7 +81,8 @@ export default function PendingRegistration({ studentId, statusKey = 0, onChange
         return;
       }
       setSummary(status.value); setMinor(isMinor(profile.value.dateOfBirth));
-      setGuardianVerified(!!mainGuardian(profile.value)?.emailVerifiedAt); setReadFor(readKey);
+      const guardian = mainGuardian(profile.value);
+      setGuardianVerified(!!guardian?.emailVerifiedAt); setGuardianPermitted(!!guardian?.signupConsentedAt); setReadFor(readKey);
     });
     return () => { cancelled = true; };
   }, [studentId, load, statusKey, guardianChangeKey]);
@@ -100,19 +107,23 @@ export default function PendingRegistration({ studentId, statusKey = 0, onChange
     && (minor ? !minorFaceAvailable(options) : !options.faceEnabled);
   const captureLabel = !closed && setup && setup !== 'UNKNOWN' && summary?.captureAllowed ? CAPTURE_LABEL[setup] : undefined;
 
-  // The guardian email and the manual switch do not conflict, so each locks only itself.
+  // The guardian email and the manual switch do not conflict, so each locks only itself. A switch or a new main
+  // guardian starts a new round, and an email answer from an earlier round no longer changes what is shown.
   const [emailing, setEmailing] = useState(false);
   const emailRequest = useRef(false);
+  const emailRound = useRef(0);
+  useEffect(() => { emailRound.current += 1; }, [guardianChangeKey]);
   async function emailGuardian() {
     if (emailRequest.current) return;
     emailRequest.current = true;
+    const round = emailRound.current;
     setEmailing(true); setError(''); setMessage('');
     try {
       await requestContactVerification('GUARDIAN_VERIFICATION');
       // The server only accepts the request (202), so the notice never says the email was delivered.
-      setMessage('Verification email requested. Ask your guardian to check their inbox and spam folder.'
+      if (round === emailRound.current) setMessage('Verification email requested. Ask your guardian to check their inbox and spam folder.'
         + (closed ? '' : ' After they agree, refresh this page to take your photos.'));
-    } catch (failure) { setError(apiMessage(failure)); }
+    } catch (failure) { if (round === emailRound.current) setError(apiMessage(failure)); }
     finally { emailRequest.current = false; setEmailing(false); }
   }
 
@@ -127,6 +138,7 @@ export default function PendingRegistration({ studentId, statusKey = 0, onChange
     setBusy(true); setSwitchError(''); setError(''); setMessage('');
     try {
       await chooseManualAttendance(studentId);
+      emailRound.current += 1;
       setConfirming(false); setCapturing(false); setMessage('Manual attendance selected.'); refresh();
     } catch (failure) { setSwitchError(apiMessage(failure)); }
     finally { switching.current = false; setBusy(false); }
@@ -149,13 +161,14 @@ export default function PendingRegistration({ studentId, statusKey = 0, onChange
       <p role="alert">Your registration status could not be read, so face photos stay off until it loads. {readError}</p>
       <button type="button" className="btn" onClick={() => setLoad(count => count + 1)}>Try again</button>
     </>}
-    {setup && <p>{closed ? CLOSED[minor ? 'minor' : 'adult'] : STATUS[setup]}</p>}
-    {setup === 'AWAITING_GUARDIAN' && (guardianVerified
+    {setup && <p>{!closed ? STATUS[setup] : minor ? CLOSED.minor(guardianPermitted) : CLOSED.adult}</p>}
+    {/* A closed face path leaves a verified guardian nothing to do by email, and the server refuses a new one. */}
+    {setup === 'AWAITING_GUARDIAN' && !(closed && guardianVerified) && (guardianVerified
       ? <button type="button" className="btn btn--primary" disabled={emailing || !availability.capabilities?.accountEmail}
           onClick={() => void emailGuardian()}>
           {emailing ? 'Requesting email…' : closed ? 'Email my main guardian' : 'Email my main guardian about face attendance'}</button>
       : <p>Use "Send main guardian verification" in your profile above.</p>)}
-    {setup === 'AWAITING_GUARDIAN' && guardianVerified && availability.capabilities?.accountEmail === false
+    {setup === 'AWAITING_GUARDIAN' && guardianVerified && !closed && availability.capabilities?.accountEmail === false
       && <p>Guardian email is unavailable in this environment. Contact the school. No email has been sent.</p>}
     {captureLabel && <button type="button" className="btn btn--primary" disabled={busy} onClick={() => { setMessage(''); setCapturing(true); }}>{captureLabel}</button>}
     {faceSelected && <>
