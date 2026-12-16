@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import BrandMark, { BRAND_NAME } from '../components/BrandMark';
 import AuthPage from './AuthPage';
 import type { Auth } from '../hooks/useAuth';
+import type { ExitGuard } from '../hooks/useLeaveGuard';
 import LandingVideo from '../components/landing/LandingVideo';
 
 type AuthMode = 'login' | 'register';
@@ -20,6 +21,7 @@ export default function Landing({ auth }: { readonly auth: Auth }) {
   const openAnimationRef = useRef<number>();
   const openerRef = useRef<HTMLButtonElement | null>(null);
   const authSlotRef = useRef<HTMLDivElement | null>(null);
+  const exitGuard: ExitGuard = useRef(null);
 
   // The teacher/student console sets body[data-theme="dark"] and leaves it
   // there after logout — several shared classes (e.g. .field input's text
@@ -59,7 +61,10 @@ export default function Landing({ auth }: { readonly auth: Auth }) {
   // closes the panel first, same as clicking outside it or "Back to home".
   useEffect(() => {
     const handlePopState = () => {
-      if (authOpen) playCloseAnimation();
+      if (!authOpen) return;
+      // Back has already left the panel's history entry, so put it back while the user decides.
+      if (exitGuard.current?.()) { window.history.pushState({ authPanel: true }, ''); return; }
+      playCloseAnimation();
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
@@ -127,7 +132,7 @@ export default function Landing({ auth }: { readonly auth: Auth }) {
 
       {authOpen && (
         <div ref={authSlotRef} className={`landing__auth-slot${authVisible ? ' landing__auth-slot--visible' : ''}`} role="main" aria-label="Account access">
-          <AuthPage auth={auth} initialMode={authMode} onBack={closeAuth} />
+          <AuthPage auth={auth} initialMode={authMode} onBack={closeAuth} exitGuard={exitGuard} />
         </div>
       )}
     </div>

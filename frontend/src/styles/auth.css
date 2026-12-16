@@ -41,14 +41,13 @@
   max-width: 640px;
 }
 
-/* Keep the details step as compact as teacher registration. The camera step opts into its own
-   wider measure below. */
+/* Every registration step shares one width, so moving between them never shifts the progress bar. */
 .auth-card--registration {
   max-width: 640px;
 }
 
 .auth-card--face-step {
-  max-width: 600px;
+  max-width: 640px;
 }
 
 .registration-progress {
@@ -610,12 +609,6 @@
   font-weight: 500;
 }
 
-.face-step__header,
-.face-step__workspace {
-  width: min(100%, 520px);
-  margin-inline: auto;
-}
-
 .face-step__header {
   text-align: center;
 }
@@ -822,34 +815,6 @@
   line-height: 1.4;
 }
 
-.face-consent-gate {
-  width: 100%;
-  box-sizing: border-box;
-  min-height: clamp(280px, 40vh, 330px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-direction: column;
-  gap: 7px;
-  border: 1px solid rgba(247, 244, 238, 0.14);
-  border-radius: 14px;
-  background: rgba(7, 8, 8, 0.32);
-  color: rgba(247, 244, 238, 0.88);
-  padding: 28px;
-  text-align: center;
-}
-
-.face-consent-gate strong {
-  font-size: 13px;
-}
-
-.face-consent-gate span {
-  max-width: 46ch;
-  color: rgba(235, 239, 237, 0.78);
-  font-size: 11px;
-  line-height: 1.5;
-}
-
 .auth-card--face-step .face-enrollment {
   width: 100%;
 }
@@ -892,93 +857,6 @@
 
 .auth-card--face-step .face-guide__oval {
   width: min(38%, 180px);
-}
-
-.face-registration__submit-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 18px;
-  border: 1px solid rgba(247, 244, 238, 0.12);
-  border-radius: 12px;
-  background: rgba(9, 11, 11, 0.48);
-  padding: 10px 11px 10px 13px;
-}
-
-.face-registration__status {
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  text-align: left;
-}
-
-.face-registration__status-mark {
-  position: relative;
-  width: 26px;
-  height: 26px;
-  flex: 0 0 26px;
-  border: 1px solid rgba(247, 244, 238, 0.22);
-  border-radius: 50%;
-  background: rgba(247, 244, 238, 0.04);
-}
-
-.face-registration__status-mark::before {
-  position: absolute;
-  inset: 9px;
-  border-radius: 50%;
-  background: rgba(235, 239, 237, 0.46);
-  content: '';
-}
-
-.face-registration__status-mark.is-ready {
-  border-color: rgba(171, 201, 166, 0.52);
-  background: rgba(93, 122, 88, 0.2);
-}
-
-.face-registration__status-mark.is-ready::before {
-  width: 5px;
-  height: 9px;
-  border-right: 2px solid #b9dcb3;
-  border-bottom: 2px solid #b9dcb3;
-  border-radius: 0;
-  background: transparent;
-  inset: 6px 0 0 9px;
-  transform: rotate(45deg);
-}
-
-.face-registration__status-copy,
-.face-registration__status-copy strong,
-.face-registration__status-copy > span {
-  display: block;
-}
-
-.face-registration__status-copy strong {
-  color: rgba(247, 244, 238, 0.88);
-  font-size: 11.5px;
-  line-height: 1.35;
-}
-
-.face-registration__status-copy > span {
-  margin-top: 2px;
-  color: rgba(235, 239, 237, 0.78);
-  font-size: 10.5px;
-  line-height: 1.4;
-}
-
-.face-registration__submit-row .auth-form__submit {
-  min-width: 176px;
-  min-height: 42px;
-  margin-top: 0;
-  border-color: #dcebed;
-  background: #dcebed;
-  font-size: 12px;
-}
-
-.face-registration__submit-row .auth-form__submit:disabled {
-  border-color: rgba(247, 244, 238, 0.16);
-  background: #2d3131;
-  color: #b9bdb7;
 }
 
 /* A short transition keeps account access anchored rather than sliding a whole screen. */
@@ -1284,7 +1162,7 @@
   }
 
   .auth-card--face-step {
-    max-width: 560px;
+    max-width: 480px;
   }
 
   .registration-steps {
@@ -1314,21 +1192,6 @@
     font-size: 11px;
   }
 
-  .face-registration__submit-row {
-    align-items: stretch;
-    flex-direction: column;
-    gap: 10px;
-  }
-
-  .face-registration__submit-row .auth-form__submit {
-    width: 100%;
-  }
-
-  .face-step__header,
-  .face-step__workspace {
-    width: 100%;
-  }
-
   .face-step__context {
     gap: 4px;
   }
@@ -1351,11 +1214,6 @@
     height: clamp(280px, 48vh, 350px);
     min-height: 280px;
     max-height: 350px;
-  }
-
-  .face-registration__status {
-    justify-content: center;
-    text-align: center;
   }
 
   .auth-course-modal {

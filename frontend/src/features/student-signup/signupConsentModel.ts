@@ -4,7 +4,7 @@
 export interface RegistrationOptions {
   readonly faceEnabled: boolean;
   readonly noticeVersion: string;
-  readonly provider?: 'cares' | 'local';
+  readonly provider?: 'cares' | 'local' | 'openvino';
   readonly localBackup?: boolean;
   readonly termsVersion?: string;
   readonly privacyVersion?: string;
@@ -25,14 +25,21 @@ export function policyVersions(options?: Partial<RegistrationOptions> | null) {
 export type SignupAttendance = 'FACE' | 'FACE_LATER' | 'MANUAL';
 
 /**
- * The attendance modes a signup may send (contract 2, decisions E2 and E3). A new self-signup has exactly one:
- * an adult registers 7 photos, a minor gives their own consent now and captures later, and with the minor flag off
- * a minor uses manual attendance. Claiming an account the school created also allows manual attendance.
+ * Whether a student under 18 may choose face attendance at signup. The server's `minorFaceEnabled` already reflects
+ * the minor flag and the provider; face registration must also be available, and OpenVINO is adults-only (S4).
  */
-export function signupAttendanceModes(minor: boolean, claim: boolean, minorFaceEnabled: boolean): readonly SignupAttendance[] {
-  if (!minor) return claim ? ['FACE', 'MANUAL'] : ['FACE'];
-  if (!minorFaceEnabled) return ['MANUAL'];
-  return claim ? ['FACE_LATER', 'MANUAL'] : ['FACE_LATER'];
+export function minorFaceAvailable(options: RegistrationOptions) {
+  return options.minorFaceEnabled === true && options.faceEnabled && options.provider !== 'openvino';
+}
+
+/**
+ * The attendance modes a signup may send, first one the default (sync decisions S1-S4, 2026-12-16). New signups and
+ * school-account claims are alike: an adult chooses face photos or manual attendance; a student under 18 uses manual
+ * attendance and, only where the minor face path is available, may choose face attendance with photos later.
+ */
+export function signupAttendanceModes(minor: boolean, minorFaceAllowed: boolean): readonly SignupAttendance[] {
+  if (!minor) return ['FACE', 'MANUAL'];
+  return minorFaceAllowed ? ['MANUAL', 'FACE_LATER'] : ['MANUAL'];
 }
 
 /** A chosen mode that the current age or link no longer allows falls back to the first allowed one. */
@@ -60,7 +67,9 @@ export function signupFaceFields(mode: SignupAttendance, faceConsent: boolean, o
 export function signupFaceIssue(mode: SignupAttendance, faceConsent: boolean, options: RegistrationOptions): string {
   if (mode === 'MANUAL') return '';
   if (mode === 'FACE' && !options.faceEnabled)
-    return 'AI face registration is currently unavailable. Please try again later or contact the school.';
+    return 'AI face registration is currently unavailable. Try again later, or use manual attendance.';
+  if (mode === 'FACE_LATER' && !minorFaceAvailable(options))
+    return 'Face attendance is not available for students under 18 right now. Use manual attendance.';
   if (!signupNotice(mode, options)) return 'Face registration details are still loading. Try again in a moment.';
   if (!faceConsent) return mode === 'FACE'
     ? 'Read and accept the face recognition policy before continuing.'
@@ -101,7 +110,7 @@ export function pendingCaptureNotice(options: RegistrationOptions | null | undef
   summary: RegistrationAttendance | null | undefined, minor: boolean): string {
   if (!options?.faceEnabled || summary?.captureAllowed !== true || !CAPTURE_SETUPS.includes(pendingFaceSetup(summary))) return '';
   if (!minor) return options.noticeVersion;
-  return options.minorFaceEnabled ? options.minorNoticeVersion ?? '' : '';
+  return minorFaceAvailable(options) ? options.minorNoticeVersion ?? '' : '';
 }
 
 /** A registration photo set is complete only with one photo for each of the seven poses. */

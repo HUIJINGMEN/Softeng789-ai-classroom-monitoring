@@ -62,7 +62,8 @@ public class VisionPayloadRetention {
                 em.refresh(student);
                 FaceProfile profile = profiles.findById(id).orElse(null);
                 if (profile == null) return;
-                if ((!profile.active() || !policy.eligible(id,profile.noticeVersion,profile.modelVersion)) && profile.encryptedTemplates != null) {
+                if (profile.encryptedTemplates != null
+                        && (!profile.active() || policy.enrollmentPermissionEnded(id, profile.noticeVersion))) {
                     profile.eraseTemplate(); profile.revision = UUID.randomUUID(); profiles.save(profile);
                     invalidateRows(profile.studentId);
                 }

@@ -1,10 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { captureDimensions, CAPTURE_MAX_HEIGHT, CAPTURE_MAX_WIDTH } from '../lib/camera/captureDimensions';
 
-const CAPTURE_MAX_WIDTH = 960;
-const CAPTURE_MAX_HEIGHT = 720;
+/** Browsers describe camera failures in their own terse words; say what happened and what to do next. */
+function cameraErrorMessage(error: unknown): string {
+  switch (error instanceof Error ? error.name : '') {
+    case 'NotAllowedError': case 'SecurityError':
+      return 'Camera access is blocked. Allow the camera for this site in your browser settings, then try again.';
+    case 'NotFoundError': case 'OverconstrainedError':
+      return 'No camera was found. Connect a camera, then try again.';
+    case 'NotReadableError': case 'AbortError':
+      return 'The camera is busy. Close any other app that is using it, then try again.';
+    default:
+      return 'This browser can’t use the camera. Try again, or use a recent version of Chrome, Edge or Safari.';
+  }
+}
 
-export function useCameraCapture({ facingMode = 'user', maxWidth = CAPTURE_MAX_WIDTH, maxHeight = CAPTURE_MAX_HEIGHT }: {
+export function useCameraCapture({ facingMode = 'user', maxWidth = CAPTURE_MAX_WIDTH, maxHeight = CAPTURE_MAX_HEIGHT, autoStart = true }: {
   facingMode?: 'user' | 'environment'; maxWidth?: number; maxHeight?: number;
+  /** Read once on mount. False leaves the camera off until `startCamera` is called. */
+  autoStart?: boolean;
 } = {}) {
   const [photo, setPhoto] = useState('');
   const [error, setError] = useState('');
@@ -91,33 +105,23 @@ export function useCameraCapture({ facingMode = 'user', maxWidth = CAPTURE_MAX_W
       streamRef.current = null;
       if (videoRef.current) videoRef.current.srcObject = null;
       setStream(null);
-      setError(
-        error instanceof Error
-          ? error.message
-          : 'Camera permission was blocked. Allow camera access and try again.'
-      );
+      setError(cameraErrorMessage(error));
     } finally {
       if (requestId === requestIdRef.current) setIsStarting(false);
     }
   }, [playStream, facingMode, maxWidth, maxHeight]);
 
-  const captureFrame = useCallback(() => {
+  const captureFrame = useCallback((frame?: ImageBitmap) => {
     const video = videoRef.current;
     const canvas = canvasRef.current;
-    if (!video || !canvas || video.readyState < 2) {
+    if (!canvas || (!frame && (!video || video.readyState < 2))) {
       setError('Camera preview is not ready yet. Wait a moment and try again.');
       return null;
     }
 
-    const sourceWidth = video.videoWidth || maxWidth;
-    const sourceHeight = video.videoHeight || maxHeight;
-    const scale = Math.min(
-      1,
-      maxWidth / sourceWidth,
-      maxHeight / sourceHeight
-    );
-    const width = Math.max(1, Math.round(sourceWidth * scale));
-    const height = Math.max(1, Math.round(sourceHeight * scale));
+    const sourceWidth = (frame?.width ?? video?.videoWidth) || maxWidth;
+    const sourceHeight = (frame?.height ?? video?.videoHeight) || maxHeight;
+    const { width, height } = captureDimensions(sourceWidth, sourceHeight, maxWidth, maxHeight);
     canvas.width = width;
     canvas.height = height;
     const context = canvas.getContext('2d');
@@ -126,7 +130,7 @@ export function useCameraCapture({ facingMode = 'user', maxWidth = CAPTURE_MAX_W
       return null;
     }
 
-    context.drawImage(video, 0, 0, sourceWidth, sourceHeight, 0, 0, width, height);
+    context.drawImage(frame ?? video!, 0, 0, sourceWidth, sourceHeight, 0, 0, width, height);
     const image = canvas.toDataURL('image/jpeg', 0.88);
     setError('');
     return image;
@@ -144,8 +148,9 @@ export function useCameraCapture({ facingMode = 'user', maxWidth = CAPTURE_MAX_W
     void startCamera();
   }, [startCamera]);
 
+  const startOnMount = useRef(autoStart);
   useEffect(() => {
-    void startCamera();
+    if (startOnMount.current) void startCamera();
     return stopCamera;
   }, [startCamera, stopCamera]);
 

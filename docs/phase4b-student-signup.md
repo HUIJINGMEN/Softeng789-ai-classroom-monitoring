@@ -22,7 +22,8 @@ analysis, observation sharing or live-video sharing.
 ## Signup policy
 
 - Signup has four steps: Account, About you (date of birth first), Parent or guardian, and Face
-  photos. Face photos are for adults only.
+  photos. Face photos are for adults only. An adult may choose manual attendance instead, which
+  ends signup at the guardian step and sends no photos or face consent.
 - Every signup needs a date of birth in the past and one to three guardians. Position 1 is the
   main guardian. Adults also enter a main guardian. This keeps the agreement with the PR #38
   author, and it may become optional for adults later.

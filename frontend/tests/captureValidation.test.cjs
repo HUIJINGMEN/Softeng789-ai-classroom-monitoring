@@ -67,3 +67,16 @@ test('timeout and malformed service response never count as successful capture',
   h.requests[1].resolve({ accepted: true, reasons: ['NO_FACE'], message: 'Contradiction' });
   assert.equal(await pending, false); assert.match(h.render().error, /invalid result/);
 });
+
+test('capture outcomes distinguish corrective photo rejection, HTTP failure and cancellation', async () => {
+  const h = harness();
+  const rejected = h.render().checkResult('wrong-pose', 'left'); await flush();
+  assert.equal(h.requests[0].init.body.get('expectedPose'), 'left');
+  h.requests[0].resolve({ accepted: false, reasons: ['POSE_MISMATCH'], message: 'Turn left' });
+  assert.equal((await rejected).status, 'rejected');
+  const failed = h.render().checkResult('retry'); await flush();
+  h.requests[1].reject(new Error('Service unavailable'));
+  assert.equal((await failed).status, 'error');
+  const cancelled = h.render().checkResult('cancelled'); await flush(); h.render().cancel();
+  assert.equal((await cancelled).status, 'cancelled');
+});

@@ -16,11 +16,14 @@
 .registration-about > .registration-about__wide { grid-column: 1 / -1; }
 .auth-card .uui-input__control[type="date"] { color-scheme: dark; }
 .registration-minor-note { margin: 0; color: #c4c4c4; font-size: 13px; line-height: 1.55; }
+/* A link inside a sentence, at the sentence's own size. */
+.auth-card.auth-controls .registration-minor-note .uui-button,
+.auth-card.auth-controls .form-error .uui-button { display: inline; min-height: 0; padding: 0; border: 0; color: inherit; font: inherit; font-weight: 600; }
+.auth-card.auth-controls .registration-minor-note .uui-button [data-text],
+.auth-card.auth-controls .form-error .uui-button [data-text] { display: inline; text-decoration: underline; text-decoration-color: currentColor; text-underline-offset: 3px; }
 .auth-card .field__hint { color: rgba(247,244,238,.78); font-size: 12px; font-weight: 400; line-height: 1.5; letter-spacing: 0; text-transform: none; }
 .registration-actions { display: flex; align-items: center; gap: 10px; margin-top: 4px; }
 .registration-actions .auth-form__submit { flex: 1; margin: 0; }
-.registration-actions__back { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 42px; padding: 0 12px; border: 1px solid #697582; border-radius: 8px; background: #111718; color: #dbe8e8; cursor: pointer; font: inherit; font-size: 12px; }
-.registration-actions__back svg { width: 16px; height: 16px; }
 /* Secondary navigation: a hairline away from the form, sign-in ranked above staff activation. */
 .auth-card__footer.registration-footer {
   display: flex; flex-wrap: wrap; justify-content: center; align-items: baseline; gap: 4px 0;
@@ -113,10 +116,6 @@
   color: #ecd39a; font-size: 13px; line-height: 1.5;
 }
 
-/* ---- Face step: quiet supporting copy around the camera ---- */
-.auth-card .registration-guide__intro { margin: 4px 0 16px; color: var(--auth-text-3); font-size: 13px; line-height: 1.55; }
-.auth-card .registration-guide__help { color: var(--auth-text-3); }
-
 /* ---- Policy dialog ---- */
 .registration-policy-modal { color: #f3f4f6; background: #15181d; border: 1px solid #414954; color-scheme: dark; }
 .modal.registration-policy-modal .modal__head { background: #15181d; border-color: #2c323a; }
@@ -125,6 +124,9 @@
 .registration-policy-modal .modal__foot { background: #15181d; border-color: #2c323a; }
 .registration-policy-modal .modal__foot .btn--primary { background: #b6d4ce; border-color: #b6d4ce; color: #102222; }
 .registration-policy-modal .modal__foot .btn--primary:hover { background: #cbe5df; border-color: #cbe5df; }
+.registration-policy-modal .modal__foot .btn:not(.btn--primary) { background: transparent; border-color: #5a636e; color: #dfe3e8; }
+.registration-policy-modal .modal__foot .btn:not(.btn--primary):hover { background: #232830; border-color: #8a939e; color: #ffffff; }
+.modal--confirm .registration-policy-modal__body { padding: 20px 24px 14px; }
 .registration-policy-modal__body { padding: 4px 24px 24px; overflow-y: auto; font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; }
 .registration-policy-modal__body h3 { margin: 20px 0 6px; color: #f3f4f6; font-size: 15px; }
 .registration-policy-modal__body p { margin: 0 0 10px; color: #c7cdd5; }
@@ -142,7 +144,6 @@
 }
 .auth-card.auth-controls .registration-back:hover:not(:disabled) { border-color: #888888; background: #2a2a2a; color: #ffffff; }
 .auth-card.auth-controls .registration-actions { margin-top: 14px; }
-.auth-card.auth-controls .registration-actions__back { min-height: 48px; padding: 10px 16px; }
 /* One 20px message row under the buttons; the buttons never move when it fills. */
 .auth-card.auth-controls.registration-details .auth-feedback { min-height: 20px; margin-top: 0; }
 /* ---- Inputs: softer corners, a little depth, and a focus ring instead of an offset outline.
@@ -190,6 +191,8 @@
 .auth-card.auth-controls.registration-details .registration-policy .uui-checkbox__box {
   position: absolute; top: 14px; left: 14px; width: 16px; height: 16px; margin: 0; border-radius: 4.5px;
 }
+.auth-card.auth-controls .registration-policy .uui-checkbox[data-invalid] .uui-checkbox__box { border-color: var(--ac-error); }
+.registration-policy__error { margin: 2px 0 0; color: var(--ac-error); font-size: 12px; line-height: 1.6; }
 .auth-card.auth-controls.registration-details .registration-policy .uui-checkbox__box svg { width: 12px; height: 12px; }
 .auth-card.auth-controls.registration-details .registration-policy .uui-button {
   display: inline; min-height: 0; margin: 0 0 0 6px; padding: 0; border: 0; border-radius: 3px; background: none;

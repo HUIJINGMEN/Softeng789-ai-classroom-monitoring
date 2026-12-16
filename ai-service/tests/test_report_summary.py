@@ -6,7 +6,7 @@ import httpx
 from pydantic import ValidationError
 
 from app.text_ai.settings import LlmRuntime, PrivateLlmSettings
-from app.text_ai.schemas.report_summary import FeedbackSummaryRequest, ReportSection
+from app.text_ai.schemas.report_summary import FeedbackSummaryRequest, ReportAudience, ReportSection
 from app.text_ai.providers.openai_compatible_report_summary import OpenAICompatibleSummaryGenerator
 from app.text_ai.report_summary_contracts import InvalidSummaryResponse, SummaryProviderUnavailable
 
@@ -24,6 +24,21 @@ class OpenAICompatibleSummaryGeneratorTest(unittest.TestCase):
             self.assertEqual(0.2, generator._payload(request)["temperature"])
         finally:
             generator.close()
+
+    def test_single_class_record_is_not_rewritten_as_a_population_claim(self) -> None:
+        def model_must_not_run(_):
+            self.fail("A single class source record must not be sent to the model.")
+
+        generator = self._generator(httpx.MockTransport(model_must_not_run))
+        self.addCleanup(generator.close)
+        result = generator.summarize(self._request().model_copy(update={
+            "audience": ReportAudience.CLASS,
+            "section": ReportSection.LEARNING,
+            "feedback": ["One student needed a reminder to bring a ruler."],
+        }))
+        self.assertEqual("RECORDS", result.provider)
+        self.assertIn("Only one source record was supplied", result.summary)
+        self.assertIn("does not establish a class-wide pattern or how many students were affected", result.summary)
 
     def test_returns_validated_structured_summary(self) -> None:
         def handler(request: httpx.Request) -> httpx.Response:
@@ -61,6 +76,30 @@ class OpenAICompatibleSummaryGeneratorTest(unittest.TestCase):
         messages = self.captured_payload["messages"]
         self.assertNotIn("Test Student", json.dumps(messages))
         generator.close()
+
+    def test_multiple_class_notes_only_allow_next_steps(self) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            self.captured_payload = json.loads(request.content)
+            return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(model_output)}}]})
+
+        model_output = {"nextSteps": "Consider a brief materials reminder before the next activity."}
+        generator = self._generator(httpx.MockTransport(handler))
+        self.addCleanup(generator.close)
+        request = self._request().model_copy(update={
+            "audience": ReportAudience.CLASS,
+            "feedback": ["One student needed a reminder to bring a ruler.", "The class finished the drawing task."],
+        })
+        result = generator.summarize(request)
+        self.assertEqual(result.nextSteps, model_output["nextSteps"])
+        self.assertEqual(result.summary, "See the class report records.")
+        self.assertEqual(result.strengths, "Not applicable.")
+        schema = self.captured_payload["response_format"]["json_schema"]["schema"]
+        self.assertEqual(set(schema["properties"]), {"nextSteps"})
+        self.assertFalse(schema["additionalProperties"])
+
+        model_output["summary"] = "Some students needed reminders."
+        with self.assertRaises(InvalidSummaryResponse):
+            generator.summarize(request)
 
     def test_lm_studio_payload_omits_vllm_specific_parameters(self) -> None:
         payload = self._capture_valid_payload(LlmRuntime.LM_STUDIO)

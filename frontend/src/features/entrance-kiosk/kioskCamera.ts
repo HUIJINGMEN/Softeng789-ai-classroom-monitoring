@@ -2,12 +2,12 @@ import { createLocalCameraSession, type CameraCallbacks } from '../../lib/camera
 import type { KioskDevice } from './types';
 
 
-/** CARES receives only an explicit check-in capture, not a continuous presence stream.
+/** API providers receive only an explicit check-in capture, not a continuous presence stream.
  * Local auto-presence is retained exclusively for an explicitly selected local provider. */
 export function createKioskCameraSession(video: HTMLVideoElement, callbacks: CameraCallbacks,
   provider: KioskDevice['visionProvider']) {
   if (provider === 'local') return createLocalCameraSession(video, callbacks);
-  if (provider !== 'cares') throw new Error('The kiosk visual provider is unavailable.');
+  if (provider !== 'cares' && provider !== 'openvino') throw new Error('The kiosk visual provider is unavailable.');
   let closed = false;
   let stream: MediaStream | null = null;
   function stop() {
@@ -38,7 +38,7 @@ export function createKioskCameraSession(video: HTMLVideoElement, callbacks: Cam
       await video.play();
       if (closed) return;
       callbacks.onMedia?.(stream);
-      callbacks.onState('Camera ready · laboratory recognition on capture');
+      callbacks.onState('Camera ready · recognition on capture');
     } catch (error) { fail(error instanceof Error ? error.message : 'Camera access failed.'); }
   }
   return { start, stop };

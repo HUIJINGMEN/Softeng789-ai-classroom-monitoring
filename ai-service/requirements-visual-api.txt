@@ -1,0 +1,9 @@
+-r requirements-openvino.txt
+onnxruntime==1.23.2
+tqdm==4.67.1
+absl-py==2.5.1
+flatbuffers==25.12.19
+matplotlib==3.11.2
+sounddevice==0.5.6
+# Install rtmlib==0.0.16 and mediapipe==0.10.32 separately with --no-deps:
+# both use the headless OpenCV already supplied by requirements-cv.txt.

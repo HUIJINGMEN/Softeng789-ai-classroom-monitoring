@@ -2,10 +2,11 @@
 
 ## Current selection
 
-`CV_PROVIDER=cares` is the default in Spring and FastAPI. Both processes must use
-the same value. The local backup is on by default: the local model takes over face work
-while CARES is unreachable; see [Local backup](#local-backup-on-by-default).
-`CV_FALLBACK_PROVIDER=none` turns it off, and then no automatic fallback exists. YuNet/SFace
+CARES is a retained, opt-in provider, not the current visual API default. Select
+`CV_PROVIDER=cares` and `CV_POSE_PROVIDER=cares` explicitly in Spring and FastAPI. In that
+configuration the local backup can take over face work while CARES is unreachable, if allowed by
+`CV_FALLBACK_PROVIDER`; see [Local backup](#local-backup-on-by-default). The current configuration
+sets `none`. YuNet/SFace
 model assets, local `LegacyLocalFaceEngine`, the MediaPipe worker and the eye/head experiment
 are retained. They are not initialized while CARES is selected with the backup turned off. Text/report/chat providers are
 unchanged. No existing face profiles or attendance records are migrated/deleted

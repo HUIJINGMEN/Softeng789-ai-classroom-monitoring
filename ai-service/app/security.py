@@ -3,6 +3,7 @@ import hmac
 import os
 
 from starlette.responses import JSONResponse
+from app.vision_ai.http_boundary import vision_body_limit
 
 MAX_REQUEST_BYTES = 8 * 1024 * 1024
 
@@ -18,11 +19,9 @@ class AdapterSecurityMiddleware:
         self.max_bytes = max_bytes
 
     async def __call__(self, scope, receive, send):
-        # /v2/face/ is protected by VisionBoundary's separate CV service key and
-        # 9 MB in-memory body limit. Do not apply the legacy adapter's key/8 MB
-        # limit to that independently authenticated protocol.
+        # VisionBoundary protects private visual routes with their own credential and limits.
         if (scope["type"] != "http" or scope.get("path") == "/health"
-                or scope.get("path", "").startswith("/v2/face/")):
+                or vision_body_limit(scope.get("path", "")) is not None):
             return await self.app(scope, receive, send)
         error = self.request_error(dict(scope.get("headers", [])))
         if error is not None:

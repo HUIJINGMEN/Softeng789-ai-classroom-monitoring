@@ -24,6 +24,7 @@ public class RegistrationFaceService {
     public static final String NOTICE = "registration-adult-pilot-cares-v1";
     /** Also discloses the encrypted local backup template kept when `cv.fallback-provider=local`. */
     public static final String BACKUP_NOTICE = "registration-adult-pilot-cares-backup-v1";
+    public static final String VISUAL_API_NOTICE = "registration-adult-pilot-visual-api-v1";
     private static final List<String> POSES = List.of("front", "slight_left", "left", "slight_right", "right", "chin_up", "chin_down");
     private final RegistrationFaceRepository rows;
     private final FaceProfileRepository profiles;
@@ -45,7 +46,19 @@ public class RegistrationFaceService {
     }
 
     /** The registration notice a student accepts now. */
-    public String notice() { return provider.hasLocalBackup() ? BACKUP_NOTICE : NOTICE; }
+    public String notice() {
+        if (usesVisualApi()) return VISUAL_API_NOTICE;
+        return provider.hasLocalBackup() ? BACKUP_NOTICE : NOTICE;
+    }
+
+    private boolean usesVisualApi() { return VisionProviderPolicy.OPENVINO.equals(provider.provider()); }
+
+    String capturePose(String requested) {
+        if (!usesVisualApi()) return null;
+        if (requested == null || !POSES.contains(requested))
+            throw new ResponseStatusException(BAD_REQUEST, "Choose one of the seven registration poses.");
+        return requested;
+    }
 
     public record Prepared(String mode, String payload, Instant submittedAt) {}
     public record Summary(String attendanceMode, String faceReviewState) {}
@@ -72,7 +85,7 @@ public class RegistrationFaceService {
             throw new ResponseStatusException(BAD_REQUEST, "Complete all seven distinct capture prompts.");
         List<byte[]> normalized = captures.stream().map(images::normaliseToJpeg).toList();
         vision.checkImages(normalized);
-        JsonNode result = vision.infer(() -> gateway.enroll(normalized));
+        JsonNode result = vision.infer(() -> usesVisualApi() ? gateway.enrollRegistration(normalized) : gateway.enroll(normalized));
         vision.validateEnrollment(result);
         var payload = json.createObjectNode();
         payload.set("enrollment", result);

@@ -116,19 +116,23 @@ export function profileDetailsIssue(profile: ProfileDraft, requireBirth = true, 
   return null;
 }
 
-/** `studentEmails` are the login and contact emails a guardian email must differ from. */
-export function guardianIssue(guardian: GuardianInput, index: number, studentEmails: readonly string[] = []): ProfileIssue | null {
+/** Every problem with one guardian, in field order. `studentEmails` are the login and contact emails a guardian email must differ from. */
+export function guardianIssues(guardian: GuardianInput, index: number, studentEmails: readonly string[] = []): ProfileIssue[] {
   const who = index === 0 ? 'the main guardian' : `guardian ${index + 1}`;
   const email = guardian.email.trim().toLowerCase();
-  if (!guardian.name.trim()) return { field: 'name', guardianIndex: index, message: `Enter a name for ${who}.` };
-  if (!guardian.relationship.trim())
-    return { field: 'relationship', guardianIndex: index, message: `Enter the relationship to the student for ${who}.` };
-  if (!isEmailAddress(email)) return { field: 'email', guardianIndex: index, message: `Enter a valid email address for ${who}.` };
-  if (studentEmails.some(value => value.trim().toLowerCase() === email))
-    return { field: 'email', guardianIndex: index, message: `Use a different email for ${who}. It must differ from the student’s login and contact emails.` };
-  if (!isPhoneNumber(guardian.phone.trim()))
-    return { field: 'phone', guardianIndex: index, message: `Enter a valid phone number for ${who} (7–15 digits).` };
-  return null;
+  const issues: ProfileIssue[] = [];
+  const add = (field: GuardianField, message: string) => issues.push({ field, guardianIndex: index, message });
+  if (!guardian.name.trim()) add('name', `Enter a name for ${who}.`);
+  if (!guardian.relationship.trim()) add('relationship', `Enter the relationship to the student for ${who}.`);
+  if (!isEmailAddress(email)) add('email', `Enter a valid email address for ${who}.`);
+  else if (studentEmails.some(value => value.trim().toLowerCase() === email))
+    add('email', `Use a different email for ${who}. It must differ from the student’s login and contact emails.`);
+  if (!isPhoneNumber(guardian.phone.trim())) add('phone', `Enter a valid phone number for ${who} (7–15 digits).`);
+  return issues;
+}
+
+export function guardianIssue(guardian: GuardianInput, index: number, studentEmails: readonly string[] = []): ProfileIssue | null {
+  return guardianIssues(guardian, index, studentEmails)[0] ?? null;
 }
 
 export function guardiansIssue(guardians: readonly GuardianInput[], studentEmails: readonly string[] = []): ProfileIssue | null {

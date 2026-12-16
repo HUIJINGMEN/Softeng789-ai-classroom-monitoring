@@ -72,7 +72,7 @@ test('registration progress is visible, sequential and marks only the current st
 
 test('registration visibly distinguishes checking, disabled service and a retriable lookup failure', () => {
   const Form = load('components/auth/RegisterForm.tsx');
-  const props = { ...signupProps, options: { faceEnabled: false, noticeVersion: '', ...TERMS } };
+  const props = { ...signupProps, attendanceModes: ['FACE', 'MANUAL'], options: { faceEnabled: false, noticeVersion: '', ...TERMS } };
   const checking = render(Form, { ...props, optionsLoading: true });
   assert.match(checking, /Checking registration details/);
   assert.doesNotMatch(checking, /currently unavailable/);
@@ -82,26 +82,29 @@ test('registration visibly distinguishes checking, disabled service and a retria
   assert.doesNotMatch(failed, /currently unavailable/);
   const disabled = render(Form, props);
   assert.match(disabled, /currently unavailable/);
-  assert.match(disabled, /ask the school to create your account with manual attendance/);
+  assert.match(disabled, /Try again later, or use manual attendance/);
+  assert.match(disabled, /Use manual attendance<\/span><\/button>/, 'the manual path stays one click away (S1)');
   assert.doesNotMatch(disabled, /Try again<\/button>/);
   const noTerms = render(Form, { ...signupProps, options: { faceEnabled: true, noticeVersion: 'test-notice' } });
   assert.match(noTerms, /current terms could not be loaded/);
   assert.match(noTerms, /type="submit"[^>]*disabled=""/);
 });
 
-test('a claim offers manual attendance, and an adult self-signup names the school-created account instead', () => {
+test('every signup offers manual attendance as a link, and manual attendance asks for no face consent', () => {
   const Form = load('components/auth/RegisterForm.tsx');
-  const signup = render(Form, signupProps);
+  const signup = render(Form, { ...signupProps, attendanceModes: ['FACE', 'MANUAL'] });
   assert.doesNotMatch(signup, /name="attendanceMode"/);
-  assert.match(signup, /ask the school\. It creates your account with manual attendance/);
-  assert.match(signup, /I am 18 or older and agree to the face recognition policy/);
+  assert.doesNotMatch(signup, /ask the school/);
+  assert.match(signup, /Prefer not to use face photos\?/);
+  assert.match(signup, /I agree to the face recognition policy/);
   assert.match(signup, /I accept the Terms of Use and the Privacy Statement/);
-  const claim = render(Form, { ...signupProps, claim: true, attendanceModes: ['FACE', 'MANUAL'], attendance: 'MANUAL' });
-  assert.equal((claim.match(/name="attendanceMode"/g) || []).length, 2);
-  assert.doesNotMatch(claim, /face recognition policy/, 'manual attendance asks for no face consent');
+  const manual = render(Form, { ...signupProps, attendanceModes: ['FACE', 'MANUAL'], attendance: 'MANUAL' });
+  assert.match(manual, /Use face photos instead/);
+  assert.doesNotMatch(manual, /face recognition policy/, 'manual attendance asks for no face consent');
   const minorOff = render(Form, { ...signupProps, minor: true, attendanceModes: ['MANUAL'], attendance: 'MANUAL' });
-  assert.match(minorOff, /not yet available for students under 18/);
-  const minorOn = render(Form, { ...signupProps, minor: true, attendanceModes: ['FACE_LATER'], attendance: 'FACE_LATER',
+  assert.match(minorOff, /Students under 18 use manual attendance/);
+  assert.doesNotMatch(minorOff, /Choose face attendance instead/);
+  const minorOn = render(Form, { ...signupProps, minor: true, attendanceModes: ['MANUAL', 'FACE_LATER'], attendance: 'FACE_LATER',
     options: { ...signupProps.options, minorFaceEnabled: true, minorNoticeVersion: 'minor-face-local-v1' } });
   assert.match(minorOn, /face-data notice for students under 18/);
   assert.match(minorOn, /You take your face photos after they agree/);

@@ -1,9 +1,11 @@
 import { useState, type FormEvent } from 'react';
 import RegistrationCamera from './RegistrationCamera';
-import { hasRequiredEnrollmentCaptures, REQUIRED_FACE_ENROLLMENT_STEPS } from '../../lib/faceEnrollment';
+import { hasRequiredEnrollmentCaptures } from '../../lib/faceEnrollment';
+import type { LeavePrompt } from '../../hooks/useLeaveGuard';
 import type { FaceEnrollmentCapture } from '../../types';
 import RegistrationShell from './RegistrationShell';
-import RegistrationPolicy from './RegistrationPolicy';
+import type { RegistrationVisionProvider } from './registrationVision';
+import { rejectedRegistrationPhoto } from './registrationPhotoRetry';
 import './studentRegistration.css';
 import './authControls.css';
 import { Button } from './untitled-ui/Button';
@@ -11,51 +13,34 @@ import { useAuthFormInteraction } from './authFormInteraction';
 
 interface Props {
   readonly fullName: string;
-  readonly consentGiven: boolean;
   readonly noticeVersion: string;
-  readonly visionProvider?: 'cares' | 'local';
-  readonly localBackup?: boolean;
-  readonly onConsentChange: (value: boolean) => void;
+  readonly visionProvider?: RegistrationVisionProvider;
   readonly captures: FaceEnrollmentCapture[];
   readonly onCapturesChange: (captures: FaceEnrollmentCapture[]) => void;
   readonly errorMessage: string;
   readonly busy: boolean;
   readonly onSubmit: (event: FormEvent) => void | Promise<void>;
+  /** Keeps the photos: the student can return to this step without taking them again. */
   readonly onBackToDetails: () => void;
+  readonly onChangeEmail: () => void;
+  readonly onUseManualAttendance: () => void;
+  readonly leavePrompt?: LeavePrompt | null;
 }
 
-function getCaptureStatus(
-  complete: boolean,
-  captured: number,
-  remaining: number
-): { title: string; detail: string } {
-  if (complete) {
-    return {
-      title: `${REQUIRED_FACE_ENROLLMENT_STEPS.length} captures complete`,
-      detail: 'Ready for admin review'
-    };
-  }
-
-  const captureLabel = remaining === 1 ? 'capture' : 'captures';
-  return {
-    title: `${captured} of ${REQUIRED_FACE_ENROLLMENT_STEPS.length} captured`,
-    detail: `${remaining} required ${captureLabel} remaining`
-  };
-}
-
+/** Only reached after the face policy is accepted on the previous step; unticking it there withdraws it and clears the photos. */
 export default function StudentFaceRegistrationStep({
   fullName,
-  consentGiven,
   noticeVersion,
   visionProvider,
-  localBackup,
-  onConsentChange,
   captures,
   onCapturesChange,
   errorMessage,
   busy,
   onSubmit,
-  onBackToDetails
+  onBackToDetails,
+  onChangeEmail,
+  onUseManualAttendance,
+  leavePrompt
 }: Props) {
   const [retakeIndex, setRetakeIndex] = useState<number | null>(null);
   const form = useAuthFormInteraction(busy, async event => {
@@ -63,11 +48,7 @@ export default function StudentFaceRegistrationStep({
     await onSubmit(event);
   });
   const requiredComplete = hasRequiredEnrollmentCaptures(captures);
-  const requiredCaptured = REQUIRED_FACE_ENROLLMENT_STEPS.filter((step) =>
-    captures.some((capture) => capture.pose === step.pose)
-  ).length;
-  const remaining = REQUIRED_FACE_ENROLLMENT_STEPS.length - requiredCaptured;
-  const captureStatus = getCaptureStatus(requiredComplete, requiredCaptured, remaining);
+  const rejection = rejectedRegistrationPhoto(errorMessage);
   const submitLabel = form.busy ? 'Submitting securely…' : 'Submit for review';
 
   return (
@@ -77,51 +58,30 @@ export default function StudentFaceRegistrationStep({
       aria-busy={form.busy}
       noValidate
     >
-      <RegistrationShell currentStep={4} onPrevious={onBackToDetails} busy={form.busy}>
+      <RegistrationShell currentStep={4} onPrevious={onBackToDetails} busy={form.busy} leavePrompt={leavePrompt}>
       <header className="auth-card__header face-step__header">
         <h2 className="auth-card__title face-step__title">Take your face photos</h2>
         <p className="auth-card__sub">
-          Seven quick photos for <strong className="face-step__name">{fullName || 'your account'}</strong>. Your camera stays off until you agree below.
+          Seven quick photos for <strong className="face-step__name">{fullName || 'your account'}</strong>. Allow the camera, then follow the prompts.
+          {visionProvider === 'openvino' && ' Photos are taken automatically.'}
         </p>
       </header>
 
       <div className="face-step__workspace">
-        <RegistrationPolicy kind="face-adult" checked={consentGiven} visionProvider={visionProvider} localBackup={localBackup}
-          version={noticeVersion}
-          onChange={value => { setRetakeIndex(null); onConsentChange(value); }} disabled={form.busy} />
-
-        {consentGiven ? (
-          <RegistrationCamera captures={captures} onChange={onCapturesChange} busy={form.busy}
-            retakeIndex={retakeIndex} onRetakeChange={setRetakeIndex} noticeVersion={noticeVersion} visionProvider={visionProvider} />
-        ) : (
-          <div className="face-consent-gate">
-            <strong>Camera access starts after consent</strong>
-            <span>Your camera remains off until you accept the face enrolment statement above.</span>
-          </div>
-        )}
-
-        {errorMessage && <div className="form-error" role="alert">{errorMessage}</div>}
-
-        <div className="face-registration__submit-row">
-          <div className="face-registration__status" aria-live="polite">
-            <span
-              className={`face-registration__status-mark${requiredComplete ? ' is-ready' : ''}`}
-              aria-hidden="true"
-            />
-            <span className="face-registration__status-copy">
-              <strong>{retakeIndex === null ? captureStatus.title : `Retaking capture ${retakeIndex + 1}`}</strong>
-              <span>{retakeIndex === null ? captureStatus.detail : 'Capture a replacement or cancel before submitting.'}</span>
-            </span>
-          </div>
-          <Button color="primary"
-            type="submit"
-            className="auth-form__submit"
-            isLoading={form.busy}
-            isDisabled={!requiredComplete || !consentGiven || retakeIndex !== null}
-          >
+        <RegistrationCamera captures={captures} onChange={onCapturesChange} busy={form.busy}
+          retakeIndex={retakeIndex} onRetakeChange={setRetakeIndex} noticeVersion={noticeVersion} visionProvider={visionProvider}
+          rejection={rejection} onUseManualAttendance={onUseManualAttendance}>
+          <Button color="primary" type="submit" className="auth-form__submit" isLoading={form.busy}
+            isDisabled={!requiredComplete || retakeIndex !== null}>
             {submitLabel}
           </Button>
-        </div>
+        </RegistrationCamera>
+
+        {errorMessage && !rejection && <div className="form-error" role="alert">
+          {errorMessage}
+          {/email/i.test(errorMessage) && <>{' '}Your photos are kept while you change it.{' '}
+            <Button color="link-gray" onPress={onChangeEmail} isDisabled={form.busy}>Change email</Button></>}
+        </div>}
       </div>
       </RegistrationShell>
     </form>

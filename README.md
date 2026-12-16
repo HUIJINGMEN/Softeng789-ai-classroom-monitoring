@@ -27,22 +27,26 @@ before starting this backend version. See the [2A implementation guide](docs/pha
 and [한국어 실행·테스트 가이드](docs/phase2a-student-checkin.ko.md). Face matches do not automatically record attendance.
 
 Student self-registration collects account details and at least one complete parent/guardian phone
-and email pair, and the student accepts the terms and privacy notice. An adult completes seven-photo AI
-face registration; a student who does not want face recognition asks the school, which creates the account
-with manual attendance. A student under 18 consents at signup and takes the photos while the registration
-is pending, after the main guardian's signup permission and separate face-data consent; with
-`MINOR_FACE_ENABLED` off, minors sign up with manual attendance. The registration page has no level or
-course selector: the administrator sets the level, classes, guardian check and photo decision in one
-approval. See the [Phase 4D guide](docs/phase4d-signup-consent.md) ([한국어](docs/phase4d-signup-consent.ko.md)).
+and email pair, and the student accepts the terms and privacy notice. An adult chooses seven-photo AI
+face registration or **Use manual attendance**; manual attendance sends no photos or face consent. A student
+under 18 starts with manual attendance. Only where `MINOR_FACE_ENABLED` is on (it is off by default), face
+registration is configured and the provider is not OpenVINO may a minor choose face attendance instead: they
+consent at signup and take the photos while the registration is pending, after the main guardian's signup
+permission and separate face-data consent. The registration page has no level or course selector: the
+administrator sets the level, classes, guardian check and photo decision in one approval. See the
+[Phase 4D guide](docs/phase4d-signup-consent.md) ([한국어](docs/phase4d-signup-consent.ko.md)).
 Registration photos expire after seven days and are erased after a decision;
 only approved encrypted profiles become available for photo attendance. Flyway V11 adds parent
 contacts and versioned contact-policy acceptance; historical levels and course assignments are preserved.
 
-Registration capture includes a mirrored face outline and animated direction cues. With the local
-provider it captures automatically when you hold each aligned pose for one second; after a rejected photo
-it waits two seconds and tries again. A check mark and optional sound follow server acceptance.
-**Capture photo** and retakes remain available; with CARES, capture is manual with pose prompts. Pending
-capture and teacher-supervised enrollment use the same camera. Local pose guidance reuses the same-origin MediaPipe
+Registration capture includes a mirrored face outline, animated direction cues and optional automatic
+capture. Face consent is given once, on the parent/guardian step. With `CV_PROVIDER=openvino` the photos are
+taken automatically as each pose is held, correctable rejections retry on their own, and a completion card
+with the submit action replaces the camera after the seventh photo. If the final check rejects one photo,
+only that photo needs retaking. Photos are kept in the page while the student returns to an earlier step, and
+discarded when face consent is unticked, manual attendance is chosen or the page is left. With the other providers, choose **Start auto capture** and hold each aligned
+pose for one second; manual capture and per-photo retakes remain available. Pending capture uses the same
+camera. Local pose guidance reuses the same-origin MediaPipe
 assets prepared by `npm --prefix frontend run setup:webcam`; unavailable assets fall back to manual
 capture. Guidance is approximate and does not establish liveness or replace server quality/identity checks.
 
@@ -72,9 +76,10 @@ default with `LIVE_VIDEO_ENABLED=false`; no new database migration. See the
 
 Teachers use **Live monitoring** → class → **Student list** → student **+** → **Start viewing live video** for that student. **Shared videos only** opens the whole-class grid; viewing still requires an explicit start.
 
-The visual provider now defaults to the laboratory **CARES** service; local models
-are retained but inactive in this mode. See the [CARES integration guide](docs/cares-visual-provider.md)
-for configuration, remote-photo retention and the current live-connectivity gate.
+The default private visual API uses **OpenVINO** for face matching and **RTMPose** for
+classroom pose. See the [AI adapter setup](ai-service/README.md) for runtime and weight installation.
+The [CARES](docs/cares-visual-provider.md) and original YuNet/SFace providers are retained for
+explicit use only; neither runs as a fallback in the new configuration.
 
 In explicit legacy local mode, Phase 3D adds an optional **local eye/head observation experiment** under **04 Experimental tools** in the same camera screen.
 Students calibrate an open-eye forward pose, then see continuous eye-closure and lowered-head durations.
@@ -82,10 +87,8 @@ New results remain in page memory and are excluded from teacher event sharing. T
 See the [English guide](docs/phase3d-local-eye-head.md) and [한국어 테스트 가이드](docs/phase3d-local-eye-head.ko.md).
 
 A responsive React web app sends application API requests to the Spring Boot Education Server, which owns PostgreSQL and
-reaches AI capability through gateway interfaces. FastAPI translates visual requests to the
-laboratory's FACE/HPE TCP interfaces. It loads the old CPU photo-attendance model only when
-`CV_PROVIDER=local` is explicitly selected, or as the backup while CARES is unreachable (on by
-default; with `CV_FALLBACK_PROVIDER=none` it never falls back). See
+reaches AI capability through gateway interfaces. FastAPI runs the default models on a private
+worker. Its optional legacy CARES path talks to the laboratory FACE/HPE TCP interfaces. See
 [`docs/architecture.md`](docs/architecture.md) for the broader architecture, the
 roles/access-control model, and the module breakdown.
 
