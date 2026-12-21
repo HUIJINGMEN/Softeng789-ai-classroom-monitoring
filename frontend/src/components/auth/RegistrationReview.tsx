@@ -133,7 +133,7 @@ export default function RegistrationReview({ student, busy, error, onClose, onAp
       <p>Face attendance: {faceSetupLabel(faceSetup, faceClosed)}</p>
       <p>{`Requested classes: ${requestedClassesText(student.requestedClasses) || 'none'}`}</p>
 
-      <label className="field">Level
+      <label className="field">Level{' '}
         <select value={chosenLevel} disabled={busy || !prefill} onChange={event => { changed(); setLevel(event.target.value); }}>
           {STUDENT_LEVEL_OPTIONS.map(option => <option key={option.value} value={option.value}
             disabled={option.value === 'UNSET'}>{option.value === 'UNSET' ? 'Choose a level' : option.label}</option>)}
@@ -159,7 +159,7 @@ export default function RegistrationReview({ student, busy, error, onClose, onAp
         <button type="button" className="btn btn--sm" disabled={busy} onClick={reloadPhotos}>Reload photos</button></p>}
 
       <label className="registration-approval__confirm"><input type="checkbox" checked={confirmed} disabled={busy}
-        onChange={event => setConfirmedFor(event.target.checked ? currentKey : null)} />
+        onChange={event => setConfirmedFor(event.target.checked ? currentKey : null)} />{' '}
         I checked this student’s identity, level and classes{reviewable ? ', and decided on the face photos' : ''}.</label>
       {(photos.error || error) && <p role="alert">{photos.error || error}</p>}
     </div>

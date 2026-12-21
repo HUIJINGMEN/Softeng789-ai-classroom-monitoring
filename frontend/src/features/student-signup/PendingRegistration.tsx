@@ -83,7 +83,9 @@ export default function PendingRegistration({ studentId, statusKey = 0, onChange
       setSummary(status.value); setMinor(isMinor(profile.value.dateOfBirth));
       const guardian = mainGuardian(profile.value);
       setGuardianVerified(!!guardian?.emailVerifiedAt); setGuardianPermitted(!!guardian?.signupConsentedAt); setReadFor(readKey);
-    });
+    })
+      // If applying the reads fails, they stay unconfirmed, so capture stays off and the error offers a retry.
+      .catch(error => { if (!cancelled) setReadError(apiMessage(error)); });
     return () => { cancelled = true; };
   }, [studentId, load, statusKey, guardianChangeKey]);
   // A minor's capture needs the guardian's consent for the current revision, so a new main guardian closes the camera at
