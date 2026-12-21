@@ -71,17 +71,17 @@ export default function ContactVerification({ token, details, options, optionsLo
           name, relationship, email and phone so that we can confirm the signup and contact you about their classes.
           The school will also check your relationship before approving the account.</p>
         <label className="activation-assistance__confirmation"><input type="checkbox" checked={attested} disabled={busy}
-          onChange={event => setAttested(event.target.checked)} />
+          onChange={event => setAttested(event.target.checked)} />{' '}
           I am {student}’s parent or legal guardian.</label>
         <label className="activation-assistance__confirmation"><input type="checkbox" checked={permission} disabled={busy}
-          onChange={event => setPermission(event.target.checked)} />
+          onChange={event => setPermission(event.target.checked)} />{' '}
           I give permission for this signup.</label>
         <p className="guardian-visit__links">
           <button type="button" className="policy-link" onClick={() => setPolicy('terms')}>Read the Terms of Use</button>
           <button type="button" className="policy-link" onClick={() => setPolicy('privacy')}>Read the Privacy Statement</button>
         </p>
         <label className="activation-assistance__confirmation"><input type="checkbox" checked={policiesAccepted}
-          disabled={busy || !versions} onChange={event => setPoliciesAccepted(event.target.checked)} />
+          disabled={busy || !versions} onChange={event => setPoliciesAccepted(event.target.checked)} />{' '}
           I have read and accept the Terms of Use and the Privacy Statement.</label>
         <PolicyAvailability loading={optionsLoading} error={optionsError} missing={!versions} onRetry={onRetryOptions} busy={busy} />
         {faceNotice && <fieldset className="guardian-visit__face" disabled={busy}>

@@ -313,7 +313,7 @@ function enrollmentHarness(profile) {
       throw new Error(name);
     }
   });
-  function nodes(node) { return !node || typeof node !== 'object' ? [] : [node, ...[node.props?.children].flat(Infinity).flatMap(nodes)]; }
+  function nodes(node) { return !node || typeof node !== 'object' ? [] : [node, ...[node.props?.children].flat(Infinity).flatMap(child => nodes(child))]; }
   const label = node => [node.props.children].flat(Infinity).join('');
   const all = () => [...nodes(tree), ...nodes(inner)];
   const render = () => {

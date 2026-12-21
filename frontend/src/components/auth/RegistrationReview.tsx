@@ -91,7 +91,7 @@ export default function RegistrationReview({ student, busy, error, onClose, onAp
   const faceClosed = faceSetupClosed(faceSetup, faceOptions);
   const guardianRequired = student.guardianCheck?.required === true;
   const photoRevision = photos.review?.photoRevision ?? null;
-  const currentKey = JSON.stringify([chosenLevel, [...chosenClasses].sort(), guardianRequired ? guardianConfirmation : null,
+  const currentKey = JSON.stringify([chosenLevel, [...chosenClasses].sort((left, right) => left.localeCompare(right)), guardianRequired ? guardianConfirmation : null,
     faceSetup, photoDecision, photoRevision]);
   const confirmed = confirmedFor === currentKey;
   const draft: ApprovalDraft = {
@@ -145,7 +145,7 @@ export default function RegistrationReview({ student, busy, error, onClose, onAp
       {(prefillError || classesError) && <p className="registration-approval__reload">
         <button type="button" className="btn btn--sm" disabled={busy} onClick={choices.reload}>Reload level and classes</button></p>}
 
-      {guardianRequired && <label className="field">Guardian check
+      {guardianRequired && <label className="field">Guardian check{' '}
         <select value={guardianConfirmation} disabled={busy}
           onChange={event => { changed(); setGuardianConfirmation(event.target.value as GuardianConfirmation); }}>
           {GUARDIAN_CONFIRMATION_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
