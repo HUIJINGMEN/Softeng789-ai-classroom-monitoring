@@ -90,10 +90,10 @@ export default function ContactVerification({ token, details, options, optionsLo
             Photos are taken only after you agree, and the school checks them before face attendance starts.</p>
           <button type="button" className="policy-link" onClick={() => setPolicy('guardian-face')}>Read the face-data notice</button>
           <label className="activation-assistance__confirmation"><input type="radio" name="guardianFace" value="CONSENT"
-            checked={faceChoice === 'CONSENT'} onChange={() => setFaceChoice('CONSENT')} />
+            checked={faceChoice === 'CONSENT'} onChange={() => setFaceChoice('CONSENT')} />{' '}
             I consent to {student}’s face data being used for teacher-reviewed attendance under this notice.</label>
           <label className="activation-assistance__confirmation"><input type="radio" name="guardianFace" value="DECLINE"
-            checked={faceChoice === 'DECLINE'} onChange={() => setFaceChoice('DECLINE')} />
+            checked={faceChoice === 'DECLINE'} onChange={() => setFaceChoice('DECLINE')} />{' '}
             I do not consent. {student} uses manual attendance.</label>
         </fieldset>}
         <p>Signup permission does not cover face recognition, local camera analysis, observation sharing or live video.

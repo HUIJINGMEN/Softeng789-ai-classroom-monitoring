@@ -1248,6 +1248,25 @@ test('a face path that cannot complete never asks the student to wait for a face
   assert.ok(nodes(openvino.render()).some(node => node.type === 'button' && node.props.children === 'Take face photos again'));
 });
 
+test('a pending status read that cannot be applied shows its error and keeps capture closed', async () => {
+  const ready = { attendanceMode: 'FACE_LATER', faceReviewState: 'PENDING', captureAllowed: true, faceSetup: 'READY_TO_CAPTURE' };
+  const broken = { guardians: [{ ...verifiedMain, get emailVerifiedAt() { throw new Error('Guardian details could not be read.'); } }] };
+  const unhandled = [];
+  const onUnhandled = reason => unhandled.push(reason);
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    const h = pendingRegistration(ready, true, true, [], broken);
+    h.render(); await settle();
+    const view = h.render();
+    assert.ok(text(view).includes('Guardian details could not be read.'));
+    assert.equal(nodes(view).some(node => node.type === 'button' && /face photos/.test(text(node))), false,
+      'capture is not offered until both reads are applied');
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+  }
+  assert.deepEqual(unhandled, [], 'the failure is handled, not left as an unhandled rejection');
+});
+
 test('only the pressed profile button shows its progress (U2)', () => {
   const render = editorHarness();
   const minorProfile = selfProfile({ guardians: [{ ...verifiedMain, emailVerifiedAt: null }] });
