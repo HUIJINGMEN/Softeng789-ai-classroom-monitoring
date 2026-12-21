@@ -1768,10 +1768,9 @@ button.kv--history:focus-visible {
 }
 
 .registration-student .cell-sub {
-  overflow: hidden;
   margin-top: 2px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .registration-readiness {
@@ -1844,7 +1843,6 @@ button.kv--history:focus-visible {
   outline-offset: 2px;
 }
 
-.registration-submitted,
 .registration-actions {
   white-space: nowrap;
 }
@@ -1852,12 +1850,18 @@ button.kv--history:focus-visible {
 /* Keep row actions visible while wider desktop columns scroll underneath.
    The mobile admin cards own their action layout at 760px and below. */
 @media screen and (min-width: 761px) {
+  .registrations-table-wrap {
+    --registration-actions-width: 300px;
+    /* Focused sort controls should scroll into view beside the sticky actions. */
+    scroll-padding-inline-end: var(--registration-actions-width);
+  }
+
   .registrations-table .table__action-cell {
     position: sticky;
     right: 0;
     z-index: 2;
-    width: 300px;
-    min-width: 300px;
+    width: var(--registration-actions-width);
+    min-width: var(--registration-actions-width);
     background: var(--panel);
     box-shadow: inset 1px 0 0 var(--line-strong);
   }
