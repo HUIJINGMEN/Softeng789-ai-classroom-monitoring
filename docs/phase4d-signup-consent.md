@@ -305,16 +305,28 @@ legacy-webcam overlay the same migration is V16.
 - Capture limits are per server instance.
 - `VisionServiceTest.historyIsBoundedAndInvalidChangesDoNotLeaveEvents` can fail when two records share
   a time; its fix (`62db647`) is not in this branch.
+- Templates enrolled under OpenVINO do not match under the Local provider, and the reverse. Switching provider
+  needs new enrollments.
+- `pip check` in the OpenVINO environment reports that MediaPipe asks for `opencv-contrib-python`. The project
+  keeps `opencv-python-headless` to avoid two OpenCV installs; MediaPipe and the model checks run (2026-12-21).
+- The admin queue's keyboard scroll uses `matches(':focus-visible')`, which Safari before 15.4 rejects with a
+  console error. Left for Phase 4E.
 
 ## Validation
 
-v2 frontend, `claude-feat/signup-consent-v2` at `396ca98` (the last code commit before this record):
+v2, on the integration branch `dojun-feat/signup-consent-v2`. Each run used an export of the commit named:
 
 | Check | Result |
 | --- | --- |
-| `cd frontend && npm test` | Passed: 643 run, 0 failed, including the module boundary check |
-| `cd frontend && npm run build`, `npx tsc --noEmit` | Passed |
-| Backend, AI service and script tests | Recorded by Codex's v2 handoff and by the v2 integration check |
+| `cd frontend && npm test` | Passed (`f235737`, the last code commit): 643 run, 0 failed |
+| `cd frontend && npm run build`, `npx tsc --noEmit`, module boundary check | Passed (`f235737`) |
+| `cd backend && mvn -q test` | Passed (`d134d9c`): 959 run, 0 failed, 10 skipped (8 need PostgreSQL, 1 synthetic video, 1 `CV_TEST_SERVICE_URL`) |
+| AI service tests | Passed (`d134d9c`): 176 run, 2 skipped (symlink privilege, real model) |
+| Script tests | `d134d9c`: 13 passed; 7 known Windows errors (`os.O_DIRECTORY` 6, symlink privilege 1) |
+| `/security-review` against upstream main | No findings (`d134d9c`) |
+| PostgreSQL schema harness, including `SignupConsentPostgresTest` | Not run here: needs Docker (Ubuntu CI) |
+
+The backend, AI service and scripts did not change after `d134d9c`: the later commits touch frontend files only.
 
 v1, before PR #41:
 
@@ -330,8 +342,72 @@ v1, before PR #41:
 
 ## Integration check
 
-This is the v1 record. The v2 check runs on `dojun-feat/signup-consent-v2` after the cross-review and is
-recorded here then.
+### v2 (2026-12-17 to 2026-12-21)
+
+Main checkout, branch `dojun-feat/signup-consent-v2` (from `248ec7b`):
+
+- `d134d9c` merges Claude `5875e66` and Codex `0c472e6`.
+- `d39cf35`, `57799d3` and `f235737` merge Codex's UI fixes `c6185cf`, `97cd534` and `24eb105`.
+
+Database `classroom_4b`, `CV_PROVIDER=local`, `MINOR_FACE_ENABLED` off (the code default) unless a row says
+otherwise, account mail through Brevo. Codex ran the checks with Jun, who handled sign-ins, mailboxes, the webcam and
+the approval decisions. Test addresses, links, passwords, student IDs and photos are not recorded.
+
+Real stack (Local provider, real API, database and mail):
+
+| Flow | Result |
+| --- | --- |
+| Minor signup with manual attendance → student and main guardian verification email → guardian signup permission | Passed. Each request ran once and returned 202 with the "requested" notice; both mails arrived and both links worked. The pending screen kept Verified and Confirmed after a reload, and the mail buttons disappeared. |
+| Pending screen before and after verification, 7 sizes | Passed: no horizontal overflow, nothing clipped or covered. |
+| Main guardian edit: phone only versus email | Passed. Only the email edit warned that verification restarts; nothing was saved. |
+| Approval: Level 1, TEST 4B, email attestation, manual attendance | Passed. Approve stayed off without Level or class; changing Level, class or guardian method cleared the tick; cancelling a rejection sent nothing. One approval request returned 200, the Toast showed and the row left the queue. Student ID issued, one class assigned. |
+| Approval notice to the guardian | Passed. One mail arrived and said face attendance is off. |
+| An older `FACE_LATER` registration with minor face off | Passed in the queue: "Face attendance unavailable" with the guardian's email check. Capture after the student signs in again was not checked. |
+| Teacher account: created, activated through the one-time link, added to TEST 4B | Passed. |
+| Supervised enrollment for a student without consent, as that teacher (table at 1440×1000, list at 390×844) | Passed. "No active consent", Enroll face disabled at 7 sizes, no camera stream, no writes. |
+| Camera permission blocked at signup | Passed at 7 sizes: Retry camera and Use manual attendance; the manual form came back. |
+| Admin queue keyboard and layout (`c6185cf`, `97cd534`) | Passed. Tab and Shift+Tab through the sort buttons at 1440, 1180 and 820 px leave nothing under the sticky actions; each sort header clicked twice (24 clicks). Long emails and requested classes wrap at the phone sizes. |
+
+Real stack with OpenVINO (on `57799d3`; Spring's face calls went to a separate OpenVINO worker, and Local was
+restored afterwards):
+
+| Flow | Result |
+| --- | --- |
+| OpenVINO 2025.4.1 and MediaPipe 0.10.32 in a separate environment | Passed: model checksums, CPU inference; `test_openvino_face.py` (4) and `test_registration_pose.py` (5). `pip check`: see Known limits. |
+| Signup check without `expectedPose` | 400. |
+| Minor signup with minor face off | Manual attendance only; no face consent asked. |
+| Adult signup with Jun's webcam: 7 automatic captures and submit | Passed. 17 photo checks, one signup request, 201. |
+| Admin review and face approval (1036×711) | Passed. 7 photos loaded; Approve stayed off until Jun checked the photos and identity; one request with `photoRevision`, 200. The profile shows face enrollment complete; Level 1 and one class. |
+
+Browser checks with a mocked API (Codex's isolated Chrome running the real frontend code with mocked responses,
+synthetic profiles and a virtual camera; nothing reached the server):
+
+| Flow | Result |
+| --- | --- |
+| The v2 checklist rows A1–A7, B1–B5, C1–C4 and C6 at 1440×1000 and 390×844; layout at the other 5 sizes | Passed. Includes the per-photo 422 retake, 409 re-read, 429 and 503 stopping automatic capture, U1–U3 and the closed face path. C5 needs real mail (see above). |
+| Signup camera on short screens (`24eb105`): the 7 sizes and 6 laptop sizes (1036×711, 1280×700, 1280×820, 1366×768, 1536×730, 1024×600) | Passed: the guide and the sound control stay in the first screen, centred. |
+
+Claude rechecked the merged camera fix at `f235737` in the built-in browser, which has no camera: at 1036×711,
+1280×700 and the 7 sizes the preview stays in the first screen with no horizontal overflow and the guide centred.
+The sound control only shows with a camera, so it was not seen there.
+
+Found and fixed during the v2 check:
+
+- Admin queue: emails and requested classes were cut off, and on tablets the sticky actions covered the Submitted
+  sort button and date (`c6185cf`).
+- Admin queue: Tab could leave a sort button under the sticky actions (`97cd534`).
+- Signup camera: on short laptop screens the bottom of the preview fell below the first screen (`24eb105`).
+
+Not run in v2:
+
+- Real phones and tablets, Safari.
+- OpenVINO kiosk and attendance matching, RTMPose, CARES.
+- The minor face path on a real stack with `MINOR_FACE_ENABLED` on (pending capture after guardian consent).
+- Supervised capture of a consenting student by a teacher.
+- 409, 422, 429 and 503 caused with real data (covered by tests and the mocked checks).
+- The PostgreSQL schema harness and Ubuntu-only scripts.
+
+### v1 (2026-12-14)
 
 Run on 2026-12-14 in the main checkout on `dojun-feat/signup-consent`. The stack ran the code of `7d0fe47`
 (Codex `6ea422e` + Claude `0620a75`); `cddb6fe` adds only the test fix `82fddf8`. Database
