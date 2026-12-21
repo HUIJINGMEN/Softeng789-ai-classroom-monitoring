@@ -9,6 +9,14 @@
 .registration-viewfinder__step { align-self: start; padding-top: 3px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .registration-viewfinder[data-state='accepted'] .registration-viewfinder__icon { color: var(--finder-ok); }
 .registration-viewfinder__stage { position: relative; overflow: hidden; border-top: 1px solid #3a403d; background: #111; isolation: isolate; }
+/* Keep the guide and sound control visible on short laptop screens.
+   The video stays contained and the SVG scales with the preview. */
+@media (min-width: 861px) {
+  .auth-card--face-step .registration-viewfinder__stage {
+    width: 100%;
+    max-height: max(240px, calc(95dvh - 336px));
+  }
+}
 .registration-viewfinder__outline { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .registration-viewfinder__head { animation: registration-head-in .25s ease-out; }
 .registration-viewfinder__shade { fill: #050a0899; }
