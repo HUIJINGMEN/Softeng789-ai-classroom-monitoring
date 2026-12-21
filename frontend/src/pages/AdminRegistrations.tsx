@@ -247,7 +247,17 @@ export default function AdminRegistrations() {
         )}
 
         {(loading || sorted.length > 0) && (
-          <section className="registrations-table-wrap"  tabIndex={0} aria-label="Registration requests table">
+          <section
+            className="registrations-table-wrap"
+            tabIndex={0}
+            aria-label="Registration requests table"
+            onFocus={({ target }) => {
+              // Tab can leave a partially visible header under the sticky actions.
+              if (target.matches('thead button:focus-visible')) {
+                target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+              }
+            }}
+          >
             <table className="table table--compact table--fixed-cols registrations-table">
               <SortableHeader
                 columns={[
