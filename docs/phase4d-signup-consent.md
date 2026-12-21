@@ -326,7 +326,7 @@ v2, on the integration branch `dojun-feat/signup-consent-v2`. Each run used an e
 | `/security-review` against upstream main | No findings (`d134d9c`) |
 | PostgreSQL schema harness, including `SignupConsentPostgresTest` | Not run here: needs Docker (Ubuntu CI) |
 
-The backend, AI service and scripts did not change after `d134d9c`: the later commits touch frontend files only.
+Only frontend files and documentation changed after `d134d9c`. The backend, AI service and scripts are unchanged.
 
 v1, before PR #41:
 
@@ -365,8 +365,9 @@ Real stack (Local provider, real API, database and mail):
 | An older `FACE_LATER` registration with minor face off | Passed in the queue: "Face attendance unavailable" with the guardian's email check. Capture after the student signs in again was not checked. |
 | Teacher account: created, activated through the one-time link, added to TEST 4B | Passed. |
 | Supervised enrollment for a student without consent, as that teacher (table at 1440×1000, list at 390×844) | Passed. "No active consent", Enroll face disabled at 7 sizes, no camera stream, no writes. |
-| Camera permission blocked at signup | Passed at 7 sizes: Retry camera and Use manual attendance; the manual form came back. |
-| Admin queue keyboard and layout (`c6185cf`, `97cd534`) | Passed. Tab and Shift+Tab through the sort buttons at 1440, 1180 and 820 px leave nothing under the sticky actions; each sort header clicked twice (24 clicks). Long emails and requested classes wrap at the phone sizes. |
+| Camera permission blocked at signup | Passed. Retry camera and Use manual attendance appeared at all seven sizes. At 1440×1000 and 390×844, retrying and then choosing manual attendance returned to the signup form. |
+| Admin queue keyboard (`c6185cf`, `97cd534`) | Passed. At widths of 1440, 1180 and 820 px, the focused sort button stayed clear of the sticky actions during Tab and Shift+Tab navigation. Each of the four headers was clicked twice per width, for 24 sort changes in total. |
+| Minor `FACE_LATER` signup with `MINOR_FACE_ENABLED` on (`d134d9c`, 2026-12-17) | Passed up to consent. With `MINOR_FACE_ENABLED` on in Local, a `FACE_LATER` signup returned 201. The camera and capture button were hidden before guardian permission. Jun confirmed student verification and guardian consent. Signing back in as the student and capturing photos after consent was not tested. |
 
 Real stack with OpenVINO (on `57799d3`; Spring's face calls went to a separate OpenVINO worker, and Local was
 restored afterwards):
@@ -385,7 +386,8 @@ synthetic profiles and a virtual camera; nothing reached the server):
 | Flow | Result |
 | --- | --- |
 | The v2 checklist rows A1–A7, B1–B5, C1–C4 and C6 at 1440×1000 and 390×844; layout at the other 5 sizes | Passed. Includes the per-photo 422 retake, 409 re-read, 429 and 503 stopping automatic capture, U1–U3 and the closed face path. C5 needs real mail (see above). |
-| Signup camera on short screens (`24eb105`): the 7 sizes and 6 laptop sizes (1036×711, 1280×700, 1280×820, 1366×768, 1536×730, 1024×600) | Passed: the guide and the sound control stay in the first screen, centred. |
+| Admin queue layout (`c6185cf`, `97cd534`) | Passed. Two synthetic applicants changed order when sorting. At all four phone sizes, a long email address and two requested class codes wrapped without truncation. |
+| Signup camera on short screens (`24eb105`): the 7 sizes and 6 laptop sizes (1036×711, 1280×700, 1280×820, 1366×768, 1536×730, 1024×600) | Passed. At all 13 sizes, the face guide was centred in the preview and the sound button at the bottom right was visible without scrolling. |
 
 Claude rechecked the merged camera fix at `f235737` in the built-in browser, which has no camera: at 1036×711,
 1280×700 and the 7 sizes the preview stays in the first screen with no horizontal overflow and the guide centred.
@@ -402,7 +404,7 @@ Not run in v2:
 
 - Real phones and tablets, Safari.
 - OpenVINO kiosk and attendance matching, RTMPose, CARES.
-- The minor face path on a real stack with `MINOR_FACE_ENABLED` on (pending capture after guardian consent).
+- On a real stack with `MINOR_FACE_ENABLED` on: signing back in as the student and capturing photos after guardian consent.
 - Supervised capture of a consenting student by a teacher.
 - 409, 422, 429 and 503 caused with real data (covered by tests and the mocked checks).
 - The PostgreSQL schema harness and Ubuntu-only scripts.
