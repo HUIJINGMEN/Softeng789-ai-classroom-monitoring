@@ -286,6 +286,100 @@ function cameraHarness() {
   };
 }
 
+const flushCamera = async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); };
+
+// Teacher-supervised enrollment keeps upstream's camera; Phase 4D only adds the readiness check in front of it.
+function enrollmentHarness(profile) {
+  const state = [], effects = [], calls = [], paths = []; let cursor = 0, tree, inner, requests = 0, done = 0;
+  const camera = { videoRef: {}, canvasRef: {}, stream: {}, isStarting: false, error: '',
+    captureFrame: () => 'synthetic-image', stopCamera() { camera.stream = null; }, startCamera() { camera.stream = {}; } };
+  const validation = { checking: false, error: '', rejectedPhoto: '', check: async () => true, clear() {}, cancel() {} };
+  const react = { ...require('react'), useState(initial) { const i = cursor++;
+    if (!(i in state)) state[i] = initial;
+    return [state[i], value => state[i] = typeof value === 'function' ? value(state[i]) : value];
+  }, useRef(initial) { return state[cursor++] ??= { current: initial }; }, useEffect(fn, deps) { const i = cursor++;
+    // Re-run when a dependency changes, like React, so a retry really asks again.
+    if (!(i in effects) || deps.some((value, index) => value !== effects[i][index])) { effects[i] = deps; fn(); } } };
+  const module = { exports: {} };
+  vm.runInNewContext(bundle('features/photo-attendance/EnrollmentCapture.tsx', ['../../hooks/useCameraCapture',
+    '../../hooks/useCaptureValidation', '../../lib/apiClient', './api', 'react/jsx-runtime']), {
+    module, exports: module.exports, require(name) {
+      if (name === 'react') return react;
+      if (name === 'react/jsx-runtime') return require(name);
+      if (name.endsWith('/useCameraCapture')) return { useCameraCapture: () => camera };
+      if (name.endsWith('/useCaptureValidation')) return { useCaptureValidation: (...args) => { paths.push(args); return validation; } };
+      if (name === './api') return { enroll: async (...args) => { calls.push(args); }, getProfile: async () => profile(requests++) };
+      if (name.endsWith('/apiClient')) return { apiMessage: error => error.message };
+      throw new Error(name);
+    }
+  });
+  function nodes(node) { return !node || typeof node !== 'object' ? [] : [node, ...[node.props?.children].flat(Infinity).flatMap(child => nodes(child))]; }
+  const label = node => [node.props.children].flat(Infinity).join('');
+  const all = () => [...nodes(tree), ...nodes(inner)];
+  const render = () => {
+    cursor = 0; tree = module.exports.default({ studentId: 'test-student', name: 'Synthetic', onDone: () => done++, onCancel() {} });
+    // The camera is a child component: render it with the same hook slots, after the outer component, as React would.
+    const camera = nodes(tree).find(node => typeof node.type === 'function');
+    inner = camera ? camera.type(camera.props) : null;
+    return tree;
+  };
+  return { render, calls, paths, requests: () => requests, done: () => done, camera: () => inner !== null,
+    alert: () => all().filter(node => node.props?.role === 'alert').map(label).join(' '),
+    input: () => all().find(node => node.type === 'input'),
+    button: text => all().find(node => node.type === 'button' && label(node) === text) };
+}
+
+test('supervised enrollment opens the upstream camera after the readiness check and still needs teacher confirmation', async () => {
+  const h = enrollmentHarness(() => ({ enabled: true, consentActive: true }));
+  h.render();
+  assert.equal(h.camera(), false, 'the camera waits for a fresh profile');
+  await flushCamera(); h.render();
+  assert.equal(h.camera(), true);
+  assert.deepEqual(h.paths[0], ['/api/vision/students/test-student/capture-check'], 'the teacher check sends no pose or adult flag');
+  const capture = async () => { h.button('Capture pose').props.onClick(); await flushCamera(); h.render(); };
+  for (let i = 0; i < 7; i++) await capture();
+  assert.equal(h.button('Capture pose'), undefined);
+  assert.equal(h.button('Check and save face enrollment').props.disabled, true);
+  h.button('Check and save face enrollment').props.onClick(); await flushCamera();
+  assert.equal(h.calls.length, 0, 'nothing is saved before the teacher confirms');
+  h.input().props.onChange({ target: { checked: true } }); h.render();
+  h.button('Retake 3').props.onClick(); h.render();
+  assert.deepEqual([h.input().props.checked, h.input().props.disabled], [false, true], 'a retake clears and locks the confirmation');
+  assert.equal(h.button('Check and save face enrollment').props.disabled, true);
+  await capture();
+  assert.equal(h.input().props.checked, false, 'the teacher confirms again after the retake');
+  h.input().props.onChange({ target: { checked: true } }); h.render();
+  assert.equal(h.button('Check and save face enrollment').props.disabled, false);
+  h.button('Check and save face enrollment').props.onClick(); await flushCamera();
+  assert.equal(h.calls.length, 1); assert.equal(h.calls[0][0], 'test-student');
+  assert.equal(Array.from(h.calls[0][1]).length, 7); assert.equal(h.done(), 1);
+});
+
+test('supervised enrollment keeps the camera closed when the fresh profile has no active consent', async () => {
+  for (const profile of [{ enabled: true, consentActive: false }, { enabled: false, consentActive: true }, {}]) {
+    const h = enrollmentHarness(() => profile);
+    h.render(); await flushCamera(); h.render();
+    assert.equal(h.camera(), false, JSON.stringify(profile));
+    assert.match(h.alert(), /consent|not available/);
+    assert.ok(h.button('Close enrollment'));
+    assert.equal(h.button('Try again'), undefined, 'a refusal is not a lookup failure');
+  }
+});
+
+test('a failed consent check offers retry and close instead of a camera', async () => {
+  const h = enrollmentHarness(attempt => {
+    if (attempt === 0) throw new Error('Network unavailable.');
+    return { enabled: true, consentActive: true };
+  });
+  h.render(); await flushCamera(); h.render();
+  assert.equal(h.camera(), false, 'a failed lookup never opens the camera');
+  assert.match(h.alert(), /camera stays closed/);
+  assert.ok(h.button('Close enrollment'));
+  h.button('Try again').props.onClick(); h.render(); await flushCamera(); h.render();
+  assert.equal(h.requests(), 2);
+  assert.equal(h.camera(), true, 'a successful retry with active consent opens the camera');
+});
+
 test('camera turns auto off on guidance failure, including after guidance recovers', () => {
   const h = cameraHarness(); h.render(); h.button('Start auto capture').props.onClick();
   assert.match(h.render(), /Pause auto capture/);
@@ -365,6 +459,32 @@ test('a service error stops automatic capture until the user resumes it', async 
   h.button('Resume auto capture').props.onClick();
   assert.doesNotMatch(h.render(), /Resume auto capture/);
   h.autoCapture(); assert.deepEqual(h.requests, ['front', 'front', 'front']);
+});
+
+test('a pending check that lost its permission closes the camera and hands over; busy services only stop auto', async () => {
+  const flush = async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); };
+  for (const httpStatus of [401, 403, 409]) {
+    const h = cameraHarness(); const lost = []; let stopped = 0;
+    h.camera.stopCamera = () => { stopped++; };
+    h.props.validationPath = '/check/student'; h.props.onAccessLost = message => lost.push(message);
+    h.render(); h.button('Capture photo').props.onClick();
+    h.resolve({ status: 'error', httpStatus, message: 'Consent changed.' }); await flush(); h.render();
+    assert.deepEqual(lost, ['Consent changed.'], String(httpStatus));
+    assert.equal(stopped, 1, 'the camera stops at once');
+    assert.equal(h.props.captures.length, 0);
+  }
+  for (const httpStatus of [429, 503]) {
+    const h = cameraHarness(); const lost = [];
+    h.props.validationPath = '/check/student'; h.props.onAccessLost = message => lost.push(message);
+    h.props.visionProvider = 'openvino';
+    h.render(); h.autoCapture(); h.resolve({ status: 'error', httpStatus, message: 'Busy.' }); await flush();
+    assert.match(h.render(), /Resume auto capture/, String(httpStatus));
+    assert.deepEqual(lost, [], 'a busy service is not a lost permission');
+  }
+  // The public signup check has no handover, so a conflict there only stops capture as before.
+  const signup = cameraHarness(); signup.props.visionProvider = 'openvino';
+  signup.render(); signup.autoCapture(); signup.resolve({ status: 'error', httpStatus: 409, message: 'Conflict.' }); await flush();
+  assert.match(signup.render(), /Resume auto capture/);
 });
 
 test('OpenVINO camera and guide failures offer retries without exposing a manual shutter', () => {

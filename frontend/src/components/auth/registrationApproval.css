@@ -1,0 +1,14 @@
+.registration-review-body .field { display: grid; gap: 6px; margin: 0 0 12px; min-width: 0; }
+.registration-review-body .field select { min-height: 40px; max-width: 100%; }
+.registration-review-body .field small { line-height: 1.45; }
+.registration-approval__classes,
+.registration-approval__photos { border: 1px solid var(--border, #b8c4ce); border-radius: 8px; padding: 12px; margin: 0 0 12px; min-width: 0; }
+.registration-approval__classes { max-height: 240px; overflow: auto; }
+.registration-approval__classes label,
+.registration-approval__photos label,
+.registration-approval__confirm { display: flex; align-items: flex-start; gap: 10px; padding: 6px 0; line-height: 1.45; overflow-wrap: anywhere; }
+.registration-approval__classes input,
+.registration-approval__photos input,
+.registration-approval__confirm input { flex: 0 0 auto; margin-top: 3px; }
+.registration-approval__issue { flex: 1 1 100%; font-size: .875rem; overflow-wrap: anywhere; }
+.registration-approval__reload { margin: 0 0 12px; }

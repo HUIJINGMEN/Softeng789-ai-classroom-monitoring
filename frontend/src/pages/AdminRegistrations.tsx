@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { IconUserPlus } from '../components/icons';
 import Modal from '../components/Modal';
 import {
-  AdminGuardianWithdrawal, GuardianReview, useSignupReviews, registrationReadiness, checkingSignup, studentIdLabel,
+  AdminGuardianWithdrawal, GuardianReview, approvalReadiness, faceSetupClosed, faceSetupLabel, faceSetupRank, guardianCheckStatus,
+  pendingFaceSetup, requestedClassesText, studentIdLabel, type RegistrationOptions,
 } from '../features/student-signup';
 import RegistrationReview from '../components/auth/RegistrationReview';
 import Pager from '../components/Pager';
@@ -10,26 +11,28 @@ import PersonAvatar from '../components/PersonAvatar';
 import SearchField from '../components/SearchField';
 import SelectMenu from '../components/SelectMenu';
 import SortableHeader from '../components/SortableHeader';
-import { apiMessage } from '../lib/apiClient';
-import { avatarTone, formatDateTime, statusClass } from '../lib/format';
-import { approveStudent, listPendingStudents, rejectStudent, type PendingStudentApiResponse } from '../lib/studentApi';
+import Toast from '../components/Toast';
+import { apiMessage, request } from '../lib/apiClient';
+import { avatarTone, formatDateTime } from '../lib/format';
+import {
+  approveStudent, listPendingStudents, rejectStudent, type PendingStudentApiResponse, type StudentApprovalRequest,
+} from '../lib/studentApi';
 import { sortRows, usePagination, useSort } from '../lib/table';
+import { useToast } from '../hooks/useToast';
 
 const PAGE_SIZE = 8;
 const ALL_STATES = 'All states';
 const READY = 'Ready to approve';
 const NEEDS_ATTENTION = 'Needs attention';
 
-type RegistrationSortKey = 'student' | 'classes' | 'face' | 'consent' | 'submitted';
+type RegistrationSortKey = 'student' | 'guardian' | 'face' | 'submitted';
 type RegistrationAction = 'approve' | 'reject';
 
 export default function AdminRegistrations() {
   const [guardianStudentId, setGuardianStudentId] = useState<string | null>(null);
   const [pending, setPending] = useState<PendingStudentApiResponse[]>([]);
-  const [signupRevision, setSignupRevision] = useState(0);
-  const signupStatuses = useSignupReviews(pending.map(student => student.id), signupRevision);
-  const isReadyToApprove = useCallback((student: PendingStudentApiResponse) =>
-    registrationReadiness(student, signupStatuses[student.id]).ready, [signupStatuses]);
+  // The queue carries each row's guardian and face summary, so readiness needs no extra request per row.
+  const isReadyToApprove = useCallback((student: PendingStudentApiResponse) => approvalReadiness(student).ready, []);
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState('');
   const [busy, setBusy] = useState<{ id: string; action: RegistrationAction } | null>(null);
@@ -39,51 +42,85 @@ export default function AdminRegistrations() {
   const [query, setQuery] = useState('');
   const [reviewState, setReviewState] = useState(ALL_STATES);
   const [page, setPage] = useState(0);
-  const [expandedClassIds, setExpandedClassIds] = useState<Set<string>>(() => new Set());
+  // The face settings decide whether a waiting face step can still finish; until they load the wording stays neutral.
+  const [faceOptions, setFaceOptions] = useState<RegistrationOptions | null>(null);
+  // A failed rejection belongs to the open dialog of that student, so it is shown there and cleared when it closes.
+  const [rejectError, setRejectError] = useState<{ id: string; message: string } | null>(null);
+  const openReject = (id: string) => { setRejectError(null); setConfirmingId(id); };
+  const closeReject = () => { setRejectError(null); setConfirmingId(null); };
   const { sort, toggle } = useSort<RegistrationSortKey>('submitted', -1);
 
+  // Each queue load gets a number; only the latest may write, so an older response cannot bring back a decided row.
+  const queueRequest = useRef(0);
   const refresh = useCallback(async () => {
+    const request = ++queueRequest.current;
     setLoading(true);
     try {
       const result = await listPendingStudents();
+      if (request !== queueRequest.current) return;
       setPending(result);
-      setSignupRevision(value => value + 1);
       setListError('');
     } catch (error) {
-      setListError(apiMessage(error));
+      if (request === queueRequest.current) setListError(apiMessage(error));
     } finally {
-      setLoading(false);
+      if (request === queueRequest.current) setLoading(false);
     }
   }, []);
+  /** After an approval or rejection, a load that started earlier may still list that student, so it is dropped. */
+  const removeDecided = (id: string) => {
+    queueRequest.current += 1;
+    setLoading(false);
+    setPending((current) => current.filter((student) => student.id !== id));
+  };
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
+  useEffect(() => {
+    let cancelled = false;
+    request<RegistrationOptions>('/api/auth/registration-options')
+      .then(value => { if (!cancelled) setFaceOptions(value); }, () => undefined);
+    return () => { cancelled = true; };
+  }, []);
 
-  const approve = async (id: string) => {
+  // A second click or Enter before the busy state renders must not send a second decision for the same student.
+  const deciding = useRef(new Set<string>());
+  // The review closes and the row leaves the queue, so the decision is confirmed in the page's toast.
+  const { toast, showToast } = useToast();
+  const nameOf = (id: string) => pending.find((student) => student.id === id)?.fullName ?? 'the student';
+  const approve = async (id: string, approval: StudentApprovalRequest) => {
+    if (deciding.current.has(id)) return;
+    deciding.current.add(id);
     setActionError('');
     setBusy({ id, action: 'approve' });
     try {
-      await approveStudent(id, true);
+      await approveStudent(id, approval);
       setReviewing(null);
-      setPending((current) => current.filter((student) => student.id !== id));
+      removeDecided(id);
+      showToast(`Approved ${nameOf(id)}'s registration.`);
     } catch (error) {
       setActionError(apiMessage(error));
     } finally {
+      deciding.current.delete(id);
       setBusy(null);
     }
   };
 
   const reject = async (id: string) => {
+    if (deciding.current.has(id)) return;
+    deciding.current.add(id);
     setActionError('');
+    setRejectError(null);
     setBusy({ id, action: 'reject' });
     try {
       await rejectStudent(id);
-      setPending((current) => current.filter((student) => student.id !== id));
+      removeDecided(id);
       setConfirmingId(null);
+      showToast(`Rejected ${nameOf(id)}'s registration.`);
     } catch (error) {
-      setActionError(apiMessage(error));
+      setRejectError({ id, message: apiMessage(error) });
     } finally {
+      deciding.current.delete(id);
       setBusy(null);
     }
   };
@@ -102,7 +139,7 @@ export default function AdminRegistrations() {
         student.fullName,
         student.studentNumber ?? '',
         student.universityEmail,
-        ...student.requestedClasses
+        requestedClassesText(student.requestedClasses)
       ].some((value) => value.toLowerCase().includes(normalized));
     });
   }, [pending, query, reviewState, isReadyToApprove]);
@@ -111,12 +148,8 @@ export default function AdminRegistrations() {
     () =>
       sortRows(filtered, sort, (student, key) => {
         if (key === 'student') return student.fullName.toLowerCase();
-        if (key === 'classes') return student.requestedClasses.join(' ').toLowerCase();
-        if (key === 'face') {
-          if (student.faceEnrollmentStatus === 'VERIFIED') return 0;
-          return student.faceEnrollmentStatus === 'NOT_ENROLLED' ? 1 : 2;
-        }
-        if (key === 'consent') return student.consentGiven ? 0 : 1;
+        if (key === 'guardian') return guardianCheckStatus(student.guardianCheck).label;
+        if (key === 'face') return faceSetupRank(pendingFaceSetup(student));
         return student.createdAt;
       }),
     [filtered, sort]
@@ -135,7 +168,7 @@ export default function AdminRegistrations() {
             <div>
               <div className="card__title">Approval queue</div>
               <div className="card__sub">
-                Verify enrolment requirements and requested classes before activating an account.
+                Check identity, choose a level and classes, and decide on face photos before activating an account.
               </div>
             </div>
           </div>
@@ -173,7 +206,7 @@ export default function AdminRegistrations() {
               setPage(0);
             }}
             label="Search requests"
-            placeholder="Search name, ID, email or course"
+            placeholder="Search name, ID or email"
           />
           <div className="field">
             <span>Review status</span>
@@ -214,14 +247,23 @@ export default function AdminRegistrations() {
         )}
 
         {(loading || sorted.length > 0) && (
-          <section className="registrations-table-wrap"  tabIndex={0} aria-label="Registration requests table">
+          <section
+            className="registrations-table-wrap"
+            tabIndex={0}
+            aria-label="Registration requests table"
+            onFocus={({ target }) => {
+              // Tab can leave a partially visible header under the sticky actions.
+              if (target.matches('thead button:focus-visible')) {
+                target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+              }
+            }}
+          >
             <table className="table table--compact table--fixed-cols registrations-table">
               <SortableHeader
                 columns={[
-                  { key: 'student', label: 'Student', width: '27%' },
-                  { key: 'classes', label: 'Requested classes', width: '21%' },
-                  { key: 'face', label: 'Face enrolment', width: '14%' },
-                  { key: 'consent', label: 'Consent', width: '11%' },
+                  { key: 'student', label: 'Student', width: '30%' },
+                  { key: 'guardian', label: 'Main guardian', width: '20%' },
+                  { key: 'face', label: 'Face attendance', width: '20%' },
                   { key: 'submitted', label: 'Submitted', priority: true, width: '13%' }
                 ]}
                 sort={sort}
@@ -232,13 +274,11 @@ export default function AdminRegistrations() {
               />
               <tbody>
                 {paged.rows.map((student, index) => {
-                  const signup = signupStatuses[student.id] ?? checkingSignup;
-                  const readiness = registrationReadiness(student, signup);
+                  const guardian = guardianCheckStatus(student.guardianCheck);
+                  const readiness = approvalReadiness(student, faceOptions);
                   const ready = readiness.ready;
-                  const classesExpanded = expandedClassIds.has(student.id);
-                  const visibleClasses = classesExpanded
-                    ? student.requestedClasses
-                    : student.requestedClasses.slice(0, 2);
+                  const faceSetup = pendingFaceSetup(student);
+                  const requested = requestedClassesText(student.requestedClasses);
                   return (
                     <tr
                       key={student.id}
@@ -255,48 +295,20 @@ export default function AdminRegistrations() {
                           <div className="registration-student">
                             <div className="cell-strong">{student.fullName}</div>
                             <div className="cell-sub">Student ID: {studentIdLabel(student.studentNumber)} · {student.universityEmail}</div>
+                            {requested && <div className="cell-sub">{`Requested classes: ${requested}`}</div>}
                             <span className={ready ? 'registration-readiness registration-readiness--ready' : 'registration-readiness registration-readiness--attention'}>
                               <i aria-hidden="true" />
                               <span className="registration-readiness__text">{readiness.label}</span>
                             </span>
-                            {signup.label !== readiness.label && <div className="cell-sub registration-guardian-status">{signup.label}</div>}
                           </div>
                         </div>
                       </td>
-                      <td data-label="Requested classes">
-                        {student.requestedClasses.length > 0 ? (
-                          <div className="registration-class-list">
-                            {visibleClasses.map((className) => <span key={className}>{className}</span>)}
-                            {student.requestedClasses.length > 2 && (
-                              <button
-                                type="button"
-                                className="registration-class-toggle"
-                                aria-expanded={classesExpanded}
-                                onClick={() => {
-                                  setExpandedClassIds((current) => {
-                                    const next = new Set(current);
-                                    if (next.has(student.id)) next.delete(student.id);
-                                    else next.add(student.id);
-                                    return next;
-                                  });
-                                }}
-                              >
-                                {classesExpanded ? 'Show less' : `+${student.requestedClasses.length - 2} more`}
-                              </button>
-                            )}
-                          </div>
-                        ) : (
-                          <span className="cell-sub">No classes requested</span>
-                        )}
+                      <td data-label="Main guardian">
+                        <span className="cell-sub registration-guardian-status">{guardian.label}</span>
                       </td>
-                      <td data-label="Face enrolment">
-                        <span className={statusClass(student.faceEnrollmentStatus)}>
-                          {student.attendanceMode === 'FACE' ? '7 captures submitted' : 'Manual attendance'}
-                        </span>
-                      </td>
-                      <td data-label="Consent">
-                        <span className={`badge ${student.consentGiven ? 'badge--present' : 'badge--absent'}`}>
-                          {student.attendanceMode === 'FACE' ? 'Given' : 'Not required'}
+                      <td data-label="Face attendance">
+                        <span className={faceSetup === 'PHOTOS_PENDING' ? 'badge badge--pending-review' : 'badge badge--neutral'}>
+                          {faceSetupLabel(faceSetup, faceSetupClosed(faceSetup, faceOptions))}
                         </span>
                       </td>
                       <td data-label="Submitted">
@@ -311,7 +323,7 @@ export default function AdminRegistrations() {
                             className="btn btn--quiet btn--sm"
                             aria-label={`Reject ${student.fullName}'s registration`}
                             disabled={busy?.id === student.id}
-                            onClick={() => setConfirmingId(student.id)}
+                            onClick={() => openReject(student.id)}
                           >
                             Reject
                           </button>
@@ -331,7 +343,7 @@ export default function AdminRegistrations() {
                   );
                 })}
                 {loading && pending.length === 0 && (
-                  <tr><td colSpan={6}><output className="empty empty--inline">Loading registrations…</output></td></tr>
+                  <tr><td colSpan={5}><output className="empty empty--inline">Loading registrations…</output></td></tr>
                 )}
               </tbody>
             </table>
@@ -381,13 +393,14 @@ export default function AdminRegistrations() {
 
       <AdminGuardianWithdrawal onRecorded={() => void refresh()} />
 
-      {guardianStudentId && <GuardianReview key={guardianStudentId} studentId={guardianStudentId} onClose={() => { setGuardianStudentId(null); setSignupRevision(value => value + 1); }} />}
-      {reviewing && <RegistrationReview key={reviewing.id} student={reviewing} busy={busy !== null} error={actionError}
-        onClose={() => { setReviewing(null); setActionError(''); }} onApprove={() => void approve(reviewing.id)} />}
+      {guardianStudentId && <GuardianReview key={guardianStudentId} studentId={guardianStudentId} onClose={() => { setGuardianStudentId(null); void refresh(); }} />}
+      {reviewing && <RegistrationReview key={reviewing.id} student={reviewing} faceOptions={faceOptions} busy={busy !== null} error={actionError}
+        onClose={() => { setReviewing(null); setActionError(''); }} onClearError={() => setActionError('')}
+        onApprove={approval => void approve(reviewing.id, approval)} />}
       {confirmingStudent && (
         <Modal
           onClose={() => {
-            if (busy?.id !== confirmingStudent.id) setConfirmingId(null);
+            if (busy?.id !== confirmingStudent.id) closeReject();
           }}
           size="confirm"
           role="alertdialog"
@@ -400,7 +413,7 @@ export default function AdminRegistrations() {
                 type="button"
                 className="btn"
                 disabled={busy?.id === confirmingStudent.id}
-                onClick={() => setConfirmingId(null)}
+                onClick={closeReject}
               >
                 Cancel
               </button>
@@ -414,8 +427,11 @@ export default function AdminRegistrations() {
               </button>
             </>
           }
-        />
+        >
+          {rejectError?.id === confirmingStudent.id && <p className="form-error" role="alert">{rejectError.message}</p>}
+        </Modal>
       )}
+      <Toast message={toast} />
     </div>
   );
 }

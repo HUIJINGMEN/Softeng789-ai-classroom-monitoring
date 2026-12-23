@@ -1,13 +1,11 @@
 package io.github.huijingmen.softeng789.classroommonitoring.service;
 
 import tools.jackson.databind.json.JsonMapper;
-import io.github.huijingmen.softeng789.classroommonitoring.dto.AiFaceEnrollmentResponse;
 import io.github.huijingmen.softeng789.classroommonitoring.dto.FaceEnrollmentCaptureMetadata;
 import io.github.huijingmen.softeng789.classroommonitoring.dto.RegisterStudentRequest;
 import io.github.huijingmen.softeng789.classroommonitoring.entity.Course;
 import io.github.huijingmen.softeng789.classroommonitoring.entity.CourseEnrollment;
 import io.github.huijingmen.softeng789.classroommonitoring.entity.CourseOffering;
-import io.github.huijingmen.softeng789.classroommonitoring.entity.FaceEnrollmentStatus;
 import io.github.huijingmen.softeng789.classroommonitoring.entity.Student;
 import io.github.huijingmen.softeng789.classroommonitoring.entity.StudentLevel;
 import io.github.huijingmen.softeng789.classroommonitoring.entity.Teacher;
@@ -19,25 +17,18 @@ import io.github.huijingmen.softeng789.classroommonitoring.repository.StudentRep
 import io.github.huijingmen.softeng789.classroommonitoring.repository.TeacherRepository;
 import io.github.huijingmen.softeng789.classroommonitoring.auth.accountlinks.AccountLinkRepository;
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import io.github.huijingmen.softeng789.classroommonitoring.studentnumber.StudentNumberService;
 import java.util.Base64;
-import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.stream.Stream;
-import org.junit.jupiter.api.AfterAll;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import io.github.huijingmen.softeng789.classroommonitoring.vision.*;
+import static org.mockito.Mockito.*;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Import;
-import org.springframework.context.annotation.Primary;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.MockMvc;
 import jakarta.servlet.http.Cookie;
@@ -58,10 +49,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "spring.datasource.password=",
         "spring.jpa.hibernate.ddl-auto=create-drop",
         "app.storage.face-enrollment-dir=target/test-student-registration-face-gate",
-        "app.auth.account-email.provider=disabled"
+        "app.auth.account-email.provider=disabled","cv.provider=local",
+        "cv.encryption-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 })
 @ActiveProfiles("postgres")
-@Import(StudentRegistrationFaceGateTest.GatewayConfiguration.class)
+
 @AutoConfigureMockMvc
 class StudentRegistrationFaceGateTest {
     @Autowired MockMvc mvc;
@@ -69,7 +61,6 @@ class StudentRegistrationFaceGateTest {
     private final java.util.Map<String, String> reservedNumbers = new java.util.HashMap<>();
     @Autowired AccountLinkRepository accountLinks;
     @Autowired TeacherRepository teachers;
-    private static final Path STORAGE_ROOT = Path.of("target/test-student-registration-face-gate");
     private static final byte[] SAMPLE_IMAGE = Base64.getDecoder().decode(
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
     private static final List<String> POSES = List.of(
@@ -88,21 +79,32 @@ class StudentRegistrationFaceGateTest {
     @Autowired
     private FaceEnrollmentRepository faceEnrollmentRepository;
     @Autowired
-    private ControllableFaceEnrollmentGateway gateway;
-    @Autowired
     private JsonMapper objectMapper;
 
     private CourseOffering offering;
 
+    @MockitoBean VisionGateway visionGateway;
+    @Autowired RegistrationFaceRepository registrationRows;
+    @Autowired FaceProfileRepository faceProfiles;
+    @Autowired io.github.huijingmen.softeng789.classroommonitoring.auth.accountlinks.SignupConsentRepository signupConsents;
+    @Autowired io.github.huijingmen.softeng789.classroommonitoring.repository.StudentGuardianRepository guardians;
+
     @BeforeEach
     void setUp() throws IOException {
+        registrationRows.deleteAll(); faceProfiles.deleteAll(); signupConsents.deleteAll(); guardians.deleteAll();
         faceEnrollmentRepository.deleteAll();
         courseEnrollmentRepository.deleteAll();
         studentRepository.deleteAll();
         courseOfferingRepository.deleteAll();
         courseRepository.deleteAll();
-        gateway.reset();
-        deleteStorage();
+        when(visionGateway.enabled()).thenReturn(true);
+        var response=objectMapper.createObjectNode().put("qualityPassed",true).put("modelVersion","test-model");
+        var templates=response.putArray("templates");
+        for(int i=0;i<7;i++) { var vector=templates.addArray();for(int j=0;j<128;j++) vector.add(j==0?1.0:0.0); }
+        when(visionGateway.enroll(anyList())).thenAnswer(call -> {
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+            return response;
+        });
 
         Course course = new Course();
         course.setCode("SOFTENG 789");
@@ -116,71 +118,64 @@ class StudentRegistrationFaceGateTest {
         offering = courseOfferingRepository.save(offering);
     }
 
-    @AfterAll
-    static void cleanUpStorage() throws IOException {
-        deleteStorage();
-    }
-
     @Test
     void rejectedFaceVerificationCreatesNoRegistrationRequest() throws Exception {
-        gateway.reject();
+        when(visionGateway.enroll(anyList())).thenReturn(objectMapper.createObjectNode().put("qualityPassed",false));
 
         assertThatThrownBy(() -> authService.registerStudent(
                 request("FACE-REJECTED", "face-rejected@aucklanduni.ac.nz"),
                 captureMetadataJson(),
                 captureImages()))
                 .isInstanceOf(ResponseStatusException.class)
-                .hasMessageContaining("Face verification did not pass");
+                .isInstanceOfSatisfying(ResponseStatusException.class,e -> assertThat(e.getStatusCode().value()).isEqualTo(400));
 
         assertNoRegistrationWasCreated(number("FACE-REJECTED"));
     }
 
     @Test
-    void mismatchedProviderIdentityCreatesNoRegistrationRequest() throws Exception {
-        gateway.returnMismatchedIdentity();
+    void malformedProviderTemplatesCreateNoRegistrationRequest() throws Exception {
+        when(visionGateway.enroll(anyList())).thenReturn(objectMapper.createObjectNode().put("qualityPassed",true).put("modelVersion","invalid"));
 
         assertThatThrownBy(() -> authService.registerStudent(
                 request("FACE-MISMATCH", "face-mismatch@aucklanduni.ac.nz"),
                 captureMetadataJson(),
                 captureImages()))
                 .isInstanceOf(ResponseStatusException.class)
-                .hasMessageContaining("mismatched result");
+                .isInstanceOfSatisfying(ResponseStatusException.class,e -> assertThat(e.getStatusCode().value()).isEqualTo(502));
 
         assertNoRegistrationWasCreated(number("FACE-MISMATCH"));
     }
 
     @Test
     void unavailableProviderCreatesNoRegistrationRequest() throws Exception {
-        gateway.becomeUnavailable();
+        when(visionGateway.enroll(anyList())).thenThrow(new ResponseStatusException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,"Photo service unavailable"));
 
         assertThatThrownBy(() -> authService.registerStudent(
                 request("FACE-UNAVAILABLE", "face-unavailable@aucklanduni.ac.nz"),
                 captureMetadataJson(),
                 captureImages()))
                 .isInstanceOf(ResponseStatusException.class)
-                .hasMessageContaining("temporarily unavailable");
+                .isInstanceOfSatisfying(ResponseStatusException.class,e -> assertThat(e.getStatusCode().value()).isEqualTo(503));
 
         assertNoRegistrationWasCreated(number("FACE-UNAVAILABLE"));
     }
 
     @Test
-    void verifiedFaceCreatesPendingRegistrationWithVerifiedEnrollment() throws Exception {
+    void validPhotosStayPendingWithoutLegacyEnrollmentOrImplicitClasses() throws Exception {
         authService.registerStudent(
                 request("FACE-VERIFIED", "face-verified@aucklanduni.ac.nz"),
                 captureMetadataJson(),
                 captureImages());
 
         Student student = studentRepository.findByUniversityEmailIgnoreCase(number("FACE-VERIFIED")).orElseThrow();
-        assertThat(gateway.transactionObserved()).isFalse();
         assertThat(student.getApprovalStatus()).isEqualTo("PENDING");
-        assertThat(student.getFaceEnrollmentStatus()).isEqualTo(FaceEnrollmentStatus.VERIFIED);
+        assertThat(registrationRows.existsById(student.getId())).isTrue();
         assertThat(courseEnrollmentRepository
                 .findByStudent_IdAndStatus(student.getId(), CourseEnrollment.EnrollmentStatus.PENDING))
                 .isEmpty();
         assertThat(student.getLevel()).isEqualTo(StudentLevel.UNSET);
         assertThat(student.getCourse()).isEmpty();
-        assertThat(faceEnrollmentRepository.findByStudent_Id(student.getId()).orElseThrow().getStatus())
-                .isEqualTo(FaceEnrollmentStatus.VERIFIED);
+        assertThat(faceEnrollmentRepository.findByStudent_Id(student.getId())).isEmpty();
     }
 
     @Test void publicRegistrationWorksWithoutEmailProofOrMailAndCannotSkipApproval() throws Exception {
@@ -206,7 +201,7 @@ class StudentRegistrationFaceGateTest {
         mvc.perform(get("/api/students/" + student.getId()).cookie(new Cookie("classlens-session",
                 session.substring("classlens-session=".length(), session.indexOf(';')))))
                 .andExpect(status().isForbidden());
-        assertThat(student.getFaceEnrollmentStatus()).isEqualTo(FaceEnrollmentStatus.VERIFIED);
+        assertThat(registrationRows.existsById(student.getId())).isTrue();
         assertThat(accountLinks.count()).isEqualTo(mailRequests);
     }
 
@@ -256,21 +251,13 @@ class StudentRegistrationFaceGateTest {
         return new RegisterStudentRequest(email,
                 "Verified Student",
                 "SOFTENG 789",
-                List.of(offering.getId()),
-                "secure-password",
-                true,
-                StudentLevel.LEVEL_4,
-                null,
-                false,
-                null,
-                null,
+                null, "secure-password", true, null, "FACE", true, RegistrationFaceService.NOTICE, null,
                 io.github.huijingmen.softeng789.classroommonitoring.auth.accountlinks.SignupTestProfiles.adult(),
                 true,
-                "registration-guardian-contact-v1");
+                "registration-guardian-contact-v1","terms-v1","privacy-v1");
     }
 
     private void assertNoRegistrationWasCreated(String studentNumber) {
-        assertThat(gateway.transactionObserved()).isFalse();
         assertThat(studentRepository.findByUniversityEmailIgnoreCase(studentNumber)).isEmpty();
         assertThat(courseEnrollmentRepository.count()).isZero();
         assertThat(faceEnrollmentRepository.count()).isZero();
@@ -291,79 +278,4 @@ class StudentRegistrationFaceGateTest {
                 .toList();
     }
 
-    private static void deleteStorage() throws IOException {
-        if (!Files.exists(STORAGE_ROOT)) {
-            return;
-        }
-        try (Stream<Path> paths = Files.walk(STORAGE_ROOT)) {
-            for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) {
-                Files.deleteIfExists(path);
-            }
-        }
-    }
-
-    @TestConfiguration
-    static class GatewayConfiguration {
-        @Bean
-        @Primary
-        ControllableFaceEnrollmentGateway controllableFaceEnrollmentGateway() {
-            return new ControllableFaceEnrollmentGateway();
-        }
-    }
-
-    static class ControllableFaceEnrollmentGateway implements FaceEnrollmentGateway {
-        private final AtomicBoolean transactionObserved = new AtomicBoolean();
-        private ResponseMode mode = ResponseMode.VERIFIED;
-
-        @Override
-        public AiFaceEnrollmentResponse verifyCaptures(String subjectId, List<FaceCapture> captures) {
-            transactionObserved.set(TransactionSynchronizationManager.isActualTransactionActive());
-            if (mode == ResponseMode.MISMATCHED_IDENTITY) {
-                return new AiFaceEnrollmentResponse(
-                        "another-student", true, true, "VERIFIED", "Wrong subject.", "TEST");
-            }
-            if (mode == ResponseMode.UNAVAILABLE) {
-                return new AiFaceEnrollmentResponse(
-                        subjectId, false, false, "UNAVAILABLE",
-                        "Face verification is temporarily unavailable.", "TEST");
-            }
-            boolean accepted = mode == ResponseMode.VERIFIED;
-            return new AiFaceEnrollmentResponse(
-                    subjectId,
-                    accepted,
-                    accepted,
-                    accepted ? "VERIFIED" : "FAILED",
-                    accepted ? "Verified for testing." : "Face verification did not pass.",
-                    "TEST"
-            );
-        }
-
-        void reject() {
-            mode = ResponseMode.REJECTED;
-        }
-
-        void returnMismatchedIdentity() {
-            mode = ResponseMode.MISMATCHED_IDENTITY;
-        }
-
-        void becomeUnavailable() {
-            mode = ResponseMode.UNAVAILABLE;
-        }
-
-        void reset() {
-            mode = ResponseMode.VERIFIED;
-            transactionObserved.set(false);
-        }
-
-        boolean transactionObserved() {
-            return transactionObserved.get();
-        }
-
-        private enum ResponseMode {
-            VERIFIED,
-            REJECTED,
-            MISMATCHED_IDENTITY,
-            UNAVAILABLE
-        }
-    }
 }

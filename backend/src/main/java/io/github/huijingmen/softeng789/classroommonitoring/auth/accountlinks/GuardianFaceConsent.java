@@ -21,6 +21,11 @@ public class GuardianFaceConsent {
         row.guardianRevision=revision; row.noticeVersion=notice;
         row.grantedAt=Instant.now(); row.grantMethod="GUARDIAN_LINK"; return row;
     }
+    public static GuardianFaceConsent signupGrant(UUID student, UUID revision, String notice) {
+        var row=grant(student,revision,notice);
+        row.grantMethod="GUARDIAN_VERIFICATION_LINK";
+        return row;
+    }
     public static GuardianFaceConsent withdrawal(UUID student, UUID revision, String notice, String method, UUID actor) {
         var row=new GuardianFaceConsent(); row.id=UUID.randomUUID(); row.studentId=student;
         row.guardianRevision=revision; row.noticeVersion=notice;

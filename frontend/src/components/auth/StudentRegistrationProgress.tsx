@@ -4,7 +4,7 @@ export const REGISTRATION_STEPS = ['Account', 'About you', 'Parent or guardian',
 
 interface Props {
   readonly currentStep: RegistrationStep;
-  /** Manual attendance (always used under 18) has no face step. */
+  /** Manual attendance has no face step, and nor does a signup under 18: its photos come later, if at all. */
   readonly includeFace?: boolean;
 }
 

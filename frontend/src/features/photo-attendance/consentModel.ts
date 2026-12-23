@@ -102,3 +102,19 @@ export function withdrawnMessage(profile: FaceProfile): string {
     : ' Photos stored on the laboratory server were not deleted; ask the school if you want to request their deletion.';
   return `Manual attendance is active. Face matching has stopped for you.${laboratory}`;
 }
+
+export type EnrollmentReadiness =
+  | { readonly status: 'READY' }
+  | { readonly status: 'BLOCKED'; readonly message: string };
+
+/**
+ * Supervised enrollment opens the camera only on a fresh profile that says face attendance is on and every required
+ * consent is active. The roster row can be older than a withdrawal, so it never opens the camera on its own.
+ */
+export function enrollmentReadiness(profile: Pick<FaceProfile, 'enabled' | 'consentActive'>): EnrollmentReadiness {
+  if (profile.enabled !== true) return { status: 'BLOCKED',
+    message: 'Face attendance is not available right now. Use manual attendance for this student.' };
+  if (profile.consentActive !== true) return { status: 'BLOCKED',
+    message: 'This student has no active face-data consent now, so enrollment cannot start. Refresh the consent status.' };
+  return { status: 'READY' };
+}

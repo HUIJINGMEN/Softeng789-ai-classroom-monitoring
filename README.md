@@ -27,12 +27,15 @@ before starting this backend version. See the [2A implementation guide](docs/pha
 and [한국어 실행·테스트 가이드](docs/phase2a-student-checkin.ko.md). Face matches do not automatically record attendance.
 
 Student self-registration collects account details and at least one complete parent/guardian phone
-and email pair, followed by seven-photo AI face registration and administrator review. An adult who cannot or does not want
-to use face photos can choose **Use manual attendance** instead; no photos or face consent are then sent. The
-registration page has no level or course selector: new students start with level **Not set** and
-no class enrolments; administrators assign these later. Two unchecked policy acknowledgements link
-to the face-processing and contact-information details. The existing adult-only face-registration
-restriction remains. Registration photos expire after seven days and are erased after a decision;
+and email pair, and the student accepts the terms and privacy notice. An adult chooses seven-photo AI
+face registration or **Use manual attendance**; manual attendance sends no photos or face consent. A student
+under 18 starts with manual attendance. Only where `MINOR_FACE_ENABLED` is on (it is off by default), face
+registration is configured and the provider is not OpenVINO may a minor choose face attendance instead: they
+consent at signup and take the photos while the registration is pending, after the main guardian's signup
+permission and separate face-data consent. The registration page has no level or course selector: the
+administrator sets the level, classes, guardian check and photo decision in one approval. See the
+[Phase 4D guide](docs/phase4d-signup-consent.md) ([한국어](docs/phase4d-signup-consent.ko.md)).
+Registration photos expire after seven days and are erased after a decision;
 only approved encrypted profiles become available for photo attendance. Flyway V11 adds parent
 contacts and versioned contact-policy acceptance; historical levels and course assignments are preserved.
 
@@ -42,7 +45,9 @@ taken automatically as each pose is held, correctable rejections retry on their 
 with the submit action replaces the camera after the seventh photo. If the final check rejects one photo,
 only that photo needs retaking. Photos are kept in the page while the student returns to an earlier step, and
 discarded when face consent is unticked, manual attendance is chosen or the page is left. With the other providers, choose **Start auto capture** and hold each aligned
-pose for one second; manual capture and per-photo retakes remain available. Local pose guidance reuses the same-origin MediaPipe
+pose for one second; manual capture and per-photo retakes remain available. Pending capture uses the same
+camera. Teacher-supervised enrollment keeps its own camera and opens it only after a fresh check that face
+attendance is on and the student's consent is active. Local pose guidance reuses the same-origin MediaPipe
 assets prepared by `npm --prefix frontend run setup:webcam`; unavailable assets fall back to manual
 capture. Guidance is approximate and does not establish liveness or replace server quality/identity checks.
 

@@ -44,10 +44,21 @@ public class CaptureCheckController {
         if (!vision.profile(id).consentActive()) throw new ResponseStatusException(FORBIDDEN, "Active student consent is required.");
         return check(image, request, null);
     }
+    @PostMapping(path = "/api/auth/students/{id}/registration-capture-check", consumes = "multipart/form-data")
+    public VisionGateway.CaptureCheck pending(@PathVariable UUID id, @RequestPart MultipartFile image,
+            @RequestParam(required = false) String expectedPose,
+            @RequestHeader(value = "Authorization", required = false) String token, HttpServletRequest request) {
+        auth.requireStudentSelf(token, id);
+        limiter.acquirePending(id, request.getRemoteAddr());
+        return registration.withCapturePermission(id, () -> check(image, registration.capturePose(expectedPose)));
+    }
     private VisionGateway.CaptureCheck check(MultipartFile image, HttpServletRequest request, String pose) {
-        gateway.requireEnabled();
-        // Do not trust caller-provided forwarding headers as a rate-limit identity.
+        // Use the peer address, never caller-provided forwarding headers.
         limiter.acquire(request.getRemoteAddr());
+        return check(image, pose);
+    }
+    private VisionGateway.CaptureCheck check(MultipartFile image, String pose) {
+        gateway.requireEnabled();
         if (image.isEmpty() || image.getSize() > 7L * 1024 * 1024)
             throw new ResponseStatusException(PAYLOAD_TOO_LARGE, "Use a non-empty JPEG or PNG smaller than 7 MB.");
         return VisionGateway.captureResult(vision.infer(() -> {

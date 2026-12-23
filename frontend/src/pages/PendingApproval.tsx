@@ -1,5 +1,5 @@
-import { SelfProfileEditor } from '../features/student-signup';
-import PendingRegistrationAttendance from '../components/auth/PendingRegistrationAttendance';
+import { useState } from 'react';
+import { PendingRegistration, SelfProfileEditor, type ProfileSaveChange } from '../features/student-signup';
 import { useTheme } from '../hooks/useTheme';
 import ThemeToggleButton from '../components/ThemeToggleButton';
 import BrandMark, { BRAND_NAME } from '../components/BrandMark';
@@ -17,6 +17,15 @@ export default function PendingApproval({ user, status, onLogout }: Props) {
   const tone = avatarTone(user.id, 0);
   const firstName = user.name.split(' ')[0] || user.name;
   const rejected = status === 'REJECTED';
+  // A profile save can change the registration (contract 10) and the registration panel can change what the profile
+  // warns about, so either one asks both to read the status again.
+  const [statusKey, setStatusKey] = useState(0);
+  const [guardianChangeKey, setGuardianChangeKey] = useState(0);
+  const refreshStatus = () => setStatusKey(key => key + 1);
+  const profileSaved = ({ mainGuardianChanged }: ProfileSaveChange) => {
+    if (mainGuardianChanged) setGuardianChangeKey(key => key + 1);
+    refreshStatus();
+  };
 
   return (
     <div className="student-portal">
@@ -65,14 +74,18 @@ export default function PendingApproval({ user, status, onLogout }: Props) {
                 <span className="badge badge--pending-review">Awaiting approval</span>
                 <div className="card__title pending-approval__title">Registration submitted</div>
                 <p className="card__sub pending-approval__body">
-                  Thanks, {firstName}. Your account and the classes you selected are waiting for an
-                  Admin to review. You'll be able to see your attendance, progress and reports here
+                  Thanks, {firstName}. Your account is waiting for an Admin to review. The school
+                  sets your level and classes when it approves you. You'll be able to see your attendance, progress and reports here
                   as soon as it's approved — check back later, or ask your teacher if it's taking a
                   while.
                 </p>
               </>
             )}
-            {!rejected && <><SelfProfileEditor pending /><PendingRegistrationAttendance studentId={user.id} /></>}
+            {!rejected && <>
+              <SelfProfileEditor pending statusKey={statusKey} onSaved={profileSaved} />
+              <PendingRegistration studentId={user.id} statusKey={statusKey} onChanged={refreshStatus}
+                guardianChangeKey={guardianChangeKey} />
+            </>}
           </section>
         </div>
       </div>

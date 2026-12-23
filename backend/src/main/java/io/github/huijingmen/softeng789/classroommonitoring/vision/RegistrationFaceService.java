@@ -11,6 +11,9 @@ import jakarta.persistence.LockModeType;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
+import java.util.function.Supplier;
+import io.github.huijingmen.softeng789.classroommonitoring.auth.accountlinks.*;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -37,9 +40,14 @@ public class RegistrationFaceService {
     private final EntityManager em;
     private final VisionProviderPolicy provider;
 
+    private final GuardianFacePolicy facePolicy;
+    private final SignupConsentPolicy signup;
+    private final TransactionTemplate tx;
     public RegistrationFaceService(RegistrationFaceRepository rows, FaceProfileRepository profiles,
             VisionService vision, VisionGateway gateway, VisionCrypto crypto, FaceCaptureMetadataCodec metadata,
-            ImageUploadService images, ObjectMapper json, EntityManager em, VisionProviderPolicy provider) {
+            ImageUploadService images, ObjectMapper json, EntityManager em, VisionProviderPolicy provider,
+            GuardianFacePolicy facePolicy, SignupConsentPolicy signup, TransactionTemplate tx) {
+        this.facePolicy=facePolicy; this.signup=signup; this.tx=tx;
         this.rows = rows; this.profiles = profiles; this.vision = vision; this.gateway = gateway;
         this.crypto = crypto; this.metadata = metadata; this.images = images; this.json = json; this.em = em;
         this.provider = provider;
@@ -61,22 +69,35 @@ public class RegistrationFaceService {
     }
 
     public record Prepared(String mode, String payload, Instant submittedAt) {}
-    public record Summary(String attendanceMode, String faceReviewState) {}
-    public record Review(String attendanceMode, String state, Instant expiresAt, List<String> photos) {}
+    public record Summary(String attendanceMode, String faceReviewState, boolean captureAllowed, String faceSetup) {}
+    public record Review(String attendanceMode, String state, Instant expiresAt, List<String> photos, String photoRevision) {}
 
     /** No account/class writes or DB transaction during image validation and inference. */
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
-    public Prepared prepare(RegisterStudentRequest request, String captureMetadata, List<MultipartFile> captures) {
+    public Prepared prepare(RegisterStudentRequest request, String captureMetadata, List<MultipartFile> captures,
+            boolean minor) {
         String mode = request.attendanceMode();
-        if (!Set.of("MANUAL", "FACE").contains(mode)) throw new ResponseStatusException(BAD_REQUEST, "Choose manual or face attendance.");
         if ("MANUAL".equals(mode)) {
             if (request.consentGiven() || captures != null && !captures.isEmpty())
                 throw new ResponseStatusException(BAD_REQUEST, "Manual attendance does not accept face photos or biometric consent.");
-            return new Prepared(mode, null, Instant.now());
+            return new Prepared(mode,null,Instant.now());
         }
+        if (minor) {
+            if (!"FACE_LATER".equals(mode) || !facePolicy.minorsEnabled() || !gateway.enabled()
+                    || !request.consentGiven()
+                    || !Boolean.FALSE.equals(request.adultConfirmed()) || !facePolicy.minorNotice().equals(request.noticeVersion())
+                    || captures!=null && !captures.isEmpty())
+                throw new ResponseStatusException(BAD_REQUEST,"Check the current minor face notice and consent. Do not submit photos at signup.");
+            return new Prepared(mode,null,Instant.now());
+        }
+        if (!"FACE".equals(mode) || !request.consentGiven() || !Boolean.TRUE.equals(request.adultConfirmed())
+                || !notice().equals(request.noticeVersion()))
+            throw new ResponseStatusException(BAD_REQUEST,"Read the current registration notice and confirm adult consent.");
         gateway.requireEnabled();
-        if (!request.consentGiven() || !Boolean.TRUE.equals(request.adultConfirmed()) || !notice().equals(request.noticeVersion()))
-            throw new ResponseStatusException(BAD_REQUEST, "Read the registration notice and confirm adult volunteer consent, or choose manual attendance.");
+        return preparePhotos(captureMetadata,captures);
+    }
+
+    private Prepared preparePhotos(String captureMetadata,List<MultipartFile> captures) {
         if (captures == null || captures.size() != 7 || captures.stream().mapToLong(MultipartFile::getSize).sum() > 7 * 1024 * 1024)
             throw new ResponseStatusException(BAD_REQUEST, "Seven webcam captures totaling at most 7 MB are required.");
         var entries = metadata.parseRequired(captureMetadata);
@@ -86,12 +107,14 @@ public class RegistrationFaceService {
         List<byte[]> normalized = captures.stream().map(images::normaliseToJpeg).toList();
         vision.checkImages(normalized);
         JsonNode result = vision.infer(() -> usesVisualApi() ? gateway.enrollRegistration(normalized) : gateway.enroll(normalized));
+        if (result!=null && result.path("qualityPassed").isBoolean() && !result.path("qualityPassed").asBoolean())
+            throw new ResponseStatusException(BAD_REQUEST,"Photo quality check failed. Retake the seven photos.");
         vision.validateEnrollment(result);
         var payload = json.createObjectNode();
         payload.set("enrollment", result);
         var photos = payload.putArray("photos");
         normalized.forEach(b -> photos.add("data:image/jpeg;base64," + Base64.getEncoder().encodeToString(b)));
-        return new Prepared(mode, payload.toString(), Instant.now());
+        return new Prepared("FACE", payload.toString(), Instant.now());
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
@@ -115,8 +138,74 @@ public class RegistrationFaceService {
 
     @Transactional(readOnly = true)
     public Summary summary(UUID id) {
-        return rows.findById(id).map(r -> new Summary(r.attendanceMode, effectiveState(r)))
-                .orElse(new Summary("MANUAL", "NOT_REQUESTED"));
+        var r=rows.findById(id).orElse(null);
+        if(r==null) return new Summary("MANUAL","NOT_REQUESTED",false,"NONE");
+        boolean allowed=captureAllowed(id,r);
+        String state=effectiveState(r);
+        String setup=switch(r.attendanceMode) {
+            case "MANUAL" -> "NONE";
+            case "FACE_LATER" -> allowed?"READY_TO_CAPTURE":"AWAITING_GUARDIAN";
+            case "FACE" -> "EXPIRED".equals(state) ? "PHOTOS_EXPIRED" : "PENDING".equals(state) ? "PHOTOS_PENDING" : "NONE";
+            default -> "NONE"; // Invalid mode remains visible in attendanceMode and cannot be approved.
+        };
+        return new Summary(r.attendanceMode,state,allowed,setup);
+    }
+
+    private boolean captureAllowed(UUID id,RegistrationFace r) {
+        if (r==null || !gateway.enabled()) return false;
+        var student=em.find(Student.class,id);
+        if (student==null || !"ACTIVE".equals(student.getStatus()) || !"PENDING".equals(student.getApprovalStatus())) return false;
+        if (usesVisualApi() && student.getDateOfBirth()==null) return false;
+        if (!facePolicy.minor(id))
+            return "FACE".equals(r.attendanceMode) && "EXPIRED".equals(effectiveState(r));
+        return ("FACE_LATER".equals(r.attendanceMode) || "FACE".equals(r.attendanceMode)
+                && facePolicy.minorNotice().equals(r.noticeVersion)
+                && Set.of("PENDING","EXPIRED").contains(effectiveState(r))) && signup.captureConsented(id);
+    }
+    private record Binding(long revision,UUID guardianRevision,String withdrawalState,boolean minor) {}
+    private Binding captureBinding(UUID id) {
+        lockStudent(id);
+        var r=rows.findById(id).orElse(null); if(r!=null) em.refresh(r);
+        if(!captureAllowed(id,r)) throw new ResponseStatusException(CONFLICT,"Current student and guardian consent is required before capture.");
+        var guardian=facePolicy.mainGuardian(id);
+        if (guardian!=null) em.refresh(guardian);
+        UUID revision=guardian==null ? null : guardian.getRevision();
+        return new Binding(r.version,revision,facePolicy.binding(id,revision),facePolicy.minor(id));
+    }
+    /** Inference runs without a DB transaction; publication rechecks the locked consent snapshot. */
+    @Transactional(propagation=Propagation.NOT_SUPPORTED)
+    public <T> T withCapturePermission(UUID id,Supplier<T> action) {
+        Binding binding=tx.execute(s -> captureBinding(id));
+        T result=action.get();
+        tx.executeWithoutResult(s -> {
+            if(!binding.equals(captureBinding(id))) throw new ResponseStatusException(CONFLICT,"Consent or registration changed during capture.");
+        });
+        return result;
+    }
+    @Transactional(propagation=Propagation.NOT_SUPPORTED)
+    public Summary submitCaptures(UUID id,Boolean consentGiven,String noticeVersion,Boolean adultConfirmed,
+            String captureMetadata,List<MultipartFile> captures) {
+        Binding binding=tx.execute(s -> captureBinding(id));
+        if (!Boolean.TRUE.equals(consentGiven) || binding.minor()==Boolean.TRUE.equals(adultConfirmed)
+                || !(binding.minor()?facePolicy.minorNotice():notice()).equals(noticeVersion))
+            throw new ResponseStatusException(BAD_REQUEST,"Confirm consent under the current face notice before submitting captures.");
+        gateway.requireEnabled();
+        // Preserve the gateway's per-photo rejection so the student can retake just that pose.
+        Prepared prepared=preparePhotos(captureMetadata,captures);
+        return tx.execute(s -> {
+            if(!binding.equals(captureBinding(id))) throw new ResponseStatusException(CONFLICT,"Consent or registration changed during capture.");
+            var r=rows.findById(id).orElseThrow();
+            // Replacing still-current photos must not restart their retention window.
+            boolean retainExpiry="FACE".equals(r.attendanceMode) && "PENDING".equals(effectiveState(r))
+                    && r.encryptedPayload!=null;
+            r.attendanceMode="FACE"; r.noticeVersion=noticeVersion; r.state="PENDING";
+            r.submittedAt=prepared.submittedAt();
+            if(!retainExpiry) r.expiresAt=r.submittedAt.plus(7,ChronoUnit.DAYS);
+            r.encryptedPayload=crypto.encrypt("registration:"+id,prepared.payload());
+            r.reviewedAt=null; r.reviewedBy=null; rows.saveAndFlush(r);
+            em.find(Student.class,id).setConsentGiven(true);
+            return summary(id);
+        });
     }
 
     @Transactional(readOnly = true)
@@ -125,33 +214,45 @@ public class RegistrationFaceService {
         if (student == null || !"PENDING".equals(student.getApprovalStatus()))
             throw new ResponseStatusException(NOT_FOUND, "Pending registration not found.");
         RegistrationFace row = rows.findById(id).orElse(null);
-        if (row == null) return new Review("MANUAL", "NOT_REQUESTED", null, List.of());
+        if (row == null) return new Review("MANUAL", "NOT_REQUESTED", null, List.of(), null);
         List<String> photos = new ArrayList<>();
-        if ("FACE".equals(row.attendanceMode) && "PENDING".equals(effectiveState(row)))
+        if ("FACE".equals(row.attendanceMode) && "PENDING".equals(effectiveState(row)) && row.encryptedPayload != null)
             payload(row).path("photos").forEach(n -> photos.add(n.asText()));
-        return new Review(row.attendanceMode, effectiveState(row), row.expiresAt, photos);
+        return new Review(row.attendanceMode, effectiveState(row), row.expiresAt, photos, photos.isEmpty() ? null : row.version.toString());
     }
 
     /** Called inside the account decision transaction; the same lock serializes expiry and rejection. */
     @Transactional(propagation = Propagation.MANDATORY)
     public Student lockStudent(UUID id) {
-        Student student = em.find(Student.class, id, LockModeType.PESSIMISTIC_WRITE);
+        Student student = em.find(Student.class, id);
         if (student == null) throw new ResponseStatusException(NOT_FOUND, "Student not found.");
-        em.refresh(student);
+        em.refresh(student,LockModeType.PESSIMISTIC_WRITE);
         return student;
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
-    public void approve(UUID id, UUID admin, boolean identityConfirmed) {
-        RegistrationFace row = rows.findById(id).orElse(null);
-        if (row == null) return; // Existing registrations retain their existing approval contract.
-        if (admin == null || !identityConfirmed)
-            throw new ResponseStatusException(BAD_REQUEST, "An administrator must confirm the student's identity before approval.");
-        if ("FACE".equals(row.attendanceMode)) {
+    public void approveReviewed(UUID id,UUID admin,boolean facePhotosApproved,String photoRevision) {
+        var row=rows.findById(id).orElse(null);
+        if (row!=null) em.refresh(row);
+        if (!facePhotosApproved) {
+            vision.withdrawFace(id,"ADMIN_MANUAL_APPROVAL",admin);
+            if (row==null) return;
+        } else {
+            if (row==null || !row.version.toString().equals(photoRevision))
+                throw new ResponseStatusException(CONFLICT,"The face photos changed after they were loaded. Reload and review them again.");
+            if (!"FACE".equals(row.attendanceMode) || !"PENDING".equals(effectiveState(row)) || row.encryptedPayload==null)
+                throw new ResponseStatusException(CONFLICT,"Seven current pending photos are required for face approval.");
+            if (usesVisualApi() && em.find(Student.class,id).getDateOfBirth()==null)
+                throw new ResponseStatusException(CONFLICT,"Verify the student's date of birth before face approval.");
+            if (facePolicy.minor(id) && !signup.captureConsented(id))
+                throw new ResponseStatusException(CONFLICT,"Current student and guardian face consents are required.");
             gateway.requireEnabled();
-            if (!"PENDING".equals(effectiveState(row))) throw new ResponseStatusException(CONFLICT,
-                    "Registration photos expired. The student can switch to manual attendance, then enroll later.");
-            JsonNode result = payload(row).path("enrollment");
+            var stored=payload(row);
+            if (!stored.path("photos").isArray() || stored.path("photos").size()!=7)
+                throw new ResponseStatusException(CONFLICT,"Seven current pending photos are required for face approval.");
+            JsonNode result = stored.path("enrollment");
+            if (!facePolicy.eligible(id,row.noticeVersion,result.path("modelVersion").asText()))
+                throw new ResponseStatusException(CONFLICT,"The current face notices are required before approval.");
             vision.validateEnrollment(result);
             FaceProfile profile = profiles.findById(id).orElseGet(FaceProfile::new);
             profile.studentId = id; profile.revision = UUID.randomUUID();
@@ -168,6 +269,11 @@ public class RegistrationFaceService {
     @Transactional(propagation = Propagation.MANDATORY)
     public void reject(UUID id) {
         rows.findById(id).ifPresent(row -> { row.encryptedPayload = null; row.state = "REJECTED"; row.reviewedAt = Instant.now(); rows.save(row); });
+    }
+
+    @Transactional(propagation=Propagation.MANDATORY)
+    public void guardianChanged(UUID id) {
+        vision.withdrawFace(id,"GUARDIAN_CHANGED",null);
     }
 
     @Transactional

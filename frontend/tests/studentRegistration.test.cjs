@@ -18,8 +18,10 @@ const model = load('components/auth/studentRegistrationModel.ts');
 const mainGuardian = {id:'g1',name:' Pat Parent ',relationship:'Mother',email:'parent@example.test',phone:'+64 21 123 4567'};
 const profile = (dateOfBirth, guardians = [mainGuardian]) =>
   ({dateOfBirth,schoolName:' Auckland Grammar ',phone:'',contactEmail:'',address:'',guardians});
+const OPTIONS = {faceEnabled:true,noticeVersion:'face-notice-v3',termsVersion:'terms-v1',privacyVersion:'privacy-v1',
+  minorFaceEnabled:false,minorNoticeVersion:'minor-face-local-v1'};
 const input = (dateOfBirth, overrides = {}) => ({email:' sam@example.test ',fullName:' Sam Student ',password:'pw',
-  profile:profile(dateOfBirth),faceConsent:true,noticeVersion:'face-notice-v3',contactPolicyAccepted:true,
+  profile:profile(dateOfBirth),faceConsent:true,options:OPTIONS,contactPolicyAccepted:true,
   emailProof:'proof',today:'2026-12-08',...overrides});
 
 test('the registration payload sends the profile and guardians under the guardian contact policy, never a Student ID', () => {
@@ -30,16 +32,19 @@ test('the registration payload sends the profile and guardians under the guardia
   assert.equal(payload.consentGiven, true);
   assert.equal(payload.adultConfirmed, true);
   assert.equal(payload.noticeVersion, 'face-notice-v3');
+  assert.equal(payload.termsVersion, 'terms-v1');
+  assert.equal(payload.privacyVersion, 'privacy-v1');
   assert.equal(payload.contactPolicyVersion, 'registration-guardian-contact-v1');
   assert.equal(model.CONTACT_POLICY_VERSION, 'registration-guardian-contact-v1');
   assert.deepEqual(payload.profile, {dateOfBirth:'2000-01-01',schoolName:'Auckland Grammar',address:null,phone:null,
     contactEmail:null,guardians:[{name:'Pat Parent',relationship:'Mother',email:'parent@example.test',phone:'+64 21 123 4567'}]});
-  for (const removed of ['studentNumber','studentNumberReservation','parentContacts']) assert.equal(removed in payload, false);
+  for (const removed of ['studentNumber','studentNumberReservation','parentContacts','level','classOfferingIds'])
+    assert.equal(removed in payload, false);
   assert.equal(model.STUDENT_NUMBER_PATTERN, undefined);
   assert.equal(model.parentContactIssue, undefined);
 });
 
-test('students under 18 on the Auckland signup date submit manual attendance with no face consent or notice', () => {
+test('with the minor flag off, students under 18 on the Auckland date submit manual attendance with no consent', () => {
   const minor = model.studentRegistrationPayload(input('2010-01-01'));
   assert.equal(minor.attendanceMode, 'MANUAL');
   assert.equal(minor.consentGiven, false);
@@ -48,6 +53,39 @@ test('students under 18 on the Auckland signup date submit manual attendance wit
   assert.equal(model.studentRegistrationPayload(input('2008-12-08')).attendanceMode, 'FACE');
   assert.equal(model.studentRegistrationPayload(input('2008-12-09')).attendanceMode, 'MANUAL');
   assert.equal(model.studentRegistrationPayload(input('2000-01-01', {faceConsent:false})).consentGiven, false);
+});
+
+test('with the minor flag on, a minor defaults to manual and may choose FACE_LATER under the minor notice', () => {
+  const options = {...OPTIONS, minorFaceEnabled:true};
+  assert.equal(model.studentRegistrationPayload(input('2010-01-01', {options})).attendanceMode, 'MANUAL');
+  const minor = model.studentRegistrationPayload(input('2010-01-01', {options, attendance:'FACE_LATER'}));
+  assert.deepEqual([minor.attendanceMode, minor.consentGiven, minor.adultConfirmed, minor.noticeVersion],
+    ['FACE_LATER', true, false, 'minor-face-local-v1']);
+  // A student under 18 never sends the adult path, whatever was chosen before the date of birth changed.
+  assert.equal(model.studentRegistrationPayload(input('2010-01-01', {options, attendance:'FACE'})).attendanceMode, 'MANUAL');
+  assert.deepEqual([...model.studentAttendanceModes({profile:profile('2010-01-01'),options,today:'2026-12-08'})],
+    ['MANUAL','FACE_LATER']);
+});
+
+test('every adult signup may choose manual attendance, which sends no face consent (S1)', () => {
+  const manual = model.studentRegistrationPayload(input('2000-01-01', {attendance:'MANUAL'}));
+  assert.deepEqual([manual.attendanceMode, manual.consentGiven, manual.adultConfirmed, 'noticeVersion' in manual],
+    ['MANUAL', false, false, false]);
+  assert.deepEqual([...model.studentAttendanceModes({profile:profile('2000-01-01'),options:OPTIONS,today:'2026-12-08'})],
+    ['FACE','MANUAL']);
+  // An adult cannot send FACE_LATER: an unknown choice falls back to the default.
+  assert.equal(model.studentRegistrationPayload(input('2000-01-01', {attendance:'FACE_LATER'})).attendanceMode, 'FACE');
+});
+
+test('the minor face path needs the flag, face registration and a provider other than OpenVINO (S4)', () => {
+  const modes = options => [...model.studentAttendanceModes({profile:profile('2010-01-01'),options,today:'2026-12-08'})];
+  const on = {...OPTIONS, minorFaceEnabled:true};
+  assert.deepEqual(modes(on), ['MANUAL','FACE_LATER']);
+  assert.deepEqual(modes({...on, provider:'openvino'}), ['MANUAL']);
+  assert.deepEqual(modes({...on, faceEnabled:false}), ['MANUAL']);
+  assert.deepEqual(modes({...on, minorFaceEnabled:undefined}), ['MANUAL']);
+  assert.equal(model.studentRegistrationPayload(input('2010-01-01', {options:{...on, provider:'openvino'}, attendance:'FACE_LATER'}))
+    .attendanceMode, 'MANUAL');
 });
 
 test('inline guardian errors mark only the invalid control, including a guardian email that repeats the student’s', () => {
@@ -69,42 +107,62 @@ test('inline guardian errors mark only the invalid control, including a guardian
     .filter(node => node.props?.error).length, 0, 'errors wait for a submit attempt');
 });
 
-function renderForm(minor, manualAttendance = false) {
+function renderForm(minor, attendance = minor ? 'MANUAL' : 'FACE', options = OPTIONS) {
   const Form = load('components/auth/RegisterForm.tsx').default;
+  const attendanceModes = model.studentAttendanceModes({profile:profile(minor ? '2010-01-01' : '2000-01-01'),options,
+    today:'2026-12-08'});
   return renderToStaticMarkup(React.createElement(Form, {role:'student',fullName:'',email:'',password:'',confirmPassword:'',
-    faceEnabled:true,minor,manualAttendance,profile:profile(''),faceConsent:false,contactPolicyAccepted:false,busy:false}));
+    options,attendanceModes,attendance,minor,profile:profile(''),faceConsent:false,
+    contactPolicyAccepted:false,termsAccepted:false,busy:false}));
 }
 
-test('adult registration has About you and guardian steps, both policies and the face step, but no Student ID', () => {
+test('adult registration has About you and guardian steps, all three agreements and the face step, but no Student ID', () => {
   const html = renderForm(false);
   const text = visibleText(html);
   for (const expected of ['About you','Date of birth','School (optional)','Other contact email (optional)','Address (optional)',
-    'Main guardian','Relationship to you','Use manual attendance','Add guardian','face recognition policy','contact information policy',
-    'Continue to face photos','Step 1 of 4','Face photos']) assert.ok(text.includes(expected), expected);
-  for (const removed of ['Student ID','Assigned by the school','Attendance method','Add courses','18 or older'])
+    'Main guardian','Relationship to you','Use manual attendance','Add guardian','face recognition policy',
+    'contact information policy','Terms of Use and the Privacy Statement','Continue to face photos','Step 1 of 4','Face photos'])
+    assert.ok(text.includes(expected), expected);
+  for (const removed of ['Student ID','Assigned by the school','Attendance method','Add courses','18 or older','ask the school'])
     assert.ok(!text.includes(removed), removed);
+  assert.ok(text.includes('Prefer not to use face photos?'), 'manual attendance is one link away (S1)');
   assert.ok(!html.includes('<select'));
   assert.ok(html.indexOf('Date of birth') < html.indexOf('School (optional)'), 'date of birth comes first');
-  assert.equal((html.match(/type="checkbox"/g)||[]).length, 2);
-  assert.equal((html.match(/aria-haspopup="dialog"/g)||[]).length, 2);
+  assert.equal((html.match(/type="checkbox"/g)||[]).length, 3);
+  assert.equal((html.match(/aria-haspopup="dialog"/g)||[]).length, 4);
   assert.ok(!html.includes('laboratory staff must handle')); // Detailed policy is disclosed on demand.
 });
 
-test('a student under 18 sees three steps, only the contact policy and submits without the camera', () => {
+test('with the minor flag off, a student under 18 sees three steps, no face consent and submits without the camera', () => {
   const html = renderForm(true);
   const text = visibleText(html);
-  for (const expected of ['Step 1 of 3','Submit application','manual attendance','contact information policy'])
+  for (const expected of ['Step 1 of 3','Submit application','Students under 18 use manual attendance',
+    'contact information policy','Terms of Use and the Privacy Statement']) assert.ok(text.includes(expected), expected);
+  for (const removed of ['Face photos','face recognition policy','Continue to face photos','Choose face attendance instead'])
+    assert.ok(!text.includes(removed), removed);
+  assert.equal((html.match(/type="checkbox"/g)||[]).length, 2);
+});
+
+test('with the minor flag on, a student under 18 starts on manual and can choose the guardian face path', () => {
+  const options = {...OPTIONS, minorFaceEnabled:true};
+  const manual = visibleText(renderForm(true, 'MANUAL', options));
+  for (const expected of ['Step 1 of 3','Submit application','Choose face attendance instead'])
+    assert.ok(manual.includes(expected), expected);
+  assert.ok(!manual.includes('face recognition policy'));
+  const later = renderForm(true, 'FACE_LATER', options);
+  const text = visibleText(later);
+  for (const expected of ['Step 1 of 3','Submit application','Use manual attendance','guardian'])
     assert.ok(text.includes(expected), expected);
-  for (const removed of ['Face photos','face recognition policy','Continue to face photos']) assert.ok(!text.includes(removed), removed);
-  assert.equal((html.match(/type="checkbox"/g)||[]).length, 1);
+  assert.ok(!text.includes('Continue to face photos'), 'no photos at signup for a student under 18');
+  assert.equal((later.match(/type="checkbox"/g)||[]).length, 3);
 });
 
 test('an adult who chooses manual attendance submits without the face policy or camera step, and can change back', () => {
-  const html = renderForm(false, true);
+  const html = renderForm(false, 'MANUAL');
   const text = visibleText(html);
   for (const expected of ['Step 1 of 3','Submit application','Use face photos instead']) assert.ok(text.includes(expected), expected);
   for (const removed of ['face recognition policy','Continue to face photos']) assert.ok(!text.includes(removed), removed);
-  assert.equal((html.match(/type="checkbox"/g)||[]).length, 1);
+  assert.equal((html.match(/type="checkbox"/g)||[]).length, 2);
 });
 
 test('a missing agreement is marked on its own checkbox', () => {

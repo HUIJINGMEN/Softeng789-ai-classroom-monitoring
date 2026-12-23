@@ -17,7 +17,7 @@ import io.github.huijingmen.softeng789.classroommonitoring.auth.accountlinks.Acc
 import io.github.huijingmen.softeng789.classroommonitoring.auth.accountlinks.AccountPasswordPolicy;
 import java.util.List;
 import java.util.Optional;
-import java.util.UUID;
+import io.github.huijingmen.softeng789.classroommonitoring.auth.accountlinks.SignupConsentPolicy;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -41,8 +41,7 @@ public class AuthService {
 
     private final StudentRepository studentRepository;
     private final TeacherRepository teacherRepository;
-    private final FaceRegistrationVerifier faceRegistrationVerifier;
-    private final FaceEnrollmentService faceEnrollmentService;
+    private final SignupConsentPolicy signupConsent;
     private final RegistrationFaceService registrationFaces;
     private final PasswordEncoder passwordEncoder;
     private final SessionAuthService sessionAuthService;
@@ -53,21 +52,17 @@ public class AuthService {
     public AuthService(
             StudentRepository studentRepository,
             TeacherRepository teacherRepository,
-            FaceRegistrationVerifier faceRegistrationVerifier,
-            FaceEnrollmentService faceEnrollmentService,
             SessionAuthService sessionAuthService,
             PasswordEncoder passwordEncoder,
-            RegistrationFaceService registrationFaces,
+            RegistrationFaceService registrationFaces, SignupConsentPolicy signupConsent,
             AccountLinkProofs accountLinks,
             StudentSignupProfiles signupProfiles,
             io.github.huijingmen.softeng789.classroommonitoring.auth.accountlinks.StudentIdentityGuard identities
     ) {
-        this.registrationFaces = registrationFaces;
+        this.registrationFaces = registrationFaces; this.signupConsent=signupConsent;
         this.signupProfiles = signupProfiles; this.identities = identities;
         this.studentRepository = studentRepository;
         this.teacherRepository = teacherRepository;
-        this.faceRegistrationVerifier = faceRegistrationVerifier;
-        this.faceEnrollmentService = faceEnrollmentService;
         this.sessionAuthService = sessionAuthService;
         this.passwordEncoder = passwordEncoder;
         this.accountLinks = accountLinks;
@@ -81,10 +76,15 @@ public class AuthService {
     ) {
         AccountPasswordPolicy.require(request.password());
         RegistrationContactPolicy.require(request);
+        SignupConsentPolicy.requireVersions(request.termsVersion(),request.privacyVersion());
+        if (request.level()!=null || request.classOfferingIds()!=null)
+            throw new ResponseStatusException(BAD_REQUEST,"Omit level and classOfferingIds at registration.");
+        if (request.attendanceMode()==null)
+            throw new ResponseStatusException(BAD_REQUEST,"Choose an attendance mode.");
         signupProfiles.validateRegistration(request.profile(), request.attendanceMode(), request.consentGiven());
         signupProfiles.validateContacts(request.profile(), request.universityEmail());
         if (signupProfiles.minor(request.profile().dateOfBirth()) && captureImages != null && !captureImages.isEmpty())
-            throw new ResponseStatusException(BAD_REQUEST, "Students under 18 must use manual attendance without photos.");
+            throw new ResponseStatusException(BAD_REQUEST, "Students under 18 cannot submit photos at signup.");
         String email = request.universityEmail().trim().toLowerCase(java.util.Locale.ROOT);
         // New students no longer need mailbox proof. Keep cross-role identity conflicts explicit
         // instead of relying on the email-link target resolver to reject them before registration.
@@ -97,7 +97,6 @@ public class AuthService {
         Optional<Student> existingByEmail = studentRepository.findByUniversityEmailIgnoreCase(email);
         if (existingByEmail.isPresent()) {
             Student existing = existingByEmail.get();
-            String studentNumber = existing.getStudentNumber();
             if (existing.getPasswordHash() != null) {
                 throw new ResponseStatusException(CONFLICT, "That email is already registered.");
             }
@@ -108,20 +107,15 @@ public class AuthService {
             }
             accountLinks.checkRegistration(request.emailProof(), AccountLinkPurpose.STUDENT_REGISTRATION,
                     email, existing.getId(), SessionAuthService.ROLE_STUDENT);
-            // Legacy clients keep their provider adapter. Explicit attendance-mode requests use
-            // the real CV pipeline; inference suspends this transaction before any account writes.
-            FaceRegistrationVerifier.VerifiedCaptureSet verifiedCaptures =
-                    request.attendanceMode() == null && request.consentGiven() ? faceRegistrationVerifier.verify(studentNumber, captureMetadata, captureImages) : null;
-            var prepared = request.attendanceMode() == null ? null : registrationFaces.prepare(request, captureMetadata, captureImages);
+            var prepared=registrationFaces.prepare(request,captureMetadata,captureImages,
+                    signupProfiles.minor(request.profile().dateOfBirth()));
             if (!"ACTIVE".equals(existing.getStatus())) throw new ResponseStatusException(CONFLICT, "Contact an administrator to reactivate this account.");
-            // Omitting the new attendanceMode field must not bypass account review.
             existing.setApprovalStatus("PENDING");
             accountLinks.consumeRegistration(request.emailProof(), AccountLinkPurpose.STUDENT_REGISTRATION,
                     email, existing.getId(), SessionAuthService.ROLE_STUDENT);
             existing.setUniversityEmail(email);
             existing.setFirstName(names[0]);
             existing.setLastName(names[1]);
-            if (request.attendanceMode()==null) existing.setConsentGiven(request.consentGiven());
             // Keep any level and course assignments already made by an administrator.
             RegistrationContactPolicy.record(existing, request);
             existing.setPasswordHash(passwordEncoder.encode(request.password()));
@@ -134,8 +128,7 @@ public class AuthService {
             // A claim supplies DOB and guardians, so it must pass the same signup checks as a new account.
             signupProfiles.register(saved, request.profile(), true, true);
             studentRepository.flush();
-            if (verifiedCaptures != null) faceEnrollmentService.persistVerifiedCaptures(saved.getId(), verifiedCaptures);
-            if (prepared != null) { registrationFaces.save(saved.getId(), prepared); saved.setConsentGiven(request.consentGiven()); }
+            recordRegistration(saved,prepared,request);
             return sessionAuthService.issueToken(SessionAuthService.ROLE_STUDENT, saved.getId(), saved.getFullName(),
                     saved.getUniversityEmail(), saved.getApprovalStatus());
         }
@@ -143,13 +136,8 @@ public class AuthService {
         if (request.emailProof() != null && !request.emailProof().isBlank())
             accountLinks.consumeRegistration(request.emailProof(), AccountLinkPurpose.STUDENT_REGISTRATION,
                     email, null, SessionAuthService.ROLE_STUDENT);
-        // Legacy face verification needs an opaque label before the account has a school ID.
-        String studentNumber = UUID.randomUUID().toString();
-
-        FaceRegistrationVerifier.VerifiedCaptureSet verifiedCaptures =
-                request.attendanceMode() == null && request.consentGiven() ? faceRegistrationVerifier.verify(studentNumber, captureMetadata, captureImages) : null;
-
-        var prepared = request.attendanceMode() == null ? null : registrationFaces.prepare(request, captureMetadata, captureImages);
+        var prepared=registrationFaces.prepare(request,captureMetadata,captureImages,
+                signupProfiles.minor(request.profile().dateOfBirth()));
         identities.requireNewIdentity(request.fullName(), request.profile());
         Student student = new Student();
         student.setUniversityEmail(email);
@@ -162,7 +150,7 @@ public class AuthService {
         // the frontend shows "Not provided" for an empty value instead of the raw empty string.
         student.setProgramme("");
         // Explicit FACE consent is recorded when its prepared payload is saved, after old-state withdrawal.
-        student.setConsentGiven(request.attendanceMode()==null && request.consentGiven());
+        student.setConsentGiven(false);
         student.setLevel(StudentLevel.UNSET);
         RegistrationContactPolicy.record(student, request);
         student.setPasswordHash(passwordEncoder.encode(request.password()));
@@ -174,11 +162,16 @@ public class AuthService {
 
         // Enrollment material joins the account transaction. Pending CV material remains
         // separate from active profiles until Admin approval; any storage failure rolls back all.
-        if (verifiedCaptures != null) faceEnrollmentService.persistVerifiedCaptures(student.getId(), verifiedCaptures);
-        if (prepared != null) { registrationFaces.save(student.getId(), prepared); student.setConsentGiven(request.consentGiven()); }
+        recordRegistration(student,prepared,request);
 
         return sessionAuthService.issueToken(SessionAuthService.ROLE_STUDENT, student.getId(), student.getFullName(),
                 student.getUniversityEmail(), student.getApprovalStatus());
+    }
+
+    private void recordRegistration(Student student, RegistrationFaceService.Prepared prepared, RegisterStudentRequest request) {
+        registrationFaces.save(student.getId(),prepared);
+        signupConsent.register(student.getId(),"FACE_LATER".equals(prepared.mode()) ? request.noticeVersion() : null);
+        student.setConsentGiven("FACE".equals(prepared.mode()));
     }
 
     @Transactional

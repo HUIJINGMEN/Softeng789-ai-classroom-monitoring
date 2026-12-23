@@ -52,14 +52,19 @@ export interface FaceEnrollmentApiResponse {
 }
 
 export interface PendingStudentApiResponse {
-  attendanceMode: "MANUAL" | "FACE";
+  attendanceMode: 'MANUAL' | 'FACE' | 'FACE_LATER';
   faceReviewState: string;
+  /** NONE | AWAITING_GUARDIAN | READY_TO_CAPTURE | PHOTOS_PENDING | PHOTOS_EXPIRED; unknown values fail closed. */
+  faceSetup?: string;
+  /** The main guardian's steps before approval; relationship confirmation is recorded by the approval itself. */
+  guardianCheck?: { required: boolean; currentStep: string };
   id: string;
   /** Null until approval: the server issues the Student ID when an administrator approves the account. */
   studentNumber: string | null;
   universityEmail: string;
   fullName: string;
-  requestedClasses: string[];
+  /** Course codes requested at signup, empty when none. The administrator still chooses the actual classes at approval. */
+  requestedClasses?: string[];
   faceEnrollmentStatus: FaceEnrollmentStatus;
   consentGiven: boolean;
   createdAt: string;
@@ -144,9 +149,70 @@ export async function listPendingStudents(): Promise<PendingStudentApiResponse[]
   return request<PendingStudentApiResponse[]>('/api/admin/students/pending');
 }
 
-export async function approveStudent(id: string, identityConfirmed = false): Promise<StudentApiResponse> {
+/** One-step approval: Level, classes, the guardian check and the face-photo decision go in one request. */
+export interface StudentApprovalRequest {
+  identityConfirmed: true;
+  level: string;
+  classOfferingIds: string[];
+  guardianConfirmation?: 'EMAIL_ATTESTATION' | 'PHONE' | 'IN_PERSON' | 'ENROLMENT_RECORD';
+  facePhotosApproved: boolean;
+  /** Sent only with facePhotosApproved=true: the revision from GET /api/admin/students/{id}/registration-face. */
+  photoRevision?: string;
+}
+
+export async function approveStudent(id: string, approval: StudentApprovalRequest): Promise<StudentApiResponse> {
   return request<StudentApiResponse>(`/api/admin/students/${id}/approve`, { method: 'POST',
-    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ identityConfirmed }) });
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(approval) });
+}
+
+/** The pending registration's photos as the approval dialog shows them. */
+export interface RegistrationFaceReview {
+  attendanceMode: string;
+  state: string;
+  expiresAt: string | null;
+  photos: string[];
+  /** Opaque; sent back on approval so it applies to exactly these photos. */
+  photoRevision?: string | null;
+}
+
+export function getRegistrationFaceReview(id: string): Promise<RegistrationFaceReview> {
+  return request<RegistrationFaceReview>(`/api/admin/students/${encodeURIComponent(id)}/registration-face`);
+}
+
+/** The pending student's own attendance path (contract 4): mode, photo state and whether capture is allowed now. */
+export interface RegistrationAttendanceSummary {
+  attendanceMode?: string;
+  faceReviewState?: string;
+  captureAllowed?: boolean;
+  faceSetup?: string;
+}
+
+export function getRegistrationAttendance(studentId: string): Promise<RegistrationAttendanceSummary> {
+  return request<RegistrationAttendanceSummary>(`/api/auth/students/${encodeURIComponent(studentId)}/registration-attendance`);
+}
+
+/** Ends the face path of a pending registration and deletes its pending photos (contract 6, unchanged). */
+export async function chooseManualAttendance(studentId: string): Promise<void> {
+  await request<void>(`/api/auth/students/${encodeURIComponent(studentId)}/registration-attendance/manual`, { method: 'PUT' });
+}
+
+export function registrationCaptureCheckPath(studentId: string) {
+  return `/api/auth/students/${encodeURIComponent(studentId)}/registration-capture-check`;
+}
+
+/**
+ * A pending student's own seven photos (contract 5). The student confirms the current notice again, and the latest
+ * submission time is the consent time used at approval. A resubmission replaces the pending set.
+ */
+export async function submitRegistrationCaptures(studentId: string, captures: readonly FaceEnrollmentCapture[],
+  noticeVersion: string, adult: boolean): Promise<void> {
+  const formData = new FormData();
+  formData.append('metadata', JSON.stringify(captures.map(({ photo, ...capture }) => capture)));
+  await appendCaptureImages(formData, captures);
+  formData.append('consentGiven', 'true');
+  formData.append('adultConfirmed', String(adult));
+  formData.append('noticeVersion', noticeVersion);
+  await request<void>(`/api/auth/students/${encodeURIComponent(studentId)}/registration-captures`, { method: 'POST', body: formData });
 }
 
 export async function rejectStudent(id: string): Promise<StudentApiResponse> {

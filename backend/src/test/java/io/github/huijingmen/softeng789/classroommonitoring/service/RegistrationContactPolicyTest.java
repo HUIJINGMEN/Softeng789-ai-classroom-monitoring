@@ -8,7 +8,7 @@ import static org.assertj.core.api.Assertions.*;
 class RegistrationContactPolicyTest {
     private RegisterStudentRequest request(boolean accepted, String version) {
         return new RegisterStudentRequest("student@example.test","New Student",null,null,"registration-password",
-                false,null,"MANUAL",false,null,null,SignupTestProfiles.adult(),accepted,version);
+                false,null,"MANUAL",false,null,null,SignupTestProfiles.adult(),accepted,version,"terms-v1","privacy-v1");
     }
     @Test void policyMustBeExplicitlyAcceptedAndAudited() {
         for (var invalid : java.util.List.of(request(false,RegistrationContactPolicy.VERSION),request(true,"old-policy")))

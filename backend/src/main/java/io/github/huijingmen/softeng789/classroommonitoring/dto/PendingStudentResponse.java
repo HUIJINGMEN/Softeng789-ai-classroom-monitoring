@@ -15,6 +15,9 @@ public record PendingStudentResponse(
         boolean consentGiven,
         Instant createdAt,
         String attendanceMode,
-        String faceReviewState
+        String faceReviewState,
+        String faceSetup,
+        GuardianCheck guardianCheck
 ) {
+    public record GuardianCheck(boolean required,String currentStep) {}
 }

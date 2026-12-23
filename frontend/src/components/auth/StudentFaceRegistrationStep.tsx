@@ -5,6 +5,7 @@ import type { LeavePrompt } from '../../hooks/useLeaveGuard';
 import type { FaceEnrollmentCapture } from '../../types';
 import RegistrationShell from './RegistrationShell';
 import type { RegistrationVisionProvider } from './registrationVision';
+import { rejectedRegistrationPhoto } from './registrationPhotoRetry';
 import './studentRegistration.css';
 import './authControls.css';
 import { Button } from './untitled-ui/Button';
@@ -24,12 +25,6 @@ interface Props {
   readonly onChangeEmail: () => void;
   readonly onUseManualAttendance: () => void;
   readonly leavePrompt?: LeavePrompt | null;
-}
-
-/** The server names the first photo its final check rejects: "Capture 3 of 7 (Left): …". */
-function rejectedPhoto(message: string) {
-  const number = /^Capture ([1-7]) of 7\b/.exec(message)?.[1];
-  return number ? { index: Number(number) - 1, message } : null;
 }
 
 /** Only reached after the face policy is accepted on the previous step; unticking it there withdraws it and clears the photos. */
@@ -53,7 +48,7 @@ export default function StudentFaceRegistrationStep({
     await onSubmit(event);
   });
   const requiredComplete = hasRequiredEnrollmentCaptures(captures);
-  const rejection = rejectedPhoto(errorMessage);
+  const rejection = rejectedRegistrationPhoto(errorMessage);
   const submitLabel = form.busy ? 'Submitting securely…' : 'Submit for review';
 
   return (

@@ -80,3 +80,14 @@ test('capture outcomes distinguish corrective photo rejection, HTTP failure and 
   const cancelled = h.render().checkResult('cancelled'); await flush(); h.render().cancel();
   assert.equal((await cancelled).status, 'cancelled');
 });
+
+test('an HTTP failure keeps its status and message, so the pending camera can tell a lost permission apart', async () => {
+  const h = harness();
+  const conflict = h.render().checkResult('photo'); await flush();
+  h.requests[0].reject(Object.assign(new Error('Consent changed.'), { status: 409 }));
+  const outcome = await conflict;
+  assert.deepEqual({ ...outcome }, { status: 'error', httpStatus: 409, message: 'Consent changed.' });
+  const plain = h.render().checkResult('photo'); await flush();
+  h.requests[1].reject(new Error('Network down'));
+  assert.equal((await plain).httpStatus, undefined);
+});

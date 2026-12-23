@@ -14,23 +14,38 @@ import { poseRetryGuide, type PoseRetryGuide } from '../../lib/registrationCaptu
 import type { Pose } from '../../features/webcam-events';
 
 type PhotoRetry = { count: number; message: string; waiting: boolean; correction?: PoseRetryGuide };
+/** Statuses that mean the pending check may no longer run, unlike a busy service (429, 503) or a photo to correct. */
+const ACCESS_LOST: readonly number[] = [401, 403, 409];
 
-/** Guidance is provider-specific; every capture still needs server acceptance. */
-export default function RegistrationCamera({ captures, onChange, busy, retakeIndex, onRetakeChange, noticeVersion, visionProvider, rejection, onUseManualAttendance, children }: Readonly<{
+/**
+ * Guidance is provider-specific; every capture still needs server acceptance. Shared by signup and a pending student's
+ * own capture (Phase 4D); teacher-supervised enrollment keeps its own camera.
+ */
+export default function RegistrationCamera({ captures, onChange, busy, retakeIndex, onRetakeChange, noticeVersion, validationPath, visionProvider, rejection, onUseManualAttendance, onAccessLost, children }: Readonly<{
   captures: FaceEnrollmentCapture[]; onChange: (captures: FaceEnrollmentCapture[]) => void; busy: boolean;
   retakeIndex: number | null; onRetakeChange: (index: number | null) => void;
-  noticeVersion: string;
+  /** The notice the public signup check is sent under; a pending student's check sends only the image (and pose). */
+  noticeVersion?: string;
+  /** A pending student's authenticated check; the public signup check is the default. */
+  validationPath?: string;
   visionProvider?: RegistrationVisionProvider;
   /** A photo the final check sent back after submission, with the reason to show. */
   rejection?: { index: number; message: string } | null;
   /** The way on for someone whose camera or photos will not work. */
   onUseManualAttendance?: () => void;
+  /**
+   * The pending check lost its permission (401, 403 or 409): the camera stops and the parent reads the permission again
+   * before any more photos. Without it, as at signup, such an error only stops capture.
+   */
+  onAccessLost?: (message: string) => void;
   /** The submit action, shown with the completed result. */
   children?: ReactNode;
 }>) {
   // Returning with a full set goes straight to the result, so leave the camera off.
   const camera = useCameraCapture({ autoStart: captures.length < REQUIRED_FACE_ENROLLMENT_STEPS.length });
-  const validation = useCaptureValidation('/api/auth/registration-capture-check', noticeVersion);
+  // Only the public signup check carries the signup consent fields; the pending check never adds adultConfirmed.
+  const validation = useCaptureValidation(validationPath ?? '/api/auth/registration-capture-check',
+    validationPath ? undefined : noticeVersion ?? '');
   const feedback = useRef<HTMLParagraphElement>(null);
   const checksPose = visionProvider === 'openvino';
   const autoOnly = checksPose;
@@ -79,6 +94,9 @@ export default function RegistrationCamera({ captures, onChange, busy, retakeInd
       return;
     }
     setRetry(null);
+    if (outcome.status === 'error' && onAccessLost && outcome.httpStatus !== undefined && ACCESS_LOST.includes(outcome.httpStatus)) {
+      setAutomatic(false); camera.stopCamera(); onAccessLost(outcome.message); return;
+    }
     if (outcome.status !== 'accepted') { setAutomatic(false); return; }
     acceptFrontBaseline?.();
     const next = [...captures];

@@ -31,3 +31,9 @@
 /* Phase 4C guardian face-data pages (consent and withdrawal). */
 .guardian-face__students { margin: 8px 0 0; padding-left: 20px; line-height: 1.6; overflow-wrap: anywhere; }
 .account-access .btn { white-space: normal; max-width: 100%; }
+/* Phase 4D guardian signup visit. */
+.guardian-visit__links { display: flex; flex-wrap: wrap; gap: 4px 20px; }
+.guardian-visit__face { display: grid; gap: 12px; margin: 0; padding: 16px; border: 1px solid #57564f; border-radius: 8px; line-height: 1.6; }
+.guardian-visit__face legend { padding: 0 6px; font-weight: 600; }
+.guardian-visit__face p { margin: 0; }
+.guardian-visit__face input[type='radio'] { width: 18px; height: 18px; }

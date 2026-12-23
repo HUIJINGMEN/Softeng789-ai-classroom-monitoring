@@ -24,14 +24,14 @@ class PostgresLocalLegacyUpgradeTest {
             assertThat(before).containsKeys("students", "attendance_records", "cv_face_profiles");
             int installed = Integer.parseInt(flyway.info().current().getVersion().getVersion());
             assertThat(installed).isBetween(9, 13);
-            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(15 - installed);
+            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(16 - installed);
             assertThat(flyway.migrate().migrationsExecuted).isZero();
             flyway.validate();
-            assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("15");
+            assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("16");
             var after = fingerprints(connection);
             before.remove("student_number_reservations"); // Explicitly retired by V13.
             before.forEach((table, digest) -> assertThat(after.get(table)).as(table).isEqualTo(digest));
-            assertThat(after).containsKeys("kiosk_sessions", "kiosk_attempts", "kiosk_evidence", "kiosk_review_items", "student_parent_contacts", "student_guardians", "student_number_issuer");
+            assertThat(after).containsKeys("kiosk_sessions", "kiosk_attempts", "kiosk_evidence", "kiosk_review_items", "student_parent_contacts", "student_guardians", "student_number_issuer", "signup_consents");
             try (var sql = connection.createStatement(); var row = sql.executeQuery(
                     "SELECT script, checksum FROM flyway_schema_history WHERE version = '7'")) {
                 assertThat(row.next()).isTrue();

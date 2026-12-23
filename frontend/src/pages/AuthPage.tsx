@@ -9,12 +9,14 @@ import { isEmailAddress } from '../lib/emailAddress';
 import type { Auth } from '../hooks/useAuth';
 import { useLeaveGuard, type ExitGuard } from '../hooks/useLeaveGuard';
 import type { UserRole } from '../types';
-import { studentRegistrationPayload } from '../components/auth/studentRegistrationModel';
-import type { RegistrationOptions } from '../components/auth/registrationVision';
+import { studentAttendanceModes, studentRegistrationPayload } from '../components/auth/studentRegistrationModel';
 import {
   AccountLinkRequestForm, ContactVerification, GuardianFaceLink, passwordIssue, type AccountLinkDetails,
 } from '../features/account-access';
-import { emptyProfileDraft, isMinor, profileIssue, schoolDate, type ProfileDraft } from '../features/student-signup';
+import {
+  NO_REGISTRATION_OPTIONS, emptyProfileDraft, isMinor, policyVersions, profileIssue, schoolDate, signupAttendance,
+  signupFaceIssue, signupNotice, type ProfileDraft, type RegistrationOptions, type SignupAttendance,
+} from '../features/student-signup';
 
 type Mode = 'login' | 'register' | 'recover' | 'guardian-withdrawal';
 
@@ -32,13 +34,15 @@ export default function AuthPage({ auth, initialMode = 'login', onBack, verifica
   const [mode, setMode] = useState<Mode>(initialMode);
   const [role, setRole] = useState<UserRole>(verification && verification.role !== 'STUDENT' ? 'teacher' : 'student');
   const [faceStep, setFaceStep] = useState(false);
-  const [consent, setConsent] = useState(false);
-  const [manualAttendance, setManualAttendance] = useState(false);
+  // Face consent is tied to the mode and notice it was given under, so a change of age or choice never carries it over.
+  const [consentFor, setConsentFor] = useState<string | null>(null);
+  const [attendanceChoice, setAttendanceChoice] = useState<SignupAttendance | null>(null);
+  const [termsAccepted, setTermsAccepted] = useState(false);
   const [returnSection, setReturnSection] = useState<RegistrationSection>('account');
   const [contactPolicyAccepted, setContactPolicyAccepted] = useState(false);
   const [profile, setProfile] = useState<ProfileDraft>(emptyProfileDraft);
   const [captures, setCaptures] = useState<FaceEnrollmentCapture[]>([]);
-  const [options, setOptions] = useState<RegistrationOptions>({ faceEnabled: false, noticeVersion: '' });
+  const [options, setOptions] = useState<RegistrationOptions>(NO_REGISTRATION_OPTIONS);
   const [optionsLoading, setOptionsLoading] = useState(true);
   const [optionsError, setOptionsError] = useState('');
   const [optionsAttempt, setOptionsAttempt] = useState(0);
@@ -48,7 +52,7 @@ export default function AuthPage({ auth, initialMode = 'login', onBack, verifica
     setOptionsError('');
     request<RegistrationOptions>('/api/auth/registration-options')
       .then(value => { if (!cancelled) setOptions(value); })
-      .catch(() => { if (!cancelled) setOptionsError('Could not check face registration availability. Please try again.'); })
+      .catch(() => { if (!cancelled) setOptionsError('Could not load registration details. Please try again.'); })
       .finally(() => { if (!cancelled) setOptionsLoading(false); });
     return () => { cancelled = true; };
   }, [optionsAttempt]);
@@ -68,23 +72,33 @@ export default function AuthPage({ auth, initialMode = 'login', onBack, verifica
   // The server issues the Student ID on approval. The age rule uses the Auckland date, as the server does.
   const today = schoolDate();
   const minor = isMinor(profile.dateOfBirth, today);
+  // New signups and school-account claims allow the same modes (sync decision S1).
+  const attendanceModes = studentAttendanceModes({ profile, options, today });
+  const attendance = signupAttendance(attendanceChoice, attendanceModes);
+  const consentKey = `${attendance}|${signupNotice(attendance, options)}`;
+  // Any change of mode or notice drops the consent and its photos at once, so changing the date of birth there and
+  // back never re-ticks it, and the camera never stays open on an answer given under another notice.
+  if (consentFor !== null && consentFor !== consentKey) {
+    setConsentFor(null); setCaptures([]);
+    if (faceStep) { setFaceStep(false); setReturnSection('guardians'); }
+  }
+  const consent = consentFor === consentKey;
 
-  const manual = minor || manualAttendance;
   const leave = useLeaveGuard(mode === 'register' && role === 'student'
     && !!(fullName.trim() || profile.dateOfBirth || captures.length), onBack, exitGuard);
 
   // Photos exist only under a current face consent: withdrawing it, or no longer needing it, discards them.
   const changeFaceConsent = (value: boolean) => {
-    setConsent(value);
+    setConsentFor(value ? consentKey : null);
     if (!value) setCaptures([]);
   };
   const resetStudentFlow = () => {
-    setFaceStep(false); changeFaceConsent(false); setManualAttendance(false);
-    setReturnSection('account'); setContactPolicyAccepted(false);
+    setFaceStep(false); changeFaceConsent(false); setAttendanceChoice(null);
+    setReturnSection('account'); setContactPolicyAccepted(false); setTermsAccepted(false);
   };
   const leaveFaceStep = (section: RegistrationSection) => { setReturnSection(section); setFaceStep(false); };
-  const changeManualAttendance = (value: boolean) => {
-    setManualAttendance(value);
+  const changeAttendance = (next: SignupAttendance) => {
+    setAttendanceChoice(next);
     changeFaceConsent(false);
     if (faceStep) leaveFaceStep('guardians');
     setLocalError('');
@@ -126,33 +140,25 @@ export default function AuthPage({ auth, initialMode = 'login', onBack, verifica
     await auth.login({ email: email.trim(), password });
   };
 
-  const prepareFaceRegistration = () => {
-    if (!options.faceEnabled) {
-      setLocalError('AI face registration is currently unavailable. Try again later, or use manual attendance.');
-      return false;
-    }
-    if (!consent) {
-      setLocalError('Read and accept the face recognition policy before continuing.');
-      return false;
-    }
-    if (!faceStep) {
-      setFaceStep(true);
-      return false;
-    }
-    if (!consent || !hasRequiredEnrollmentCaptures(captures)) {
+  /** Only an adult choosing face attendance opens the camera; every other path sends no photos. */
+  const readyToSend = () => {
+    const issue = signupFaceIssue(attendance, consent, options);
+    if (issue) { setLocalError(issue); return false; }
+    if (attendance !== 'FACE') return true;
+    if (!faceStep) { setFaceStep(true); return false; }
+    if (!hasRequiredEnrollmentCaptures(captures)) {
       setLocalError('Confirm consent and complete all seven captures.');
       return false;
     }
     return true;
   };
 
-  // Manual attendance (always used under 18) has no face consent, no camera step and no photos.
   const submitStudentRegistration = async () => {
-    if (!manual && !prepareFaceRegistration()) return;
+    if (!readyToSend()) return;
     const registered = await auth.registerStudent(studentRegistrationPayload({
-      email, fullName, password, profile, faceConsent: consent, manualAttendance, noticeVersion: options.noticeVersion,
+      email, fullName, password, profile, faceConsent: consent, options, attendance,
       contactPolicyAccepted, emailProof: verification?.token, today,
-    }), manual ? [] : captures);
+    }), attendance === 'FACE' ? captures : []);
     if (registered) { leave.release(); onRegistered?.(); }
   };
 
@@ -175,6 +181,8 @@ export default function AuthPage({ auth, initialMode = 'login', onBack, verifica
       const detailsIssue = profileIssue(profile, { loginEmail: email.trim(), today });
       if (detailsIssue) { setLocalError(detailsIssue); return; }
       if (!contactPolicyAccepted) { setLocalError('Read and accept the contact information policy before continuing.'); return; }
+      if (!policyVersions(options)) { setLocalError('The current terms could not be loaded. Please try again later.'); return; }
+      if (!termsAccepted) { setLocalError('Read and accept the Terms of Use and the Privacy Statement before continuing.'); return; }
       await submitStudentRegistration();
       return;
     }
@@ -205,7 +213,8 @@ export default function AuthPage({ auth, initialMode = 'login', onBack, verifica
 
   // Login-email and guardian verification links confirm a contact; they never open a registration form.
   if (verification && (verification.purpose === 'STUDENT_EMAIL' || verification.purpose === 'GUARDIAN_VERIFICATION')) {
-    return <ContactVerification token={verification.token} details={verification} />;
+    return <ContactVerification token={verification.token} details={verification} options={options}
+      optionsLoading={optionsLoading} optionsError={optionsError} onRetryOptions={() => setOptionsAttempt(attempt => attempt + 1)} />;
   }
   // Guardian face-data links record consent or withdrawal only; signup permission is a different link.
   if (verification && (verification.purpose === 'GUARDIAN_FACE_CONSENT' || verification.purpose === 'GUARDIAN_FACE_WITHDRAWAL')) {
@@ -244,7 +253,7 @@ export default function AuthPage({ auth, initialMode = 'login', onBack, verifica
 
 
   // The camera opens as soon as this step mounts, so it also depends on the consent given on the previous step.
-  if (faceStep && consent && role === 'student') return <StudentFaceRegistrationStep
+  if (faceStep && consent && attendance === 'FACE' && role === 'student') return <StudentFaceRegistrationStep
     visionProvider={options.provider}
     noticeVersion={options.noticeVersion}
     fullName={fullName}
@@ -252,22 +261,19 @@ export default function AuthPage({ auth, initialMode = 'login', onBack, verifica
     onSubmit={submitRegister} leavePrompt={leave.prompt}
     onBackToDetails={() => { leaveFaceStep('guardians'); setLocalError(''); auth.clearError(); }}
     onChangeEmail={() => leaveFaceStep('account')}
-    onUseManualAttendance={() => changeManualAttendance(true)}
+    onUseManualAttendance={() => changeAttendance('MANUAL')}
   />;
 
   return (
     <RegisterForm
-      faceEnabled={options.faceEnabled} visionProvider={options.provider} localBackup={options.localBackup}
-      faceOptionsLoading={optionsLoading} faceOptionsError={optionsError}
-      onRetryFaceOptions={() => setOptionsAttempt(attempt => attempt + 1)}
+      options={options} optionsLoading={optionsLoading} optionsError={optionsError}
+      onRetryOptions={() => setOptionsAttempt(attempt => attempt + 1)}
+      attendanceModes={attendanceModes} attendance={attendance} onAttendanceChange={changeAttendance}
       faceConsent={consent} onFaceConsentChange={changeFaceConsent}
-      manualAttendance={manualAttendance} onManualAttendanceChange={changeManualAttendance}
+      termsAccepted={termsAccepted} onTermsChange={setTermsAccepted}
       initialSection={returnSection} leavePrompt={leave.prompt}
       contactPolicyAccepted={contactPolicyAccepted} onContactPolicyChange={setContactPolicyAccepted}
-      profile={profile} onProfileChange={next => {
-        setProfile(next); setLocalError(''); auth.clearError();
-        if (isMinor(next.dateOfBirth, today)) changeFaceConsent(false);
-      }}
+      profile={profile} onProfileChange={next => { setProfile(next); setLocalError(''); auth.clearError(); }}
       minor={minor}
       onCheckAccountDetails={checkStudentAccountDetails}
       verifiedEmail={!!verification}

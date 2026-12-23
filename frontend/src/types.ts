@@ -49,9 +49,13 @@ export interface LoginPayload {
 
 /** Student self-registration. The server issues the Student ID when an administrator approves it. */
 export interface RegisterStudentPayload {
-  attendanceMode: 'MANUAL' | 'FACE';
+  /** FACE: an adult with 7 photos. FACE_LATER: a minor's own consent now, photos after the guardian's consent. */
+  attendanceMode: 'MANUAL' | 'FACE' | 'FACE_LATER';
   adultConfirmed: boolean;
   noticeVersion?: string;
+  /** Current versions from registration-options; the server refuses any other. Level and classes are never sent. */
+  termsVersion: string;
+  privacyVersion: string;
   /** Only needed to claim an existing passwordless student account. */
   emailProof?: string;
   universityEmail: string;
